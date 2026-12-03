@@ -68,9 +68,13 @@ Chibiten splits its public API into three clear layers:
 | :---: | :---: | :---: |
 | ![Chibi Tenshi gameplay](docs/assets/chibitenshi_gameplay.gif) | ![Starblade gameplay](docs/assets/starblade_gameplay.gif) | ![Relic Run gameplay](docs/assets/relicrun_gameplay.gif) |
 
+| Chibi Tenshi: Title Screen | Chibi Tenshi: Cat-Girl Form | Chibi Tenshi: Pure Cat Form |
+| :---: | :---: | :---: |
+| ![Chibi Tenshi title](docs/assets/chibitenshi_title.png) | ![Chibi Tenshi gameplay](docs/assets/chibitenshi_screenshot.png) | ![Chibi Tenshi cat form](docs/assets/chibitenshi_cat_form.png) |
+
 | Example | Description | Features Exercised |
 | :--- | :--- | :--- |
-| [`examples/chibitenshi`](examples/chibitenshi) | Cozy sky-cloud platformer starring Paprika, Shoyu & Sophie | 16x16 sprites, angel-wing flutter, companion trail, 2-layer parallax, `physics`, `audio` celesta lullaby, `sram` |
+| [`examples/chibitenshi`](examples/chibitenshi) | Cozy 6-zone sky-cloud platformer starring Paprika, Shoyu & Sophie | ROM-backed `tilemap.Map` + `Scroller`, 6-band parallax, 32x32 metasprites, dual-form physics, 10-channel Z80 `.cmml`/`.csb` soundtrack, `scene.Director`, `sram` |
 | [`examples/starblade`](examples/starblade) | Original horizontal arcade shoot-'em-up | 3-layer parallax scrolling, `actor` pools, `sprite`, `fixed` math, `audio` SFX, `sram` high scores |
 | [`examples/relicrun`](examples/relicrun) | Original side-scrolling action-platformer | 2D `tilemap`, `physics` slopes & one-way platforms, `ui` HUD, `sprite` animations, `scene` fades |
 | [`examples/ebiten_starter`](examples/ebiten_starter) | Standard Ebitengine compatibility starter | Compiles `github.com/hajimehoshi/ebiten/v2` code directly to a Mega Drive ROM |
