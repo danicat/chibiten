@@ -1,0 +1,21 @@
+# Build outputs and compiled Mega Drive ROMs
+/build/
+build/
+.testpkg-*
+*.bin
+*.gen
+*.smd
+*.test
+*.out
+coverage.out
+
+# Local CLI binaries
+/chibiten
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

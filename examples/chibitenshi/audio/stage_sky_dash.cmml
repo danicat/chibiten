@@ -1,0 +1,260 @@
+// Chibi Tenshi Stage 1 Theme: "Paprika's Sky Dash"
+// Radiant, joyful, playful 16-bit Mega Drive platformer theme in D Major (142 BPM).
+// Full 9-channel YM2612 FM + SN76489 PSG band: slap bass with octave slides, bright
+// synth brass with live TL filter sweep, 4-note FM3 polyphonic chords, Koshiro stereo
+// delay echo, playful E-piano/bell counter-melody, FM drum kit with Bar-4 fills,
+// sparkling PSG1 arpeggios, PSG2 chorus chimes, and PSG3 kept idle for zero-ducking SFX.
+
+import "chibitenshi_instruments.cmml"
+
+song "stage_sky_dash" {
+  tempo = 142
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- FM1: Signature Funky Mega Drive Slap Bass ---
+
+pattern s_bass_a =
+  (D2 D2 D3 R D2 A2 D3 R):16 (D2:8 A2:16 B2 A2 D2:8 R:16) |
+  (A1 A1 A2 R A1 E2 A2 R):16 (A1:8 E2:16 F#2 E2 A1:8 R:16) |
+  (B1 B1 B2 R B1 F#2 B2 R):16 (B1:8 F#2:16 A2 F#2 B1:8 R:16) |
+  (G1 G1 G2 R G1 D2 G2 R):16 (A1:8 E2:16 G2 A2 A1:8 R:16) |
+
+pattern s_bass_a2 =
+  (D2 D2->D3 D3 R D2 F#2 A2 R):16 (D3:8 A2:16 F#2 E2 D2:8 R:16) |
+  (G1 G1 G2 R G1 D2 G2 R):16 (A1 A1 A2 R A1 E2 A2 R):16 |
+  (B1 B1 B2 R B1 F#2 B2 R):16 (G1 G1 G2 R G1 D2 G2 R):16 |
+  (A1 A1 A2 R E2:8 A1:8):16 (D2:4 A1:8 D2:8) |
+
+pattern s_bass_b =
+  (G1:8 R:8 G2:8 R:8 G1:8 D2:8 G2:8 R:8) |
+  (F#1:8 R:8 F#2:8 R:8 F#1:8 C#2:8 F#2:8 R:8) |
+  (E1:8 R:8 E2:8 R:8 E1:8 B1:8 E2:8 R:8) |
+  (A1 A1 A2 R A1 E2 A2 R):16 (A1:8 B1:16 C#2 E2 A2:8 R:16) |
+
+pattern s_bass_c =
+  (D2 D2->D3 D3 R D2 A2 D3 R):16 (B1 B1->B2 B2 R B1 F#2 B2 R):16 |
+  (G1 G1 G2 R G1 D2 G2 R):16 (A1 A1 A2 R A1 E2 A2 R):16 |
+  (F#1 F#1 F#2 R F#1 C#2 F#2 R):16 (B1 B1 B2 R B1 F#2 B2 R):16 |
+  (E1:8 E2:8 A1:8 A2:8 D2:4 A1:8 D2:8) |
+
+// --- FM2: Radiant Joyful Synth Brass Lead ---
+
+pattern s_lead_a =
+  F#5:8 A5:8 B5:8 A5:8 F#5:8 D5:8 E5:16 F#5:16 R:8 |
+  A5:8 F#5:8 E5:8 C#5:8 E5:4 F#5:16 A5:16 R:8 |
+  B5:8 A5:8 F#5:8 D6:8 C#6:8 B5:8 A5:8 F#5:8 |
+  G5:8 A5:8 B5:8 D6:8 A5:4. R:8 |
+
+pattern s_lead_a2 =
+  E5->F#5:16 F#5:16 A5:8 D6:8 C#6:8 B5:8 A5:8 F#5:8 A5:8 |
+  G5:8 B5:8 D6:8 B5:8 A5:8 C#6:8 E6:8 C#6:8 |
+  D6:8 B5:8 A5:8 F#5:8 G5:8 B5:8 D6:8 B5:8 |
+  C#6:8 B5:8 A5:8 E5:8 D5:4. R:8 |
+
+pattern s_lead_b =
+  B5:4. A5:8 G5:8 F#5:8 D5:8 G5:8 |
+  A5:4. F#5:8 E5:8 C#5:8 F#5:8 A5:8 |
+  G5:8 B5:8 D6:8 B5:8 A5:8 G5:8 E5:8 R:8 |
+  A5:8 B5:8 C#6:8 E6:8 A5:4. R:8 |
+
+pattern s_lead_c =
+  D6:8 A5:8 F#5:8 A5:8 B5:8 D6:8 E6:8 G6:8~ |
+  :8 F#6:8 E6:8 D6:8 C#6:8 A5:8 E5:8 A5:8 |
+  G#5->A5:16 A5:16 C#6:8 E6:8 C#6:8 D6:8 B5:8 F#5:8 B5:8 |
+  G5:8 B5:8 A5:8 C#6:8 D6:4. R:8 |
+
+// --- FM3 Special Mode: Punchy 4-Note Polyphonic Chord Stabs! ---
+
+pattern s_chords_a =
+  [D4 F#4 A4 D5]:8@staccato R:8 R:4 [D4 F#4 A4 C#5]:8@staccato R:8 R:4 |
+  [E4 A4 C#5 E5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:8@staccato R:8 R:4 |
+  [D4 F#4 B4 D5]:8@staccato R:8 R:4 [D4 F#4 A4 B4]:8@staccato R:8 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+pattern s_chords_a2 =
+  [D4 F#4 A4 D5]:8@staccato R:8 [D4 F#4 A4 C#5]:8@staccato R:8 [D4 F#4 A4 D5]:4 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:8@staccato R:8 R:4 |
+  [D4 F#4 B4 D5]:8@staccato R:8 R:4 [D4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [E4 A4 C#5 E5]:4 R:4 [D4 F#4 A4 D5]:4. R:8 |
+
+pattern s_chords_b =
+  [G3 B3 D4 F#4]:2. R:4 |
+  [F#3 A3 C#4 E4]:2. R:4 |
+  [E3 G3 B3 D4]:2. R:4 |
+  [E4 A4 C#5 E5]:4 R:4 [E4 A4 C#5 G5]:4 R:4 |
+
+pattern s_chords_c =
+  [D4 F#4 A4 D5]:8@staccato R:8 [D4 F#4 A4 C#5]:8@staccato R:8 [D4 F#4 B4 D5]:8@staccato R:8 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:8@staccato R:8 R:4 |
+  [C#4 F#4 A4 C#5]:8@staccato R:8 R:4 [D4 F#4 B4 D5]:8@staccato R:8 R:4 |
+  [E4 G4 B4 D5]:4 [E4 A4 C#5 E5]:4 [D4 F#4 A4 D5]:4. R:8 |
+
+// --- FM4 Bridge: Legato Single-Line Cloud Strings Counter-Melody ---
+
+pattern s_strings_b =
+  B4:2 D5:2 |
+  A4:2 C#5:2 |
+  G4:2 B4:4 G4:4 |
+  A4:2 C#5:4 E5:4 |
+
+// --- FM5: Playful Counter-Melody (E-Piano answers in A/A', Twin Harmony in C!) ---
+
+pattern s_cnt_a =
+  R:2. A5:16 F#5:16 D5:8 |
+  R:2. C#5:16 E5:16 A5:8 |
+  R:2. F#5:16 B5:16 D6:8 |
+  R:2 E5:8 A5:8 C#6:8 R:8 |
+
+pattern s_cnt_a2 =
+  R:2 D5:8 F#5:8 A5:8 R:8 |
+  R:2 C#5:8 E5:8 A5:8 R:8 |
+  R:2 G5:8 B5:8 D6:8 R:8 |
+  R:2 F#5:8 A5:8 D6:8 R:8 |
+
+pattern s_cnt_b =
+  D5:8 G5:8 B5:8 R:8 R:2 |
+  C#5:8 F#5:8 A5:8 R:8 R:2 |
+  B4:8 E5:8 G5:8 R:8 R:2 |
+  C#5:8 E5:8 A5:8 R:8 E5:8 C#5:8 A4:8 R:8 |
+
+pattern s_cnt_c =
+  F#5:8 D5:8 A4:8 D5:8 F#5:8 B5:8 C#6:8 B5:8 |
+  B5:8 D6:8 B5:8 G5:8 E5:8 C#5:8 A4:8 C#5:8 |
+  F#5:8 A5:8 C#6:8 A5:8 B5:8 F#5:8 D5:8 F#5:8 |
+  E5:8 G5:8 E5:8 A5:8 F#5:4. R:8 |
+
+// --- PSG1 & PSG2: Sparkling 16-bit Arpeggios & Chorus Bell Chimes ---
+
+pattern s_arp_a =
+  (D5 A4 F#4 A4):16*4 |
+  (E5 C#5 A4 C#5):16*4 |
+  (D5 B4 F#4 B4):16*4 |
+  (D5 B4 G4 B4):16*2 (E5 C#5 A4 C#5):16*2 |
+
+pattern s_arp_a2 =
+  (D5 A4 F#4 A4):16*4 |
+  (D5 B4 G4 B4):16*2 (E5 C#5 A4 C#5):16*2 |
+  (D5 B4 F#4 B4):16*2 (D5 B4 G4 B4):16*2 |
+  (E5 C#5 A4 C#5):16*2 (D5 A4 F#4 A4):16*2 |
+
+pattern s_arp_b =
+  (D5 B4 G4 B4):16*4 |
+  (C#5 A4 F#4 A4):16*4 |
+  (B4 G4 E4 G4):16*4 |
+  (E5 C#5 A4 C#5):16*2 (G5 E5 C#5 E5):16*2 |
+
+pattern s_arp_c =
+  (D6 A5 F#5 A5):16*2 (D6 B5 F#5 B5):16*2 |
+  (D6 B5 G5 B5):16*2 (E6 C#6 A5 C#6):16*2 |
+  (C#6 A5 F#5 A5):16*2 (D6 B5 F#5 B5):16*2 |
+  (E6 B5 G5 B5):16 (E6 C#6 A5 C#6):16 (D6 A5 F#5 A5):16*2 |
+
+pattern s_chime_c =
+  R:4 F#6:8 A6:8 R:4 F#6:8 D6:8 |
+  R:4 G6:8 D6:8 R:4 E6:8 C#6:8 |
+  R:4 F#6:8 C#6:8 R:4 D6:8 B5:8 |
+  R:4 G6:8 E6:8 F#6:4. R:8 |
+
+// --- FM6 + PSG Noise: Driving Mega Drive Drum Kit with Bar-4 Turnaround Fills ---
+
+drums s_beat_drive l16 {
+  kick:  | x . . .  . . x .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . . x . |
+  hat:   | x o x o  x o x o  x o x o  x o x x |
+}
+
+drums s_beat_fill l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x . x  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | x o x o  x o x o  . . . .  . . . . |
+}
+
+drums s_beat_bridge l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . x o |
+  tom:   | . . . .  . . . .  . . . .  . . . x |
+  hat:   | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums s_beat_bridge_fill l16 {
+  kick:    | x . . .  x . . .  x . . .  . . . . |
+  snare:   | . . . .  . . x .  . x x x  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | . . x .  . . . .  . . . .  . . . . |
+}
+
+drums s_hats_drive l16 {
+  hat:   | x o x x  o x x o  x o x x  o x x o |
+}
+
+drums s_hats_chorus l16 {
+  open_hat: | . . . .  . . o .  . . . .  . . o . |
+  hat:      | x o x x  o x . o  x o x x  o x . o |
+}
+
+drums s_hats_bridge l16 {
+  hat:   | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums s_hats_fill l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . x . |
+  hat:      | x o x x  o x x o  x o x .  . . . . |
+}
+
+// --- Full 9-Channel Multi-Section Arrangement (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section stage_a (4 bars) {
+    fm1   slap_bass:    s_bass_a @f
+    fm2   hero_brass:   s_lead_a @macro(off) @pan=L @vib(5t,3t,2) @f
+    fm4   hero_brass:   s_lead_a @delay=3t @pan=R @vol=-24
+    fm3   angel_organ:  s_chords_a @mp
+    fm5   sky_epiano:   s_cnt_a @pan=R @mf
+    fm6   s_beat_drive: s_beat_drive*3 s_beat_fill
+    psg1  psg_sparkle:  s_arp_a @mp
+    noise psg_hats:     s_hats_drive*3 s_hats_fill
+  }
+
+  section stage_a2 (4 bars) {
+    fm1   slap_bass:    s_bass_a2 @f
+    fm2   hero_brass:   s_lead_a2 @pan=L @vib(5t,3t,2) @f
+    fm4   hero_brass:   s_lead_a2 @delay=3t @pan=R @vol=-24
+    fm3   angel_organ:  s_chords_a2 @mf
+    fm5   angel_bell:   s_cnt_a2 @pan=R @mf
+    fm6   s_beat_drive: s_beat_drive*3 s_beat_fill
+    psg1  psg_sparkle:  s_arp_a2 @mf
+    noise psg_hats:     s_hats_drive*3 s_hats_fill
+  }
+
+  section stage_b (4 bars) {
+    fm1   slap_bass:     s_bass_b @mp
+    fm2   hero_brass:    s_lead_b @pan=L @vib(5t,3t,2) @mp
+    fm3   angel_organ:   s_chords_b @mp
+    fm4   cloud_strings: s_strings_b @pan=R @mp
+    fm5   sky_flute:     s_cnt_b @pan=R @mp
+    fm6   s_beat_bridge: s_beat_bridge*3 s_beat_bridge_fill
+    psg1  psg_sparkle:   s_arp_b @p
+    noise psg_hats:      s_hats_bridge*3 s_hats_fill
+  }
+
+  section stage_c (4 bars) {
+    fm1   slap_bass:    s_bass_c @ff
+    fm2   hero_brass:   s_lead_c @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:      s_lead_c @delay=3t @pan=R @vol=-22
+    fm3   angel_organ:  s_chords_c @mf
+    fm5   angel_bell:   s_cnt_c @pan=R @f
+    fm6   s_beat_drive: s_beat_drive*3 s_beat_fill
+    psg1  psg_sparkle:  s_arp_c @mf
+    psg2  psg_chime:    s_chime_c @mp
+    noise psg_hats:     s_hats_chorus*3 s_hats_fill
+  }
+}

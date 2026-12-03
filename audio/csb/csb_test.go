@@ -1,0 +1,542 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build !chibiten_md && !chibiten_z80
+
+package csb
+
+import (
+	"bytes"
+	"encoding/binary"
+	"math"
+	"sync"
+	"testing"
+
+	"github.com/danicat/chibiten/hw/z80"
+	"github.com/danicat/chibiten/internal/engine"
+)
+
+type spySink struct {
+	ymWrites  [][3]uint8
+	psgWrites []uint8
+}
+
+func (s *spySink) YMWrite(part, reg, val uint8) {
+	s.ymWrites = append(s.ymWrites, [3]uint8{part, reg, val})
+}
+
+func (s *spySink) PSGWrite(val uint8) {
+	s.psgWrites = append(s.psgWrites, val)
+}
+
+func (s *spySink) countYMReg(part, reg uint8) int {
+	n := 0
+	for _, w := range s.ymWrites {
+		if w[0] == part && w[1] == reg {
+			n++
+		}
+	}
+	return n
+}
+
+func TestBankEncodeDecodeRoundTrip(t *testing.T) {
+	pSpec, ok := LookupFMPreset("ym2612_slap_bass")
+	if !ok {
+		t.Fatal("missing built-in preset ym2612_slap_bass")
+	}
+	fmPatch := PackFMPatch(pSpec.Name, pSpec.Alg, pSpec.FB, 0xC0, 0, 0, pSpec.Ops, 0xFF)
+	rawPCM := []byte{0x80, 0x90, 0xB0, 0xE0, 0xC0, 0x80, 0x40, 0x20}
+	dpcm := EncodeDPCM4(rawPCM)
+
+	orig := &Bank{
+		FMPatches: []FMPatch{fmPatch},
+		PSGPatches: []PSGPatch{
+			{Name: "arp", VolMacro: 0, PitchMacro: 0xFF, ArpMacro: 1, NoiseMode: 0, Flags: 0},
+		},
+		Macros: []Macro{
+			{Name: "vol", Target: MacroPSGVol, Rate: 1, LoopPoint: 0xFF, Steps: []int8{15, 12, 8, 4, 0}},
+			{Name: "arp", Target: MacroArp, Rate: 2, LoopPoint: 0, Steps: []int8{0, 7, 12}},
+		},
+		Samples: []Sample{
+			{Name: "kick", SampleRate: 11025, Codec: CodecDPCM4, Data: dpcm},
+		},
+		Songs: []Song{
+			{
+				Name:         "test_song",
+				ClockMode:    Clock60Hz,
+				BPM:          138,
+				TicksPerBeat: 12,
+				BeatsPerBar:  4,
+				LFO:          0x09,
+				Tracks: [ChannelCount][]byte{
+					0: {OpSetPatch, 0, OpSetVol, 120, OpDurMin + 5, 36, 43, OpEnd},
+					6: {OpSetPatch, 0, OpDurMin + 5, 48, 55, OpEnd},
+				},
+			},
+		},
+		SFX: []SFX{
+			{
+				Name:     "slash",
+				Priority: 8,
+				Lanes: []SFXLane{
+					{Class: LaneClassFM, Data: []byte{OpSetPatch, 0, OpDurMin + 3, 60, OpEnd}},
+					{Class: LaneClassPCM, Data: []byte{OpPlayPCM, 0, 140, OpEnd}},
+				},
+			},
+		},
+	}
+
+	raw, err := orig.Encode()
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
+	dec, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode failed: %v", err)
+	}
+	if len(dec.FMPatches) != 1 || dec.FMPatches[0].Regs != orig.FMPatches[0].Regs || dec.FMPatches[0].CarrierMask != orig.FMPatches[0].CarrierMask {
+		t.Fatalf("FM patch mismatch after round-trip")
+	}
+	if len(dec.PSGPatches) != 1 || dec.PSGPatches[0].VolMacro != 0 || dec.PSGPatches[0].ArpMacro != 1 {
+		t.Fatalf("PSG patch mismatch after round-trip")
+	}
+	if len(dec.Macros) != 2 || len(dec.Macros[0].Steps) != 5 || dec.Macros[1].LoopPoint != 0 {
+		t.Fatalf("macro mismatch after round-trip")
+	}
+	if len(dec.Samples) != 1 || !bytes.Equal(dec.Samples[0].Data, dpcm) || dec.Samples[0].SampleRate != 11025 {
+		t.Fatalf("sample mismatch after round-trip")
+	}
+	if len(dec.Songs) != 1 || !bytes.Equal(dec.Songs[0].Tracks[0], orig.Songs[0].Tracks[0]) {
+		t.Fatalf("song track 0 mismatch after round-trip")
+	}
+	if len(dec.SFX) != 1 || len(dec.SFX[0].Lanes) != 2 || dec.SFX[0].Priority != 8 {
+		t.Fatalf("sfx mismatch after round-trip")
+	}
+}
+
+func TestPlayerOpcodesSubroutinesCh3SFXAndHotSwap(t *testing.T) {
+	bassSpec, _ := LookupFMPreset("ym2612_slap_bass")
+	organSpec, _ := LookupFMPreset("ym2612_organ")
+	metalSpec, _ := LookupFMPreset("ym2612_metal")
+
+	// Pattern subroutine at end of track 0: play C3 then G3 then OpRet.
+	// Header: OpSetPatch 0 (2), OpCall rel=+4 trans=+2 volOff=-8 (5), OpEnd (1) -> offset 8
+	var tr0 []byte
+	tr0 = append(tr0, OpSetPatch, 0, OpSetVol, 110, OpDurMin+1) // 5 bytes
+	// Call subroutine right after OpEnd (rel = +1)
+	tr0 = append(tr0, OpCall)
+	relBytes := make([]byte, 2)
+	binary.LittleEndian.PutUint16(relBytes, 1)
+	tr0 = append(tr0, relBytes...)
+	volOff := int8(-8)
+	tr0 = append(tr0, 2, byte(volOff)) // transpose +2, volOff -8
+	tr0 = append(tr0, OpEnd)
+	// Subroutine body:
+	tr0 = append(tr0, 36, 43, OpRet)
+
+	// Track 2 (FM3): Ch3 Special Mode chord
+	tr2 := []byte{OpSetPatch, 1, OpDurMin + 3, OpCh3Chord, 48, 52, 55, 60, OpEnd}
+
+	// Track 5 (FM6): PCM drum hit
+	pcmData := EncodeDPCM4([]byte{0x80, 0xA0, 0xD0, 0xF0, 0xA0, 0x60, 0x30, 0x80})
+	tr5 := []byte{OpDurMin + 3, OpPlayPCM, 0, 0, OpEnd}
+
+	// Track 6 (PSG1): arpeggio + volume envelope macro
+	tr6 := []byte{OpSetPatch, 0, OpDurMin + 5, 48, OpEnd}
+
+	bank := &Bank{
+		FMPatches: []FMPatch{
+			PackFMPatch("bass", bassSpec.Alg, bassSpec.FB, 0xC0, 0, 0, bassSpec.Ops, 0xFF),
+			PackFMPatch("organ", organSpec.Alg, organSpec.FB, 0xC0, 0, 0, organSpec.Ops, 0xFF),
+			PackFMPatch("metal", metalSpec.Alg, metalSpec.FB, 0xC0, 0, 0, metalSpec.Ops, 0xFF),
+		},
+		PSGPatches: []PSGPatch{
+			{Name: "arp", VolMacro: 0, PitchMacro: 0xFF, ArpMacro: 1},
+		},
+		Macros: []Macro{
+			{Target: MacroPSGVol, Rate: 1, LoopPoint: 0xFF, Steps: []int8{15, 12, 9, 6, 3, 0}},
+			{Target: MacroArp, Rate: 1, LoopPoint: 0, Steps: []int8{0, 7, 12}},
+		},
+		Samples: []Sample{
+			{Name: "kick", SampleRate: 11025, Codec: CodecDPCM4, Data: pcmData},
+		},
+		Songs: []Song{
+			{
+				Name:         "demo",
+				ClockMode:    Clock60Hz,
+				BPM:          120,
+				TicksPerBeat: 4,
+				BeatsPerBar:  4,
+				Tracks: [ChannelCount][]byte{
+					0: tr0,
+					2: tr2,
+					5: tr5,
+					6: tr6,
+				},
+				Sections: []SongSection{{Name: "main", StartBar: 0, BarCount: 1}},
+			},
+		},
+		SFX: []SFX{
+			{
+				Name:     "clash",
+				Priority: 9,
+				Lanes: []SFXLane{
+					{Class: LaneClassFM, Data: []byte{OpSetPatch, 2, OpDurMin + 1, 60, OpEnd}},
+				},
+			},
+		},
+	}
+
+	sink := &spySink{}
+	pl := NewPlayer(sink, 44100)
+	raw, err := bank.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	pl.LoadBank(bank, len(raw))
+	pl.PlaySong(0)
+
+	// Step several samples so both ticks and DAC samples run.
+	for i := 0; i < 4000; i++ {
+		pl.StepSample()
+	}
+
+	if sink.countYMReg(0, 0x28) == 0 {
+		t.Fatal("expected YM2612 key-on writes")
+	}
+	if sink.countYMReg(0, 0x27) == 0 {
+		t.Fatal("expected Ch3 Special Mode 0x27 write")
+	}
+	if sink.countYMReg(0, 0x2A) == 0 {
+		t.Fatal("expected DAC 0x2A PCM sample writes")
+	}
+	if len(sink.psgWrites) == 0 {
+		t.Fatal("expected SN76489 PSG writes")
+	}
+
+	// Trigger SFX and confirm dynamic channel steal + restoration.
+	if !pl.PlaySFX(0) {
+		t.Fatal("expected PlaySFX(0) to allocate a channel")
+	}
+	for i := 0; i < 10; i++ {
+		pl.StepTick()
+	}
+	if st := pl.Status(); st.SFXPlaying != 0 {
+		t.Fatalf("expected short SFX to finish and release slot, still playing=%d", st.SFXPlaying)
+	}
+
+	// Verify immediate patch hot-swap does not panic or stop playback.
+	bank2 := *bank
+	bank2.FMPatches = append([]FMPatch(nil), bank.FMPatches...)
+	bank2.FMPatches[0].FBAlg = (3 << 3) | 2
+	pl.PlaySong(0)
+	pl.StepTick()
+	before := len(sink.ymWrites)
+	pl.HotSwapPatches(&bank2, len(raw))
+	if len(sink.ymWrites) <= before {
+		t.Fatal("expected HotSwapPatches to reload active FM patch registers immediately")
+	}
+}
+
+func TestDPCM4RoundTripSignal(t *testing.T) {
+	src := make([]byte, 64)
+	for i := range src {
+		v := 128.0 + 90.0*math.Sin(2.0*math.Pi*float64(i)/16.0)
+		src[i] = uint8(v)
+	}
+	enc := EncodeDPCM4(src)
+	if len(enc) != 32 {
+		t.Fatalf("expected 2:1 compression (32 bytes), got %d", len(enc))
+	}
+	dec := DecodeDPCM4(enc, len(src))
+	var maxDiff int
+	for i := range src {
+		d := int(src[i]) - int(dec[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > maxDiff {
+			maxDiff = d
+		}
+	}
+	if maxDiff > 40 {
+		t.Fatalf("DPCM4 reconstruction drift too large: maxDiff=%d", maxDiff)
+	}
+}
+
+func TestBPMToTimerBFullRangeAccuracy(t *testing.T) {
+	const ymTimerBaseHz = (53693175.0 / 7.0) / (144.0 * 16.0)
+	for bpm := MinBPM; bpm <= MaxBPM; bpm++ {
+		tb, div := BPMToTimerB(bpm, 24)
+		if div < 1 {
+			t.Fatalf("bpm=%d returned invalid tickDiv=%d", bpm, div)
+		}
+		if bpm <= 32 && div < 2 {
+			t.Fatalf("bpm=%d below bare Timer B floor must enable tickDiv>=2, got %d", bpm, div)
+		}
+		actualHz := ymTimerBaseHz / (float64(256-int(tb)) * float64(div))
+		wantHz := float64(bpm) * 24.0 / 60.0
+		errPct := math.Abs(actualHz-wantHz) / wantHz * 100.0
+		if errPct > 2.5 {
+			t.Fatalf("bpm=%d -> TimerB=%d div=%d actual=%.2fHz want=%.2fHz (err=%.2f%%)", bpm, tb, div, actualHz, wantHz, errPct)
+		}
+	}
+}
+
+func TestPlayerExtendedOpcodesAndOPN8MHzTuning(t *testing.T) {
+	brassSpec, _ := LookupFMPreset("ym2612_brass")
+	fmPatch := PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	// Set SSG-EG on op1 to ensure OpSetPatch writes 0x90..0x9C.
+	fmPatch.Regs[24] = 0x0B
+
+	// Track 0 (FM1): OPN 8 MHz note 48 + OpGateTicks + OpPitchBend + OpVibratoEx + OpTieExt
+	tr0 := []byte{
+		OpSetPatch, 0,
+		OpSetVol, 120,
+		OpGateTicks, 3,
+		OpVibratoEx, 0, 1, 0xFF, 0xFE, // monotonic pitch drop (-2/tick)
+		OpDurMin + 5, 48,
+		OpPitchBend, 0x40, 0x00, // +1 semitone (+64)
+		OpTieExt, 4,
+		OpEnd,
+	}
+	// FM Ch3 sweep SFX (dur=3, 4 freqs, 4 deltas)
+	fmSFX := []byte{
+		OpSetPatch, 0,
+		OpSetPan, 0xC0,
+		OpCh3SweepSFX, 3,
+		0x80, 0x22, 0x90, 0x22, 0xA0, 0x22, 0xB0, 0x22,
+		0x02, 0xFE, 0x04, 0xFC,
+		OpEnd,
+	}
+	// PSG Ch2+Noise 2-segment sweep SFX
+	psgSFX := []byte{
+		OpPSGSweepSFX, 2, 0x07, 0x40, 0x01, 0x02, 0x00, 0x10, 0x20, 0x10, 0x10,
+		OpPSGSweepSFX, 2, 0x05, 0x80, 0x00, 0xFE, 0xFF, 0x30, 0x40, 0x10, 0x10,
+		OpEnd,
+	}
+
+	bank := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{fmPatch},
+		Songs: []Song{{
+			Name:         "v3_opcodes",
+			ClockMode:    ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks:       [ChannelCount][]byte{0: tr0},
+		}},
+		SFX: []SFX{
+			{Name: "fm_sweep", Priority: 8, Lanes: []SFXLane{{Class: LaneClassFMCh3, Data: fmSFX}}},
+			{Name: "psg_sweep", Priority: 8, Lanes: []SFXLane{{Class: LaneClassPSGNoise, Data: psgSFX}}},
+		},
+	}
+
+	raw, err := bank.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	dec, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if (dec.Flags & FlagOPN8MHz) == 0 {
+		t.Fatal("FlagOPN8MHz lost across Encode/Decode")
+	}
+
+	sink := &spySink{}
+	pl := NewPlayer(sink, 44100)
+	pl.LoadBank(dec, len(raw))
+	pl.PlaySong(0)
+	if !pl.PlaySFX(0) || !pl.PlaySFX(1) {
+		t.Fatal("expected FMCh3 and PSGNoise SFX to start")
+	}
+	for i := 0; i < 20; i++ {
+		pl.StepTick()
+	}
+
+	// Verify SSG-EG reg 0x90 was written, Ch3 Special Mode engaged and later cleared, and PSG noise wrote 0xE7/0xE5.
+	if sink.countYMReg(0, 0x90) == 0 {
+		t.Fatal("expected OpSetPatch to write SSG-EG reg 0x90")
+	}
+	sawCh3On, sawCh3Off := false, false
+	for _, w := range sink.ymWrites {
+		if w[0] == 0 && w[1] == 0x27 {
+			if (w[2] & 0x40) != 0 {
+				sawCh3On = true
+			} else if sawCh3On {
+				sawCh3Off = true
+			}
+		}
+	}
+	if !sawCh3On || !sawCh3Off {
+		t.Fatalf("expected Ch3 Special Mode on then off (on=%v off=%v)", sawCh3On, sawCh3Off)
+	}
+	sawE7, sawE5 := false, false
+	for _, b := range sink.psgWrites {
+		if b == 0xE7 {
+			sawE7 = true
+		}
+		if b == 0xE5 {
+			sawE5 = true
+		}
+	}
+	if !sawE7 || !sawE5 {
+		t.Fatalf("expected chained OpPSGSweepSFX noise bytes 0xE7 and 0xE5 (e7=%v e5=%v)", sawE7, sawE5)
+	}
+}
+
+func TestDesktopZ80HostDriverRingQueueSFXAndRestart(t *testing.T) {
+	brassSpec, _ := LookupFMPreset("ym2612_brass")
+	fmPatch := PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	bank := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{fmPatch},
+		Songs: []Song{{
+			Name:         "bgm0",
+			ClockMode:    ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [ChannelCount][]byte{
+				0: {OpSetPatch, 0, OpSetVol, 110, OpDurMin + 3, 48, 52, 55, OpLoop, 0xFC, 0xFF},
+				2: {OpSetPatch, 0, OpSetVol, 110, OpDurMin + 3, 60, 64, OpLoop, 0xFD, 0xFF},
+			},
+		}},
+		SFX: []SFX{
+			{Name: "ch3", Priority: 8, Lanes: []SFXLane{{Class: LaneClassFMCh3, Data: []byte{
+				OpSetPatch, 0, OpSetPan, 0xC0,
+				OpCh3SweepSFX, 4,
+				0x80, 0x22, 0x90, 0x22, 0xA0, 0x22, 0xB0, 0x22,
+				0x02, 0xFE, 0x02, 0xFE,
+				OpEnd,
+			}}}},
+			{Name: "psg", Priority: 8, Lanes: []SFXLane{{Class: LaneClassPSGNoise, Data: []byte{
+				OpPSGSweepSFX, 4, 0x07, 0x40, 0x01, 0x02, 0x00, 0x10, 0x20, 0x10, 0x10,
+				OpEnd,
+			}}}},
+		},
+	}
+	raw, err := bank.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	bankStr := string(raw)
+
+	var mu sync.Mutex
+	var ymLog [][3]uint8
+	var psgLog []uint8
+	z80.SetDesktopWriteObserver(
+		func(part, reg, val uint8) {
+			mu.Lock()
+			ymLog = append(ymLog, [3]uint8{part, reg, val})
+			mu.Unlock()
+		},
+		func(val uint8) {
+			mu.Lock()
+			psgLog = append(psgLog, val)
+			mu.Unlock()
+		},
+	)
+	defer z80.SetDesktopWriteObserver(nil, nil)
+
+	Start(bankStr)
+	defer Stop()
+
+	// Fire a 6-command lock-free burst and confirm zero drops.
+	PlayBGM(0)
+	SetBGMVolume(16)
+	PauseBGM()
+	ResumeBGM()
+	PlaySFX(0)
+	PlaySFX(1)
+
+	if !PlayingBGM() {
+		t.Fatal("expected PlayingBGM() == true after ring-queue burst")
+	}
+
+	// Step several frames so both Timer A (SFX) and Timer B (BGM) advance.
+	for f := 0; f < 8; f++ {
+		engine.SyncYM2612Desktop(nil, nil)
+	}
+
+	// StopBGM must clear PlayingBGM() while active SFX continue.
+	PlaySFX(0)
+	PlaySFX(1)
+	StopBGM()
+	if PlayingBGM() {
+		t.Fatal("expected PlayingBGM() == false after StopBGM()")
+	}
+	mu.Lock()
+	preYM := len(ymLog)
+	prePSG := len(psgLog)
+	mu.Unlock()
+	for f := 0; f < 8; f++ {
+		engine.SyncYM2612Desktop(nil, nil)
+	}
+	mu.Lock()
+	postYM := len(ymLog)
+	postPSG := len(psgLog)
+	mu.Unlock()
+	if postYM <= preYM || postPSG <= prePSG {
+		t.Fatalf("expected active FM+PSG SFX to continue after StopBGM (ym=%d->%d psg=%d->%d)",
+			preYM, postYM, prePSG, postPSG)
+	}
+
+	// Verify Stop -> Start cleanly re-syncs mbTail and restarts BGM.
+	Stop()
+	Start(bankStr)
+	PlayBGM(0)
+	FadeBGM(1)
+	if !PlayingBGM() {
+		t.Fatal("expected PlayingBGM() == true after Stop/Start restart")
+	}
+	for f := 0; f < 160; f++ {
+		engine.SyncYM2612Desktop(nil, nil)
+		if !PlayingBGM() {
+			break
+		}
+	}
+	if PlayingBGM() {
+		t.Fatal("expected FadeBGM(1) to fade out and stop BGM")
+	}
+}
+
+func TestEncodeSweepRegFMAndPSG(t *testing.T) {
+	// FM downward 2-octave sweep C5 -> C3 shares one block so step is negative without wrap.
+	fmStart, fmStep := EncodeSweepReg(false, NoteToFreqHz(60), NoteToFreqHz(36), 16)
+	if fmStep >= 0 {
+		t.Fatalf("expected negative FM downward sweep step, got start=0x%04X step=%d", fmStart, fmStep)
+	}
+	fmEnd := uint16(int(fmStart) + int(fmStep)*15)
+	if (fmStart >> 11) != (fmEnd >> 11) {
+		t.Fatalf("FM sweep crossed block boundary: start=0x%04X end=0x%04X", fmStart, fmEnd)
+	}
+	if (fmEnd & 0x7FF) == 0 {
+		t.Fatalf("FM sweep underflowed F-number: end=0x%04X", fmEnd)
+	}
+
+	// PSG upward sweep 180Hz -> 640Hz decreases 10-bit period smoothly.
+	psgStart, psgStep := EncodeSweepReg(true, 180, 640, 12)
+	if psgStep >= 0 {
+		t.Fatalf("expected negative PSG period delta for upward pitch sweep, got start=%d step=%d", psgStart, psgStep)
+	}
+	psgEnd := int(psgStart) + int(psgStep)*11
+	if psgEnd < 1 || psgEnd > 1023 {
+		t.Fatalf("PSG sweep end out of 10-bit range: %d", psgEnd)
+	}
+}

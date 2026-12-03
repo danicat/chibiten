@@ -1,0 +1,55 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"io"
+	"os/exec"
+	"runtime"
+	"strings"
+
+	"github.com/danicat/chibiten/internal/compiler"
+)
+
+func runDoctor(args []string, stdout, stderr io.Writer) int {
+	writeln(stdout, "Chibiten Doctor")
+	writef(stdout, "  Go toolchain : %s (%s/%s)\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+
+	if emu := detectEmulator(); emu != "" {
+		writef(stdout, "  Emulator     : %s\n", emu)
+	} else {
+		writeln(stdout, "  Emulator     : not found (install blastem or ares for Mega Drive testing)")
+	}
+
+	for _, tool := range []string{"golangci-lint", "godoctor"} {
+		if p, err := exec.LookPath(tool); err == nil {
+			writef(stdout, "  %-12s : %s\n", tool, p)
+		} else {
+			writef(stdout, "  %-12s : not installed (optional)\n", tool)
+		}
+	}
+
+	if len(args) > 0 {
+		res, err := compiler.Check(compiler.CheckConfig{}, args...)
+		if err != nil {
+			writef(stderr, "  Package check (%s): FAILED\n%v\n", strings.Join(args, " "), err)
+			return 1
+		}
+		p := res.WRAMProfile
+		writef(stdout, "  Package check (%s): OK (.data=%d B, .bss=%d B, stack~=%d B, spills=%d)\n",
+			strings.Join(args, " "), p.StaticDataBytes, p.StaticBSSBytes, p.EstStackBytes, len(p.SpillWarnings))
+	}
+	return 0
+}

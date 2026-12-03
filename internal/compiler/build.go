@@ -1,0 +1,455 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package compiler wires Chibiten's end-to-end compilation pipeline from
+// Strict Hardware Go validation through IR lowering, optimization, native
+// 68000 code generation, linking, and Mega Drive ROM packaging.
+package compiler
+
+import (
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+
+	"github.com/danicat/chibiten/internal/arch/m68k"
+	"github.com/danicat/chibiten/internal/arch/z80"
+	"github.com/danicat/chibiten/internal/checker"
+	"github.com/danicat/chibiten/internal/ir"
+	"github.com/danicat/chibiten/internal/rom"
+)
+
+// Target identifiers accepted by compiler and CLI.
+const (
+	TargetMegaDrive = "megadrive"
+	TargetZ80       = "z80"
+	TargetSegaCD    = "segacd"
+	Target32X       = "32x"
+)
+
+// TargetInfo describes a console build target and its readiness status.
+type TargetInfo struct {
+	Name   string
+	Status string
+	Notes  string
+}
+
+// Targets returns all known Chibiten console targets in display order.
+func Targets() []TargetInfo {
+	return []TargetInfo{
+		{
+			Name:   TargetMegaDrive,
+			Status: "ready",
+			Notes:  "Sega Mega Drive / Genesis (Motorola 68000, VDP H40, SN76489 PSG, .md ROM)",
+		},
+		{
+			Name:   TargetZ80,
+			Status: "ready",
+			Notes:  "Sega Mega Drive Zilog Z80 co-processor (YM2612 FM, SN76489 PSG, 8 KB Z80 RAM binary)",
+		},
+		{
+			Name:   TargetSegaCD,
+			Status: "planned (Milestone 2)",
+			Notes:  "Sega CD expansion (dual 68000, 256 KB Word RAM, RF5C164 PCM, CD-DA, ISO-9660)",
+		},
+		{
+			Name:   Target32X,
+			Status: "planned (Milestone 2)",
+			Notes:  "Sega 32X expansion (Master/Slave Hitachi SH-2, dual overlay framebuffers, PWM, .32x ROM)",
+		},
+	}
+}
+
+// NormalizeTarget maps accepted target aliases onto canonical target names.
+func NormalizeTarget(target string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(target))
+	if norm == "" {
+		return TargetMegaDrive, nil
+	}
+	switch norm {
+	case TargetMegaDrive, "md", "genesis":
+		return TargetMegaDrive, nil
+	case TargetZ80, "md-z80":
+		return TargetZ80, nil
+	case TargetSegaCD, "mcd", "megacd":
+		return TargetSegaCD, nil
+	case Target32X, "m32x", "mega32x":
+		return Target32X, nil
+	default:
+		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s; planned for Milestone 2: %s, %s)",
+			target, TargetMegaDrive, TargetZ80, TargetSegaCD, Target32X)
+	}
+}
+
+// CheckConfig configures Strict Hardware Go package loading and validation.
+type CheckConfig struct {
+	Dir        string
+	BuildFlags []string
+	WRAMBudget uint32
+}
+
+// BuildConfig configures an end-to-end console ROM build.
+type BuildConfig struct {
+	Target        string
+	Dir           string
+	BuildFlags    []string
+	WRAMBudget    uint32
+	Copyright     string
+	Title         string
+	OverseasTitle string
+	Serial        string
+	Region        string
+	EnableSRAM    bool
+	SRAMStart     uint32
+	SRAMEnd       uint32
+	SRAMExplicit  bool
+	TitleExplicit bool
+}
+
+// BuildResult holds the compiled console ROM image and intermediate artifacts.
+type BuildResult struct {
+	Target       string
+	ROM          []byte
+	CheckResult  *checker.Result
+	Program      *ir.Program
+	CompiledUnit *m68k.CompiledUnit
+	Z80Image     *z80.LinkedImage
+	Z80Images    []*z80.LinkedImage
+}
+
+// Check loads Go packages with -tags=chibiten_md and runs Strict Hardware Go v1 validation.
+func Check(cfg CheckConfig, patterns ...string) (*checker.Result, error) {
+	if len(patterns) == 0 {
+		return nil, fmt.Errorf("compiler: at least one package pattern is required")
+	}
+	flags := defaultBuildFlags(cfg.BuildFlags)
+	roots, err := loadPackages(cfg.Dir, flags, patterns...)
+	if err != nil {
+		return nil, err
+	}
+	return checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: flags,
+		WRAMBudget: cfg.WRAMBudget,
+	}, roots)
+}
+
+// Build compiles Go packages into a target console binary image, failing fast on
+// unsupported expansion targets or any validation, lowering, codegen, or link error.
+func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
+	if len(patterns) == 0 {
+		return nil, fmt.Errorf("compiler: at least one package pattern is required")
+	}
+
+	target, err := NormalizeTarget(cfg.Target)
+	if err != nil {
+		return nil, err
+	}
+
+	switch target {
+	case TargetMegaDrive:
+		// Supported Milestone 1 target; continue below.
+	case TargetZ80:
+		return buildZ80(cfg, patterns...)
+	case TargetSegaCD:
+		_, stubErr := rom.BuildSegaCDISO(rom.SegaCDConfig{Title: cfg.Title})
+		return nil, fmt.Errorf("compiler: target %q is not implemented yet (planned for Milestone 2: Sub-CPU 68000, Word RAM, and ISO-9660 disc image): %w",
+			TargetSegaCD, stubErr)
+	case Target32X:
+		_, stubErr := rom.Build32XROM(rom.S32XConfig{Title: cfg.Title})
+		return nil, fmt.Errorf("compiler: target %q is not implemented yet (planned for Milestone 2: Master/Slave Hitachi SH-2 codegen and MARS .32x ROM): %w",
+			Target32X, stubErr)
+	default:
+		return nil, fmt.Errorf("compiler: unsupported target %q", target)
+	}
+
+	flags := defaultBuildFlags(cfg.BuildFlags)
+	roots, err := loadPackages(cfg.Dir, flags, patterns...)
+	if err != nil {
+		return nil, err
+	}
+
+	checkRes, err := checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: flags,
+		WRAMBudget: cfg.WRAMBudget,
+	}, roots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: strict hardware go check failed:\n%w", err)
+	}
+
+	if !hasMainPackage(roots) {
+		return nil, fmt.Errorf("compiler: build requires a main package with func main()")
+	}
+
+	var runtimePkgs []*packages.Package
+	if checkRes.UsesEbitenSubset {
+		runtimePkgs, err = loadPackages(cfg.Dir, flags, "github.com/danicat/chibiten/internal/ebitenrt")
+		if err != nil {
+			return nil, fmt.Errorf("compiler: failed to load ebiten runtime: %w", err)
+		}
+		for _, rp := range runtimePkgs {
+			if len(rp.Errors) > 0 {
+				return nil, fmt.Errorf("compiler: ebiten runtime package %s load error: %s", rp.PkgPath, rp.Errors[0].Error())
+			}
+		}
+	}
+
+	prog, err := ir.LowerPackages(ir.LowerConfig{
+		Target:        "md",
+		Dir:           cfg.Dir,
+		BuildFlags:    flags,
+		RuntimePkgs:   runtimePkgs,
+		DirectiveBake: checkRes.DirectiveBake,
+	}, roots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: IR lowering failed: %w", err)
+	}
+	if len(prog.Units) < 1 || prog.Units[0] == nil || prog.Units[0].Arch != ir.ArchM68k {
+		return nil, fmt.Errorf("compiler: expected primary Mega Drive 68000 CPUUnit, got %d units", len(prog.Units))
+	}
+	unit := prog.Units[0]
+	if unit.Entry == nil {
+		return nil, fmt.Errorf("compiler: missing entry function (expected package main with func main())")
+	}
+
+	if err := ir.OptimizeProgram(prog); err != nil {
+		return nil, fmt.Errorf("compiler: IR optimization failed: %w", err)
+	}
+
+	// Compile and link any embedded Z80 coprocessor CPUUnits lowered from z80.Launch(...)
+	// and patch their linked 8 KB binaries into the 68000 unit's .rodata blobs.
+	var z80Images []*z80.LinkedImage
+	if len(prog.Units) > 1 {
+		roByName := make(map[string]*ir.Global, len(unit.Rodata))
+		for _, g := range unit.Rodata {
+			if g != nil {
+				roByName[g.Name] = g
+			}
+		}
+		for _, sub := range prog.Units[1:] {
+			if sub == nil || sub.Arch != ir.ArchZ80 {
+				return nil, fmt.Errorf("compiler: unsupported coprocessor CPUUnit %v in Mega Drive build", sub)
+			}
+			zcu, err := z80.CompileUnit(sub)
+			if err != nil {
+				return nil, fmt.Errorf("compiler: embedded Z80 unit %s codegen failed: %w", sub.Name, err)
+			}
+			zimg, err := z80.Link(zcu)
+			if err != nil {
+				return nil, fmt.Errorf("compiler: embedded Z80 unit %s link failed: %w", sub.Name, err)
+			}
+			blobGlob := roByName[sub.EmbeddedBlobSym]
+			strGlob := roByName[sub.EmbeddedStrSym]
+			if blobGlob == nil || strGlob == nil {
+				return nil, fmt.Errorf("compiler: missing host .rodata symbols (%s, %s) for embedded Z80 unit %s",
+					sub.EmbeddedBlobSym, sub.EmbeddedStrSym, sub.Name)
+			}
+			blobGlob.InitData = append([]byte(nil), zimg.Binary...)
+			blobGlob.Type = ir.ArrayType(ir.U8Type, uint32(len(zimg.Binary)))
+			if len(strGlob.InitData) < 8 {
+				strGlob.InitData = make([]byte, 8)
+			}
+			binary.BigEndian.PutUint32(strGlob.InitData[4:8], uint32(len(zimg.Binary)))
+			z80Images = append(z80Images, zimg)
+		}
+		if err := ir.LayoutUnit(unit); err != nil {
+			return nil, fmt.Errorf("compiler: re-layout after Z80 embedding failed: %w", err)
+		}
+	}
+
+	compiled, err := m68k.CompileUnit(unit)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: 68000 codegen failed: %w", err)
+	}
+
+	romMeta := checkRes.ROMMetadata
+	title := cfg.Title
+	if !cfg.TitleExplicit && title == "" {
+		title = romMeta.Title
+	}
+	overseasTitle := cfg.OverseasTitle
+	if overseasTitle == "" {
+		overseasTitle = romMeta.OverseasTitle
+	}
+	copyright := cfg.Copyright
+	if copyright == "" {
+		copyright = romMeta.Copyright
+	}
+	serial := cfg.Serial
+	if serial == "" {
+		serial = romMeta.Serial
+	}
+	region := cfg.Region
+	if region == "" {
+		region = romMeta.Region
+	}
+	enableSRAM := cfg.EnableSRAM
+	sramStart := cfg.SRAMStart
+	sramEnd := cfg.SRAMEnd
+	if !cfg.SRAMExplicit && !cfg.EnableSRAM {
+		enableSRAM = romMeta.EnableSRAM
+	}
+	if enableSRAM && sramStart == 0 && sramEnd == 0 && romMeta.EnableSRAM {
+		sramStart = romMeta.SRAMStart
+		sramEnd = romMeta.SRAMEnd
+	}
+
+	romBytes, err := rom.BuildMegaDriveROM(rom.MegaDriveConfig{
+		Copyright:     copyright,
+		DomesticTitle: title,
+		OverseasTitle: overseasTitle,
+		Serial:        serial,
+		Region:        region,
+		EnableSRAM:    enableSRAM,
+		SRAMStart:     sramStart,
+		SRAMEnd:       sramEnd,
+		Unit:          compiled,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compiler: ROM link/package failed: %w", err)
+	}
+
+	var firstZ80 *z80.LinkedImage
+	if len(z80Images) > 0 {
+		firstZ80 = z80Images[0]
+	}
+
+	return &BuildResult{
+		Target:       target,
+		ROM:          romBytes,
+		CheckResult:  checkRes,
+		Program:      prog,
+		CompiledUnit: compiled,
+		Z80Image:     firstZ80,
+		Z80Images:    z80Images,
+	}, nil
+}
+
+// BuildToFile runs Build and writes the resulting ROM image atomically to outPath.
+func BuildToFile(cfg BuildConfig, outPath string, patterns ...string) (*BuildResult, error) {
+	if strings.TrimSpace(outPath) == "" {
+		return nil, fmt.Errorf("compiler: output path must not be empty")
+	}
+	res, err := Build(cfg, patterns...)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(outPath)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("compiler: create output directory %q: %w", dir, err)
+		}
+	}
+	if err := os.WriteFile(outPath, res.ROM, 0o644); err != nil {
+		return nil, fmt.Errorf("compiler: write ROM %q: %w", outPath, err)
+	}
+	return res, nil
+}
+
+func buildZ80(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
+	flags := cfg.BuildFlags
+	if len(flags) == 0 {
+		flags = []string{"-tags=chibiten_md,chibiten_z80"}
+	}
+	roots, err := loadPackages(cfg.Dir, flags, patterns...)
+	if err != nil {
+		return nil, err
+	}
+	wramBudget := cfg.WRAMBudget
+	if wramBudget == 0 {
+		wramBudget = uint32(z80.InitialSP)
+	}
+	checkRes, err := checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: flags,
+		WRAMBudget: wramBudget,
+	}, roots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: strict hardware go check (z80) failed:\n%w", err)
+	}
+	if !hasMainPackage(roots) {
+		return nil, fmt.Errorf("compiler: z80 build requires a main package with func main()")
+	}
+
+	prog, err := ir.LowerPackages(ir.LowerConfig{
+		Target:        "z80",
+		Dir:           cfg.Dir,
+		BuildFlags:    flags,
+		DirectiveBake: checkRes.DirectiveBake,
+	}, roots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: z80 IR lowering failed: %w", err)
+	}
+	if len(prog.Units) != 1 || prog.Units[0] == nil {
+		return nil, fmt.Errorf("compiler: expected 1 Z80 CPUUnit, got %d", len(prog.Units))
+	}
+	if err := ir.OptimizeProgram(prog); err != nil {
+		return nil, fmt.Errorf("compiler: z80 IR optimization failed: %w", err)
+	}
+	cu, err := z80.CompileUnit(prog.Units[0])
+	if err != nil {
+		return nil, fmt.Errorf("compiler: z80 codegen failed: %w", err)
+	}
+	img, err := z80.Link(cu)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: z80 link failed: %w", err)
+	}
+	return &BuildResult{
+		Target:      TargetZ80,
+		ROM:         img.Binary,
+		CheckResult: checkRes,
+		Program:     prog,
+		Z80Image:    img,
+	}, nil
+}
+
+func defaultBuildFlags(flags []string) []string {
+	if len(flags) > 0 {
+		return flags
+	}
+	return []string{"-tags=chibiten_md"}
+}
+
+func loadPackages(dir string, flags []string, patterns ...string) ([]*packages.Package, error) {
+	loadCfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
+			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedDeps |
+			packages.NeedImports | packages.NeedModule,
+		Dir:        dir,
+		BuildFlags: flags,
+	}
+	roots, err := packages.Load(loadCfg, patterns...)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: failed to load packages: %w", err)
+	}
+	if len(roots) == 0 {
+		return nil, fmt.Errorf("compiler: no packages matched %v", patterns)
+	}
+	return roots, nil
+}
+
+func hasMainPackage(roots []*packages.Package) bool {
+	for _, r := range roots {
+		if r != nil && r.Name == "main" && r.Types != nil {
+			if r.Types.Scope().Lookup("main") != nil {
+				return true
+			}
+		}
+	}
+	return false
+}

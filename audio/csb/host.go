@@ -1,0 +1,93 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build !chibiten_z80
+
+package csb
+
+import "github.com/danicat/chibiten/hw/z80"
+
+// sendCmd pushes a 4-byte command tuple into the 8-entry lock-free 68K<->Z80
+// mailbox ring queue (0x1F10..0x1F2F) and bumps MBHead (0x1F00).
+// It never spins waiting for Z80 ack; it only performs a bounded wait if all 7
+// queue slots are currently full.
+func sendCmd(cmd, arg0, arg1, arg2 uint8) {
+	head := z80.GetByte(MBHead) & 7
+	next := (head + 1) & 7
+	for w := uint16(0); w < 4096; w++ {
+		if next != (z80.GetByte(MBTail) & 7) {
+			break
+		}
+	}
+	slot := MBQueueBase + (head << 2)
+	z80.PutByte(slot+0, cmd)
+	z80.PutByte(slot+1, arg0)
+	z80.PutByte(slot+2, arg1)
+	z80.PutByte(slot+3, arg2)
+	z80.PutByte(MBHead, next)
+}
+
+// Start boots the CSB Z80 sound driver on the audio coprocessor and binds bank.
+func Start(bank string) {
+	z80.Launch(MainLoop)
+	z80.BindData(bank)
+	sendCmd(CmdInit, 0, 0, 0)
+}
+
+// Stop halts the CSB sound driver cleanly.
+func Stop() {
+	z80.Stop()
+}
+
+// PlayBGM starts or restarts BGM song id.
+func PlayBGM(id uint8) {
+	sendCmd(CmdPlayBGM, id, 0, 0)
+}
+
+// StopBGM silences active BGM channels while preserving in-flight SFX.
+func StopBGM() {
+	sendCmd(CmdStopBGM, 0, 0, 0)
+}
+
+// FadeBGM smoothly attenuates active BGM channels to silence.
+// speed=0 selects the default step divider (2 Timer A ticks per step);
+// non-zero sets a custom Timer A divider.
+func FadeBGM(speed uint8) {
+	sendCmd(CmdFadeBGM, speed, 0, 0)
+}
+
+// PauseBGM silences BGM output while preserving the current playback position.
+func PauseBGM() {
+	sendCmd(CmdPauseBGM, 0, 0, 0)
+}
+
+// ResumeBGM restores FM/PSG voices and resumes paused BGM playback.
+func ResumeBGM() {
+	sendCmd(CmdResumeBGM, 0, 0, 0)
+}
+
+// SetBGMVolume sets global BGM attenuation (0 = full volume, 127 = silent).
+func SetBGMVolume(atten uint8) {
+	sendCmd(CmdSetBGMVolume, atten, 0, 0)
+}
+
+// PlaySFX triggers an atomic multi-channel SFX cue id with dynamic priority stealing.
+func PlaySFX(id uint8) {
+	sendCmd(CmdPlaySFX, id, 0, 0)
+}
+
+// PlayingBGM reports whether a BGM track is currently active in the sound driver.
+func PlayingBGM() bool {
+	return (z80.GetByte(MBStatus) & StatusBGMPlaying) != 0
+}

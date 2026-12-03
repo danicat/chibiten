@@ -1,0 +1,261 @@
+// Chibi Tenshi Title Theme: "Tenshi's Cloud"
+// Joyful, airy, angelic-playful 16-bit Mega Drive title theme in F Major (118 BPM).
+// Uses all 6 YM2612 FM channels (including FM3 4-note polyphonic chords + stereo delay echo)
+// and 3 SN76489 PSG channels (PSG1 sparkle, PSG2 chorus chimes, Noise hats; PSG3 idle for SFX).
+
+import "chibitenshi_instruments.cmml"
+
+song "title_tenshis_cloud" {
+  tempo = 118
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- Bass (FM1: warm bouncy FM bass) ---
+
+pattern t_bass_a =
+  (F2:8 R:8 C2:8 R:8 F2:8 C2:16 F2:16 C2:8 R:8) |
+  (C2:8 R:8 G2:8 R:8 C2:8 G2:16 C3:16 G2:8 R:8) |
+  (D2:8 R:8 A2:8 R:8 D2:8 A2:16 D3:16 A2:8 R:8) |
+  (Bb1:8 R:8 F2:8 R:8 C2:8 G2:8 C3:8 R:8) |
+
+pattern t_bass_a2 =
+  (F2:8 R:8 F3:8 R:8 F2:8 C2:8 F2:8 R:8) |
+  (A1:8 R:8 A2:8 R:8 A1:8 E2:8 A2:8 R:8) |
+  (Bb1:8 R:8 Bb2:8 R:8 Bb1:8 F2:8 Bb2:8 R:8) |
+  (C2:8 R:8 G2:8 R:8 F2:4 C2:8 F2:8) |
+
+pattern t_bass_b =
+  (Bb1:8 R:8 F2:8 R:8 Bb1:8 F2:8 Bb2:8 R:8) |
+  (A1:8 R:8 E2:8 R:8 A1:8 E2:8 A2:8 R:8) |
+  (G1:8 R:8 D2:8 R:8 G1:8 D2:8 G2:8 R:8) |
+  (C2:8 R:8 G2:8 R:8 C2:8 G2:8 C3:8 R:8) |
+
+pattern t_bass_c =
+  (F2:8 R:8 F3:8 R:8 F2:8 C2:8 F2:8 R:8) |
+  (D2:8 R:8 D3:8 R:8 D2:8 A2:8 D2:8 R:8) |
+  (Bb1:8 R:8 Bb2:8 R:8 C2:8 R:8 C3:8 R:8) |
+  (F2:8 R:8 C2:8 R:8 F2:4. R:8) |
+
+// --- Lead (FM2: crystalline angelic celesta / bell lead) ---
+
+pattern t_lead_a =
+  C5:8 F5:8 A5:4 G5:8 F5:8 C5:8 R:8 |
+  E5:8 G5:8 C6:4 A5:8 G5:8 E5:8 R:8 |
+  F5:8 A5:8 D6:4 C6:8 A5:8 F5:8 R:8 |
+  D5:8 F5:8 Bb5:8 A5:8 G5:8 A5:8 C6:8 G5:8 |
+
+pattern t_lead_a2 =
+  C5->F5:16 F5:16 A5:8 C6:8 A5:8 G5:8 F5:8 C5:8 R:8 |
+  E5:8 G5:8 A5:8 C6:8 A5:8 G5:8 E5:8 R:8 |
+  D5:8 F5:8 A5:8 D6:8 C6:8 Bb5:8 A5:8 R:8 |
+  G5:8 A5:8 C6:8 G5:8 F5:4. R:8 |
+
+pattern t_lead_b =
+  A5:4. F5:8 D5:8 F5:8 A5:8 R:8 |
+  G5:4. E5:8 C5:8 E5:8 G5:8 R:8 |
+  F5:8 D5:8 Bb4:8 D5:8 F5:8 G5:8 A5:8 R:8 |
+  G5:8 A5:8 C6:8 E6:8 C6:4 G5:8 R:8 |
+
+pattern t_lead_c =
+  C6:8 A5:8 F5:8 A5:8 C6:8 D6:8 C6:8 R:8 |
+  A5:8 F5:8 D5:8 F5:8 A5:8 C6:8 A5:8 R:8 |
+  Bb5:8 A5:8 G5:8 F5:8 G5:8 A5:8 C6:8 F6:8~ |
+  :4 C6:8 A5:8 F5:4. R:8 |
+
+// --- FM3 Special Mode: Lush 4-note Polyphonic Angelic Chords! ---
+
+pattern t_chords_a =
+  [F3 A3 C4 F4]:4. R:8 [F3 A3 C4 E4]:4 R:4 |
+  [E3 G3 C4 E4]:4. R:8 [E3 G3 C4 G4]:4 R:4 |
+  [D3 F3 A3 C4]:4. R:8 [D3 F3 A3 D4]:4 R:4 |
+  [D3 F3 Bb3 D4]:4 R:4 [E3 G3 C4 E4]:4 R:4 |
+
+pattern t_chords_a2 =
+  [F3 A3 C4 F4]:8@staccato R:8 [F3 A3 C4 E4]:8@staccato R:8 [F3 A3 C4 F4]:4 R:4 |
+  [E3 A3 C4 E4]:8@staccato R:8 [E3 G3 C4 E4]:8@staccato R:8 [E3 A3 C4 G4]:4 R:4 |
+  [D3 F3 Bb3 D4]:8@staccato R:8 [D3 F3 A3 D4]:8@staccato R:8 [D3 F3 Bb3 F4]:4 R:4 |
+  [E3 G3 C4 E4]:4 R:4 [F3 A3 C4 F4]:4. R:8 |
+
+pattern t_chords_b =
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [C3 E3 A3 C4]:2. R:4 |
+  [D3 G3 Bb3 D4]:2. R:4 |
+  [E3 G3 C4 E4]:2 [E3 G3 C4 G4]:4 R:4 |
+
+pattern t_chords_c =
+  [F3 A3 C4 F4]:8@staccato R:8 [F3 A3 C4 E4]:4 [F3 A3 C4 F4]:8@staccato R:8 R:4 |
+  [D3 F3 A3 D4]:8@staccato R:8 [D3 F3 A3 C4]:4 [D3 F3 A3 D4]:8@staccato R:8 R:4 |
+  [D3 F3 Bb3 D4]:4 R:4 [E3 G3 C4 E4]:4 R:4 |
+  [F3 A3 C4 F4]:2 [F3 A3 C4 E4]:4 R:4 |
+
+// --- FM4 Bridge: Legato Single-Line Cloud Strings Counter-Melody ---
+
+pattern t_strings_b =
+  D4:2 F4:4. G4:8 |
+  E4:2 C4:2 |
+  D4:2 Bb4:4 A4:4 |
+  G4:2 C5:4 R:4 |
+
+// --- FM5: Playful Sky-Flute & Glassy E-Piano Counter-Melody ---
+
+pattern t_ep_a =
+  (F4 A4 C5 A4):16*2 R:2 |
+  (E4 G4 C5 G4):16*2 R:2 |
+  (D4 F4 A4 F4):16*2 R:2 |
+  (D4 F4 Bb4 F4):16 (E4 G4 C5 G4):16 R:2 |
+
+pattern t_ep_a2 =
+  (F4 A4 C5 A4):16*2 R:2 |
+  (E4 A4 C5 A4):16*2 R:2 |
+  (D4 F4 Bb4 F4):16*2 R:2 |
+  (E4 G4 C5 G4):16*2 (F4 A4 C5 F5):16*2 |
+
+pattern t_flute_b =
+  R:2 D5:8 F5:8 A5:8 R:8 |
+  R:2 C5:8 E5:8 G5:8 R:8 |
+  R:2 D5:8 G5:8 Bb5:8 R:8 |
+  E5:8 G5:8 C6:8 R:8 G5:8 E5:8 C5:8 R:8 |
+
+pattern t_flute_c =
+  A5:8 F5:8 C5:8 F5:8 A5:8 Bb5:8 A5:8 R:8 |
+  F5:8 D5:8 A4:8 D5:8 F5:8 A5:8 F5:8 R:8 |
+  D5:8 F5:8 Bb5:8 R:8 E5:8 G5:8 C6:8 R:8 |
+  A5:4 F5:8 C5:8 A4:4. R:8 |
+
+// --- PSG1 & PSG2: Angelic Harp Arpeggio Sparkles & High Bell Chimes ---
+
+pattern t_arp_a =
+  (F5 C5 A4 C5):16*2 R:2 |
+  (E5 C5 G4 C5):16*2 R:2 |
+  (F5 D5 A4 D5):16*2 R:2 |
+  R:2 (C5 G4 E4 G4):16*2 |
+
+pattern t_arp_a2 =
+  (F5 C5 A4 C5):16*2 R:2 |
+  (E5 C5 A4 C5):16*2 R:2 |
+  (F5 D5 Bb4 D5):16*2 R:2 |
+  (G5 E5 C5 E5):16*2 (F5 C5 A4 C5):16*2 |
+
+pattern t_arp_b =
+  (F5 D5 Bb4 D5):16*2 R:2 |
+  (E5 C5 A4 C5):16*2 R:2 |
+  (G5 D5 Bb4 D5):16*2 R:2 |
+  R:2 (G5 E5 C5 E5):16*2 |
+
+pattern t_arp_c =
+  (F5 C5 A5 C5):16*4 |
+  (F5 D5 A5 D5):16*4 |
+  (F5 D5 Bb5 D5):16*2 (G5 E5 C6 E5):16*2 |
+  (F5 C5 A5 C5):16*3 R:4 |
+
+pattern t_chime_c =
+  R:4 A5:8 C6:8 R:4 F6:8 R:8 |
+  R:4 A5:8 D6:8 R:4 F6:8 R:8 |
+  R:4 Bb5:8 D6:8 R:4 C6:8 E6:8 |
+  R:4 F6:8 C6:8 A5:4. R:8 |
+
+// --- FM6 + PSG Noise: Airy Bouncy Percussion with Bar-4 Turnaround Fills ---
+
+drums t_beat_intro l16 {
+  kick:  | o . . .  . . . .  . . . .  . . . . |
+  snare: | . . . .  o . . .  . . . .  . . . . |
+  tom:   | . . . .  . . . .  . . . .  . . o . |
+  hat:   | o . . .  . . x .  . . x .  . . x . |
+}
+
+drums t_beat_soft l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . . |
+  tom:   | . . . .  . . . .  . . . .  . . o . |
+  hat:   | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums t_beat_fill_a l16 {
+  kick:    | x . . .  . . . .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . . x .  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | . . x .  . . x .  . . . .  . . . . |
+}
+
+drums t_beat_dance l16 {
+  kick:  | x . . .  . . x .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . . x . |
+  hat:   | x o x o  x o x o  x o x o  x o x o |
+}
+
+drums t_beat_fill_c l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x . x  x . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | x o x o  x o x o  . . . .  . . . . |
+}
+
+drums t_hats_soft l16 {
+  hat:   | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums t_hats_dance l16 {
+  open_hat: | . . . .  . . o .  . . . .  . . o . |
+  hat:      | x o x o  x o . o  x o x o  x o . o |
+}
+
+drums t_hats_fill l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . x . |
+  hat:      | x o x o  x o x o  x o x .  . . . . |
+}
+
+// --- Full 9-Channel Multi-Section Arrangement (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section title_a (4 bars) {
+    fm1   warm_bass:    t_bass_a @mf
+    fm2   angel_bell:   t_lead_a @macro(off) @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:   t_lead_a @delay=3t @pan=R @vol=-24
+    fm3   angel_organ:  t_chords_a @mp
+    fm5   sky_epiano:   t_ep_a @pan=R @mp
+    fm6   t_beat_intro: t_beat_intro*3 t_beat_fill_a
+    psg1  psg_sparkle:  t_arp_a @mp
+    noise psg_hats:     t_hats_soft*4
+  }
+
+  section title_a2 (4 bars) {
+    fm1   warm_bass:   t_bass_a2 @f
+    fm2   angel_bell:  t_lead_a2 @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:  t_lead_a2 @delay=3t @pan=R @vol=-22
+    fm3   angel_organ: t_chords_a2 @mf
+    fm5   sky_epiano:  t_ep_a2 @pan=R @mf
+    fm6   t_beat_soft: t_beat_soft*3 t_beat_fill_a
+    psg1  psg_sparkle: t_arp_a2 @mf
+    noise psg_hats:    t_hats_soft*4
+  }
+
+  section title_b (4 bars) {
+    fm1   warm_bass:     t_bass_b @mp
+    fm2   angel_bell:    t_lead_b @pan=L @vib(5t,3t,2) @mp
+    fm3   angel_organ:   t_chords_b @mp
+    fm4   cloud_strings: t_strings_b @pan=R @mp
+    fm5   sky_flute:     t_flute_b @pan=R @mp
+    fm6   t_beat_soft:   t_beat_soft*3 t_beat_fill_c
+    psg1  psg_sparkle:   t_arp_b @p
+    noise psg_hats:      t_hats_soft*3 t_hats_fill
+  }
+
+  section title_c (4 bars) {
+    fm1   warm_bass:    t_bass_c @f
+    fm2   angel_bell:   t_lead_c @macro(warm_shimmer) @pan=L @vib(5t,3t,2) @ff
+    fm4   angel_bell:   t_lead_c @delay=3t @pan=R @vol=-22
+    fm3   angel_organ:  t_chords_c @mf
+    fm5   sky_flute:    t_flute_c @pan=R @mf
+    fm6   t_beat_dance: t_beat_dance*3 t_beat_fill_c
+    psg1  psg_sparkle:  t_arp_c @mf
+    psg2  psg_chime:    t_chime_c @mp
+    noise psg_hats:     t_hats_dance*3 t_hats_fill
+  }
+}

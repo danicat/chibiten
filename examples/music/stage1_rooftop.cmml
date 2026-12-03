@@ -1,0 +1,166 @@
+// Chibiten Music Macro Language (.cmml) live-coding showcase track.
+// Try jamming with:
+//   go run ./cmd/chibiten audio live examples/music/stage1_rooftop.cmml
+// Edit any FM operator (like `op1 { tl = 22 }` below) and save to hear instant synth updates,
+// or edit a melody/drum bar and save to hear a seamless bar-quantized hot-swap!
+
+song "stage1_rooftop" {
+  tempo = 136
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- YM2612 FM & SN76489 PSG Instruments ---
+
+inst fm slap_bass {
+  preset = ym2612_slap_bass
+  fb     = 6
+  op1 { tl = 22, d1r = 14 }
+}
+
+inst fm neon_lead {
+  preset = ym2612_saw_lead
+  fb     = 6
+  ams    = 1
+  pms    = 2
+  op1 { tl = 24 }
+}
+
+inst fm brass_stab {
+  preset = ym2612_brass
+}
+
+inst fm ch3_organ {
+  preset = ym2612_organ
+}
+
+inst fm fm_metal {
+  preset = ym2612_metal
+}
+
+inst psg arp_spark {
+  preset = psg_arp
+  env    = [15, 13, 11, 9, 7, 5, 3, 1, 0]
+  arp    = [0, 7, 12]
+}
+
+inst psg hat_noise {
+  preset = psg_hat
+}
+
+inst psg laser_psg {
+  preset = psg_laser
+}
+
+// Live YM2612 modulator TL filter sweep (Bare Knuckle acid synth feel)
+macro acid_sweep {
+  target = op1.tl
+  steps  = [36, 32, 28, 24, 20, 18, 22, 28]
+  rate   = 2t
+  loop   = 0
+}
+
+// --- Bar-Verified Patterns (exact 64-bit rational 4/4 bars) ---
+
+pattern bass_intro =
+  (C2 C2 C3 R C2 G2 Bb2 R):16 (C2:8 G2:16 F2 Eb2 C2:8 R:16) |
+  (C2 C2 C3 R G2 F2 Eb2 R):16 (Eb2:8 F2:16 G2 Bb2 C3:8 R:16) |
+
+pattern bass_main =
+  (C2 C2 C3 R C2 G2 Bb2 R):16 (C2:8 G2:16 F2 Eb2 C2:8 R:16) |
+  (Ab1 Ab1 Ab2 R Ab1 Eb2 G2 R):16 (Ab1:8 Eb2:16 F2 G2 Ab2:8 R:16) |
+  (Bb1 Bb1 Bb2 R Bb1 F2 Ab2 R):16 (Bb1:8 F2:16 G2 Ab2 Bb2:8 R:16) |
+  (G1 G1 G2 R G1 D2 F2 R):16 (G1:8 B1:16 D2 F2 G2:8 R:16) |
+
+pattern lead_verse =
+  C5:8 Eb5:16 F5 G5:8 Bb5:16 C6 G5:2~ |
+  :8 F5:8 Eb5:16 D5 C5:8 Bb4:16 G4 C5:4. |
+  Eb5:8 F5:16 G5 Bb5:8 C6:16 D6 C6:2~ |
+  :8 Bb5:8 G5:16 F5 G5:8t F5 Eb5 D5:4. |
+
+pattern lead_chorus =
+  @macro(acid_sweep) C5:4 Eb5:8 G5:8 Bb5->C6:4 G5:4~ |
+  :8 F5:8 Eb5:8 D5:8 Eb5:8 F5:8 G5:4 |
+  Ab5:4 G5:8 F5:8 Eb5:8 D5:8 C5:4~ |
+  :8 D5:8 Eb5:8 F5:8 G5:8t A5 B5 C6:4 |
+
+pattern ch3_stabs =
+  [C4 G4 Bb4 D5]:8@staccato R:8 R:4 [C4 G4 Bb4 D5]:8@staccato R:8 R:4 |
+  [Ab3 Eb4 G4 C5]:8@staccato R:8 R:4 [Ab3 Eb4 G4 C5]:8@staccato R:8 R:4 |
+  [Bb3 F4 Ab4 D5]:8@staccato R:8 R:4 [Bb3 F4 Ab4 D5]:8@staccato R:8 R:4 |
+  [G3 D4 F4 B4]:8@staccato R:8 R:4 [G3 B3 D4 G4]:4@marcato R:4 |
+
+pattern psg_arps =
+  (C5 G4 Eb5 G4):16*4 |
+  (Ab4 Eb4 C5 Eb4):16*4 |
+  (Bb4 F4 D5 F4):16*4 |
+  (G4 D4 B4 D4):16*4 |
+
+// Step-grid Mega Drive FM drum beat
+drums beat_drive l16 {
+  kick:  | x . . .  . . x .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . . x . |
+  hat:   | x o x o  x o x o  x o x o  x o x x |
+}
+
+// Crisp PSG white-noise hi-hat shimmer on Noise channel
+drums psg_hats l16 {
+  hat:   | x o x x  o x x o  x o x x  o x x o |
+}
+
+// --- Multi-Track Arrangement ---
+
+arrange {
+  section intro (2 bars) {
+    fm1   slap_bass: bass_intro
+    fm6   beat_drive: beat_drive*2
+    noise psg_hats:  psg_hats*2
+  }
+
+  @loop
+  section verse (4 bars) {
+    fm1   slap_bass:  bass_main
+    fm2   neon_lead:  lead_verse @pan=L @vib(6t,3t,2)
+    // Koshiro-style stereo delay echo (panned right, quieter, delayed 3 ticks)
+    fm4   neon_lead:  lead_verse @delay=3t @pan=R @vol=-28
+    fm3   ch3_organ:  ch3_stabs @mp
+    fm6   beat_drive: beat_drive*4
+    psg1  arp_spark:  psg_arps @mp
+    noise psg_hats:   psg_hats*4
+  }
+
+  section chorus (4 bars) {
+    fm1   slap_bass:  bass_main
+    fm2   brass_stab: lead_chorus @pan=L @f
+    fm4   neon_lead:  lead_chorus @delay=3t @pan=R @vol=-24
+    fm3   ch3_organ:  ch3_stabs @mf
+    fm6   beat_drive: beat_drive*4
+    psg1  arp_spark:  psg_arps @mf
+    noise psg_hats:   psg_hats*4
+  }
+}
+
+// --- Atomic Multi-Channel Combat SFX (Press a / s / d / f in live mode!) ---
+
+sfx "slash" {
+  prio = 8
+  fm  fm_metal:  C5->C3:140ms @curve=exp @ff
+  psg hat_noise: C5:90ms @f
+}
+
+sfx "jump" {
+  prio = 6
+  psg laser_psg: 180Hz->640Hz:130ms @curve=exp @ff
+}
+
+sfx "hit" {
+  prio = 9
+  fm  fm_metal:  220Hz->45Hz:160ms @curve=hyper @ff
+  psg hat_noise: C3:140ms @ff
+}
+
+sfx "pickup" {
+  prio = 5
+  psg arp_spark: B5:60ms E6:180ms @ff
+}

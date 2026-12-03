@@ -1,0 +1,146 @@
+// Shared YM2612 FM + SN76489 PSG instrument bank, macros, and atomic SFX
+// for Chibi Tenshi (imported by all three song files so patch/macro/SFX IDs match).
+
+inst fm warm_bass {
+  preset = ym2612_bass
+  fb     = 5
+}
+
+inst fm slap_bass {
+  preset = ym2612_slap_bass
+  fb     = 6
+  op1 { tl = 20, d1r = 14 }
+}
+
+inst fm angel_bell {
+  preset = ym2612_bell
+  fb     = 4
+  ams    = 1
+  pms    = 2
+}
+
+inst fm hero_brass {
+  preset = ym2612_brass
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm joy_saw {
+  preset = ym2612_saw_lead
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm sky_epiano {
+  preset = ym2612_epiano
+  fb     = 3
+}
+
+inst fm angel_organ {
+  preset = ym2612_organ
+  fb     = 2
+}
+
+inst fm cloud_strings {
+  preset = ym2612_strings
+  fb     = 4
+}
+
+inst fm sky_flute {
+  preset = ym2612_flute
+  fb     = 3
+  pms    = 2
+}
+
+inst fm ym2612_kick  { preset = ym2612_kick }
+inst fm ym2612_snare { preset = ym2612_snare }
+inst fm ym2612_tom   { preset = ym2612_tom }
+inst fm ym2612_hat   { preset = ym2612_hat }
+
+inst psg psg_sparkle {
+  preset = psg_arp
+  env    = [13, 10, 8, 6, 4, 2, 1, 0]
+  arp    = [0, 7, 12]
+}
+
+inst psg psg_chime {
+  preset = psg_bell
+  env    = [12, 9, 6, 4, 2, 1, 0]
+}
+
+inst psg psg_hats {
+  preset = psg_hat
+}
+
+inst psg psg_open_hat {
+  preset = psg_open_hat
+}
+
+inst psg psg_swoosh {
+  preset = psg_laser
+}
+
+// Live YM2612 modulator TL filter sweep for radiant chorus brass sheen.
+macro bright_swell {
+  target = op1.tl
+  steps  = [30, 26, 22, 18, 16, 18, 22, 26]
+  rate   = 2t
+  loop   = 0
+}
+
+// Gentle looping modulator TL shimmer for angelic bell chorus sustain.
+macro warm_shimmer {
+  target = op1.tl
+  steps  = [28, 26, 24, 22, 24, 26]
+  rate   = 3t
+  loop   = 0
+}
+
+// --- Atomic Multi-Channel Gameplay SFX (IDs 0..7) ---
+
+sfx "jump" {
+  prio = 6
+  psg psg_swoosh: 294Hz->880Hz:115ms @curve=exp @ff
+}
+
+sfx "flutter" {
+  prio = 5
+  psg psg_swoosh: 440Hz->740Hz:70ms @curve=exp @mf
+}
+
+sfx "transform" {
+  prio = 9
+  fm  angel_bell: D5:45ms F#5:45ms A5:45ms D6:85ms @ff
+  psg psg_swoosh: 587Hz->1480Hz:220ms @curve=exp @f
+}
+
+sfx "food" {
+  prio = 7
+  fm  angel_bell: A5:50ms D6:100ms @ff
+  psg psg_chime:  C#6:50ms F#6:100ms @f
+}
+
+sfx "star" {
+  prio = 8
+  fm  angel_bell:  F#5:50ms A5:50ms D6:120ms @ff
+  psg psg_sparkle: A5:50ms D6:50ms F#6:120ms @f
+}
+
+sfx "paper" {
+  prio = 6
+  psg psg_swoosh: 780Hz->260Hz:55ms @curve=exp @f 520Hz->310Hz:65ms @curve=exp @mf
+}
+
+sfx "reunion" {
+  prio = 10
+  fm  angel_bell:  D5:75ms F#5:75ms A5:75ms D6:75ms F#6:220ms @ff
+  psg psg_sparkle: F#5:75ms A5:75ms D6:75ms F#6:75ms A6:210ms @ff
+}
+
+sfx "start" {
+  prio = 10
+  fm  angel_bell:  F5:70ms A5:70ms C6:70ms F6:180ms @ff
+  psg psg_sparkle: A5:70ms C6:70ms F6:240ms @ff
+}

@@ -1,0 +1,84 @@
+// Chibi Tenshi Victory Fanfare: "Reunited Under the Sky" (D Major, 132 BPM, 3 bars)
+// Ceremonial 3-bar reunion fanfare with brass TL swell, FM5 stereo delay echo,
+// PSG2 cascading bell sparkle tail, and open-hat tonic crash with clean release.
+
+import "chibitenshi_instruments.cmml"
+
+song "victory_reunion" {
+  tempo = 132
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+pattern v_lead =
+  D5:8 F#5:8 A5:8 D6:4 C#6:8 D6:4 |
+  E6:8 F#6:8 E6:8 C#6:8 D6:2~ |
+  :2. R:4 |
+
+pattern v_cnt =
+  F#5:8 A5:8 D6:8 F#6:4 E6:8 F#6:4 |
+  G6:8 A6:8 G6:8 E6:8 F#6:2~ |
+  :2. R:4 |
+
+pattern v_chords =
+  [D4 F#4 A4 D5]:2 [G3 B3 D4 G4]:2 |
+  [A3 C#4 E4 A4]:2 [D4 F#4 A4 D5]:2 |
+  [D4 F#4 A4 D5]:2. R:4 |
+
+pattern v_bass =
+  D2:4 D2->D3:16 D3:8. G2:4 G2:4 |
+  A2:4 A1:4 D2:2~ |
+  :2. R:4 |
+
+pattern v_arp =
+  (D5 A4 F#4 A4):16*2 (G5 D5 B4 D5):16*2 |
+  (A5 E5 C#5 E5):16*2 (D6 A5 F#5 A5):16*2 |
+  (D6 A5 F#5 A5):16*2 D6:4 R:4 |
+
+pattern v_chime =
+  R:2 R:4 D6:8 F#6:8 |
+  R:2 F#6:8 A6:8 D6:8 F#6:8 |
+  A6:8 F#6:8 D6:8 A5:8 D6:4 R:4 |
+
+drums v_beat_1 l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . x o |
+  hat:   | x . x .  x . x .  x . x .  x . . . |
+}
+
+drums v_beat_2 l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . x o  x o x x  x . . .  . . . . |
+  hat:   | x . x .  x . . .  . . . .  . . . . |
+}
+
+drums v_beat_3 l16 {
+  kick:  | . . . .  . . . .  . . . .  . . . . |
+}
+
+drums v_hats_1 l16 {
+  hat:   | x . x .  x . x .  x . x .  x . x . |
+}
+
+drums v_hats_2 l16 {
+  open_hat: | . . . .  . . . .  x . . .  . . . . |
+  hat:      | x . x .  x . x .  . . . .  . . . . |
+}
+
+drums v_hats_3 l16 {
+  hat:   | . . . .  . . . .  . . . .  . . . . |
+}
+
+arrange {
+  section fanfare (3 bars) {
+    fm1   slap_bass:   v_bass @f
+    fm2   hero_brass:  v_lead @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   angel_bell:  v_cnt @pan=R @f
+    fm3   angel_organ: v_chords @mf
+    fm5   hero_brass:  v_lead @delay=3t @pan=R @vol=-24
+    fm6   v_beat_1:    v_beat_1 v_beat_2 v_beat_3
+    psg1  psg_sparkle: v_arp @mf
+    psg2  psg_chime:   v_chime @mp
+    noise psg_hats:    v_hats_1 v_hats_2 v_hats_3
+  }
+}
