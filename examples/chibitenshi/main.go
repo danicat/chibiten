@@ -391,6 +391,9 @@ func (g *chibiTenshiGame) updatePlay() {
 	if !director.Transitioning() && input.JustPressed(0, input.BtnStart) {
 		g.paused = !g.paused
 		pauseAudio(g.paused)
+		if g.paused {
+			g.saveBest()
+		}
 	}
 	if g.paused {
 		return
@@ -459,6 +462,9 @@ func (g *chibiTenshiGame) updatePlay() {
 	}
 	if g.moving && paprikaBody.Grounded {
 		g.trotTick++
+		if g.trotTick >= 24 {
+			g.trotTick = 0
+		}
 	}
 
 	// BtnA: jump (with 6-frame coyote time, 6-frame jump buffer, variable jump height),
@@ -630,7 +636,6 @@ func (g *chibiTenshiGame) updatePlay() {
 		if rx1 > t.x && rx0 < t.x+16 && ry1 > t.y && ry0 < t.y+16 {
 			t.collected = true
 			g.stars++
-			g.saveBest()
 			if t.isFood {
 				g.happyTimer = 36 // Paprika loves food: happy blush!
 				playSFX(sfxFood)
@@ -1086,7 +1091,7 @@ func (g *chibiTenshiGame) paprikaAnim() (uint8, uint8) {
 		return actJump, uint8((g.frame >> 2) & 3)
 	}
 	if g.moving {
-		return actRun, uint8((g.trotTick >> 2) % 6)
+		return actRun, uint8(g.trotTick >> 2)
 	}
 	if g.happyTimer > 0 && g.form == formCatGirl {
 		return actHappy, 0
@@ -1126,7 +1131,7 @@ func (g *chibiTenshiGame) drawPlay(scr *chibiten.Screen) {
 	// Stream newly exposed Plane A columns incrementally (8 rows/frame) and update
 	// declarative 6-band Plane B parallax strips via tilemap.Scroller.
 	g.scroller.SetCamX(g.camX)
-	g.scroller.Sync(scr, &stage1Map, g.frame)
+	streamed := g.scroller.Sync(scr, &stage1Map, g.frame)
 
 	g.drawHUD(scr)
 
@@ -1168,8 +1173,10 @@ func (g *chibiTenshiGame) drawPlay(scr *chibiten.Screen) {
 
 	g.drawCompanion(scr, &g.shoyu, true)
 	g.drawCompanion(scr, &g.sophie, false)
-	// Queue water animation only on frames with no sprite DMA pending.
-	tickWaterAnim(scr, g.frame)
+	// Queue water animation only on frames with no column streaming or sprite DMA pending.
+	if !streamed {
+		tickWaterAnim(scr, g.frame)
+	}
 
 	// Star treats, food bowls and paper balls.
 	starBob := bobTable[(g.frame>>3)&7]
@@ -1214,11 +1221,18 @@ func (g *chibiTenshiGame) drawHUDStatic(scr *chibiten.Screen) {
 func (g *chibiTenshiGame) drawHUD(scr *chibiten.Screen) {
 	if g.stars != g.hudStars {
 		g.hudStars = g.stars
-		g.hudFont.DrawUint(scr, chibiten.PlaneWindow, 3, 1, uint32(g.stars), 2, true)
+		tens := uint16(0)
+		ones := g.stars
+		for ones >= 10 {
+			ones -= 10
+			tens++
+		}
+		scr.SetTile(chibiten.PlaneWindow, 3, 1, tileHudFontBase+uint16('0'-32)+tens, 3, false, false, true)
+		scr.SetTile(chibiten.PlaneWindow, 4, 1, tileHudFontBase+uint16('0'-32)+ones, 3, false, false, true)
 	}
 	if g.reunitedCnt != g.hudHearts {
 		g.hudHearts = g.reunitedCnt
-		g.hudFont.DrawUint(scr, chibiten.PlaneWindow, 12, 1, uint32(g.reunitedCnt+1), 1, true)
+		scr.SetTile(chibiten.PlaneWindow, 12, 1, tileHudFontBase+uint16('0'-32)+uint16(g.reunitedCnt+1), 3, false, false, true)
 	}
 	if g.form != g.hudForm {
 		g.hudForm = g.form
