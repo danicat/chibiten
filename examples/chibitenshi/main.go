@@ -902,6 +902,8 @@ func (g *chibiTenshiGame) enterScene(scr *chibiten.Screen, mode uint8) {
 	case modeTitle:
 		g.titleForm = formCatGirl
 		g.transformTimer = 0
+		g.scroller.StartRow = 0
+		g.scroller.RowsPerFrame = 0
 		g.scroller.Reset(scr, 0, 0, 0, stage1Parallax)
 		drawTitleBanner(scr, 9, 1)
 		buildMeadowStage(scr, 18)
@@ -912,6 +914,8 @@ func (g *chibiTenshiGame) enterScene(scr *chibiten.Screen, mode uint8) {
 		playSong(songTitle)
 	case modePlay:
 		g.resetRun()
+		g.scroller.StartRow = 3
+		g.scroller.RowsPerFrame = 13
 		g.scroller.Reset(scr, stage1Map.WorldWidthPx()-chibiten.ScreenWidth, 0, 0, stage1Parallax)
 		g.scroller.StreamInitial(scr, &stage1Map)
 		for x := uint8(0); x < 40; x++ {

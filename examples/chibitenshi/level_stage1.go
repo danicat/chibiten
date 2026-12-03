@@ -32,7 +32,7 @@ const (
 var stage1Map = tilemap.Map{
 	WidthTiles:    worldW,
 	HeightTiles:   32,
-	VisibleRows:   worldH,
+	VisibleRows:   worldH - 3,
 	Tiles:         stage1TilesROM,
 	Attr:          stage1AttrROM,
 	AttrHighFirst: true,

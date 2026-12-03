@@ -33,7 +33,6 @@ import (
 	"github.com/danicat/chibiten/fixed"
 	"github.com/danicat/chibiten/input"
 	"github.com/danicat/chibiten/sram"
-	"github.com/danicat/chibiten/ui"
 )
 
 const (
@@ -123,7 +122,10 @@ type starbladeGame struct {
 	enemies actor.Pool
 	bullets [maxBullets]bullet
 	booms   [maxBooms]boom
-	font    ui.Font
+
+	scrollInit bool
+	prevFarB   int16
+	prevMidB   int16
 }
 
 func makeDigitTile(rows [7]uint8) [32]byte {
@@ -695,13 +697,30 @@ func buildOrbitalPlanes(scr *chibiten.Screen) {
 	}
 }
 
+var scorePow10 = [6]uint32{100000, 10000, 1000, 100, 10, 1}
+
+func drawScore6(scr *chibiten.Screen, x uint8, v uint32) {
+	if v > 999999 {
+		v = 999999
+	}
+	for i := uint8(0); i < 6; i++ {
+		p := scorePow10[i]
+		d := uint16(0)
+		for v >= p {
+			v -= p
+			d++
+		}
+		scr.SetTile(chibiten.PlaneWindow, x+i, 0, tileFont+d, 0, false, false, true)
+	}
+}
+
 func (g *starbladeGame) drawHUD(scr *chibiten.Screen) {
 	if !g.hudDrawn || g.score != g.hudScore {
-		g.font.DrawUint(scr, chibiten.PlaneWindow, 1, 0, g.score, 6, true)
+		drawScore6(scr, 1, g.score)
 		g.hudScore = g.score
 	}
 	if !g.hudDrawn || g.highScore != g.hudHighScore {
-		g.font.DrawUint(scr, chibiten.PlaneWindow, 12, 0, g.highScore, 6, true)
+		drawScore6(scr, 12, g.highScore)
 		g.hudHighScore = g.highScore
 	}
 	if !g.hudDrawn || g.lives != g.hudLives {
@@ -718,7 +737,10 @@ func (g *starbladeGame) drawHUD(scr *chibiten.Screen) {
 	// Right gauge: Boss HP bar when boss is active, otherwise plasma charge gauge.
 	if !g.hudDrawn || g.bossActive != g.hudBossActive || (g.bossActive && g.bossHP != g.hudBossHP) || (!g.bossActive && g.charge != g.hudCharge) {
 		if g.bossActive {
-			bars := uint8((uint16(g.bossHP) * 10) / uint16(bossMaxHP))
+			bars := g.bossHP >> 1
+			if bars > 10 {
+				bars = 10
+			}
 			if bars == 0 && g.bossHP > 0 {
 				bars = 1
 			}
@@ -730,7 +752,15 @@ func (g *starbladeGame) drawHUD(scr *chibiten.Screen) {
 				}
 			}
 		} else {
-			bars := uint8((uint16(g.charge) * 10) / 30)
+			c := g.charge
+			bars := uint8(0)
+			for c >= 3 {
+				c -= 3
+				bars++
+			}
+			if bars > 10 {
+				bars = 10
+			}
 			for i := uint8(0); i < 10; i++ {
 				if i < bars {
 					scr.SetTile(chibiten.PlaneWindow, 28+i, 0, tileBarFill, 1, false, false, true)
@@ -854,8 +884,6 @@ func (g *starbladeGame) Draw(scr *chibiten.Screen) {
 		buildOrbitalPlanes(scr)
 		scr.DockWindowTop(2)
 		scr.EndBulkLoad()
-
-		g.font = ui.Font{BaseTile: tileFont, ASCIIBase: '0', Pal: 0, Prio: true}
 	}
 
 	// 3-layer cell-row parallax: far nebula/planet (0.25x), mid trusses (0.5x), station deck (1.0x).
@@ -867,9 +895,18 @@ func (g *starbladeGame) Draw(scr *chibiten.Screen) {
 			shake = -2
 		}
 	}
-	scr.SetHScrollStripRange(chibiten.PlaneB, 2, 12, -(g.scrollX>>2)+shake)
-	scr.SetHScrollStripRange(chibiten.PlaneB, 12, 23, -(g.scrollX>>1)+shake)
-	scr.SetHScrollStripRange(chibiten.PlaneA, 23, 28, -g.scrollX+shake)
+	farB := -(g.scrollX >> 2) + shake
+	midB := -(g.scrollX >> 1) + shake
+	if !g.scrollInit || farB != g.prevFarB {
+		scr.SetHScrollStripRange(chibiten.PlaneB, 2, 12, farB)
+		g.prevFarB = farB
+	}
+	if !g.scrollInit || midB != g.prevMidB {
+		scr.SetHScrollStripRange(chibiten.PlaneB, 12, 23, midB)
+		g.prevMidB = midB
+	}
+	g.scrollInit = true
+	scr.SetScroll(chibiten.PlaneA, -g.scrollX+shake, 0)
 
 	g.drawHUD(scr)
 
