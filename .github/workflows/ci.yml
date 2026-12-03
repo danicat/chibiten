@@ -31,10 +31,10 @@ jobs:
           go-version: "1.26"
           cache: true
 
-      - name: Install Linux audio/display headers for Ebitengine
+      - name: Install Linux audio/display headers and BlastEm emulator
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev
+          sudo apt-get install -y libasound2-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev blastem
 
       - name: Check Apache-2.0 license headers
         run: |
@@ -45,6 +45,9 @@ jobs:
         run: go vet ./...
 
       - name: Test
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
         run: go test -race -count=1 ./...
 
       - name: Lint
