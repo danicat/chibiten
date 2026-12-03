@@ -18,9 +18,11 @@
 //chibiten:region JUE
 
 // Relic Run is an original 16-bit side-scrolling action-platformer showcasing
-// Chibiten's Tier-1 APIs: scrolling parallax ruins, sloped & one-way tilemap
-// physics, Window HUD, multi-sprite composite actors with cohesive animations,
-// patrol guardians, sparkling relic crystals, and scene fades.
+// Chibiten's Tier-1 APIs: ROM-backed tilemap.Map & tilemap.Scroller parallax
+// ruins, sloped & one-way tilemap physics with coyote time, jump buffering,
+// and variable jump height, Window HUD, multi-sprite composite actors with
+// cohesive animations, patrol guardians, sparkling relic crystals, Z80 CSB
+// multi-channel FM/PSG soundtrack + atomic SFX, and scene fades.
 //
 // Run on desktop: go run ./examples/relicrun
 // Build ROM:      go run ./cmd/chibiten build -o build/relicrun.md ./examples/relicrun
@@ -28,7 +30,6 @@ package main
 
 import (
 	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/audio"
 	"github.com/danicat/chibiten/input"
 	"github.com/danicat/chibiten/physics"
 	"github.com/danicat/chibiten/scene"
@@ -105,25 +106,26 @@ type patrol struct {
 }
 
 type relicRunGame struct {
-	initialized bool
-	facingLeft  bool
-	anim        sprite.Animator
-	tick        uint16
-	camX        int16
-	prevCol     int16
-	relics      uint8
-	hp          uint8
-	invuln      uint8
-	sfxTimer    uint8
-	sfxPeriod   uint16
-	clearTimer  uint8
+	initialized     bool
+	facingLeft      bool
+	needScrollReset bool
+	anim            sprite.Animator
+	tick            uint16
+	camX            int16
+	prevCamBX       int16
+	relics          uint8
+	prevRelics      uint8
+	hp              uint8
+	prevHP          uint8
+	invuln          uint8
+	coyoteTimer     uint8 // grace frames after stepping off a ledge
+	jumpBufTimer    uint8 // buffered BtnA jump frames before landing
+	clearTimer      uint8
 
-	tiles  [stageW * stageH]uint16
-	attrs  [stageW * stageH]uint8
-	gems   [numGems]gem
-	foes   [numPatrols]patrol
-	font   ui.Font
-	tmAttr [stageW * stageH]uint8
+	gems     [numGems]gem
+	foes     [numPatrols]patrol
+	font     ui.Font
+	scroller tilemap.Scroller
 }
 
 func makeDigitTile(rows [7]uint8) [32]byte {
@@ -155,106 +157,6 @@ func makeDigitTile(rows [7]uint8) [32]byte {
 	return t
 }
 
-func stoneBodyTile(tx, ty int) uint16 {
-	if ((tx + ty) & 1) == 0 {
-		return tileStoneA
-	}
-	return tileStoneB
-}
-
-func (g *relicRunGame) setCell(tx, ty int, tile uint16, attr uint8) {
-	if tx < 0 || tx >= stageW || ty < 0 || ty >= stageH {
-		return
-	}
-	idx := ty*stageW + tx
-	g.tiles[idx] = tile
-	g.attrs[idx] = attr
-	g.tmAttr[idx] = attr
-}
-
-func (g *relicRunGame) attrAt(tx, ty int) uint8 {
-	if tx < 0 || tx >= stageW {
-		return physics.TileAttrSolid
-	}
-	if ty < 0 || ty >= stageH {
-		return physics.TileAttrAir
-	}
-	return g.attrs[ty*stageW+tx]
-}
-
-func (g *relicRunGame) buildStage() {
-	for i := range g.tiles {
-		g.tiles[i] = tileEmpty
-		g.attrs[i] = physics.TileAttrAir
-		g.tmAttr[i] = tilemap.AttrAir
-	}
-
-	// Base floor across all 96 columns (rows 23..27).
-	for x := 0; x < stageW; x++ {
-		g.setCell(x, 23, tileStoneTop, physics.TileAttrSolid)
-		for y := 24; y < stageH; y++ {
-			g.setCell(x, y, stoneBodyTile(x, y), physics.TileAttrSolid)
-		}
-	}
-
-	// Raised plateau with 45-degree ascending & descending slopes (x=18..33).
-	g.setCell(18, 22, tileSlope45L, physics.TileAttrSlope45L)
-	g.setCell(19, 21, tileSlope45L, physics.TileAttrSlope45L)
-	for x := 18; x <= 33; x++ {
-		g.setCell(x, 23, stoneBodyTile(x, 23), physics.TileAttrSolid)
-	}
-	for x := 19; x <= 32; x++ {
-		g.setCell(x, 22, stoneBodyTile(x, 22), physics.TileAttrSolid)
-	}
-	for x := 20; x <= 31; x++ {
-		g.setCell(x, 21, tileStoneTop, physics.TileAttrSolid)
-	}
-	g.setCell(32, 21, tileSlope45R, physics.TileAttrSlope45R)
-	g.setCell(33, 22, tileSlope45R, physics.TileAttrSlope45R)
-
-	// One-way elevated carved temple ledges (jump through from below, Down+Jump drop-through).
-	g.buildOneWayPlatform(40, 48, 18)
-	g.buildOneWayPlatform(54, 62, 15)
-	g.buildOneWayPlatform(68, 76, 18)
-
-	// 32x32 Carved Temple Goal Gate at x=88..91, y=19..22 (rests flush on floor row 23).
-	for gy := 0; gy < 4; gy++ {
-		for gx := 0; gx < 4; gx++ {
-			t := tileGateBase + uint16(gy*4+gx)
-			g.setCell(88+gx, 19+gy, t, physics.TileAttrAir)
-		}
-	}
-
-	// Collectibles (6 sparkling 16x16 relic crystals along the path).
-	g.gems = [numGems]gem{
-		{x: 108, y: 164},
-		{x: 200, y: 148},
-		{x: 344, y: 124},
-		{x: 456, y: 100},
-		{x: 568, y: 124},
-		{x: 660, y: 164},
-	}
-
-	// Patrol enemies (16x16 Ruin Guardian Slimes).
-	g.foes = [numPatrols]patrol{
-		{x: 224, y: 152, minX: 168, maxX: 240, vx: 1},
-		{x: 440, y: 168, minX: 392, maxX: 492, vx: 1},
-		{x: 620, y: 168, minX: 572, maxX: 660, vx: -1},
-	}
-}
-
-func (g *relicRunGame) buildOneWayPlatform(x0, x1, y int) {
-	for x := x0; x <= x1; x++ {
-		t := tileOneWayM
-		if x == x0 {
-			t = tileOneWayL
-		} else if x == x1 {
-			t = tileOneWayR
-		}
-		g.setCell(x, y, t, physics.TileAttrOneWay)
-	}
-}
-
 func (g *relicRunGame) resetPlayer() {
 	heroBody = physics.Body{
 		X:        32 << physics.SubShift9,
@@ -263,49 +165,32 @@ func (g *relicRunGame) resetPlayer() {
 		Grounded: true,
 	}
 	g.facingLeft = false
+	g.needScrollReset = true
 	g.anim.Reset(clipIdle)
 	g.tick = 0
 	g.camX = 0
-	g.prevCol = -1
+	g.prevCamBX = 1
 	g.relics = 0
+	g.prevRelics = 0xFF
 	g.hp = maxHP
+	g.prevHP = 0xFF
 	g.invuln = 0
+	g.coyoteTimer = 0
+	g.jumpBufTimer = 0
 	g.clearTimer = 0
-	g.buildStage()
-}
-
-func (g *relicRunGame) triggerSFX(period uint16, dur uint8) {
-	g.sfxPeriod = period
-	g.sfxTimer = dur
-}
-
-func (g *relicRunGame) drawColumn(scr *chibiten.Screen, col int16) {
-	if col < 0 || col >= stageW {
-		return
-	}
-	planeX := uint8(col & 63)
-	for y := uint8(2); y < stageH; y++ {
-		t := g.tiles[int(y)*stageW+int(col)]
-		scr.SetTile(chibiten.PlaneA, planeX, y, t, 1, false, false, false)
-	}
+	g.gems = stage1GemSpawns
+	g.foes = stage1PatrolSpawns
 }
 
 func (g *relicRunGame) Update() error {
 	if !g.initialized {
 		stageDirector.Start(modePlay)
 		g.resetPlayer()
-		audio.SilenceAll()
+		initAudio()
+		playSong(songStage)
 	}
 
 	g.tick++
-
-	if g.sfxTimer > 0 {
-		audio.SetPSGTone(0, g.sfxPeriod, 3)
-		g.sfxTimer--
-		if g.sfxTimer == 0 {
-			audio.SetPSGTone(0, 0, 15)
-		}
-	}
 
 	if stageDirector.ActiveMode == modeClear {
 		g.clearTimer++
@@ -328,22 +213,39 @@ func (g *relicRunGame) Update() error {
 		heroBody.VX = 0
 	}
 
-	// Jump and Down+Jump one-way drop-through.
+	// Jump (6-frame coyote time, 6-frame jump buffer, variable jump height)
+	// and Down+Jump one-way drop-through.
+	if heroBody.Grounded {
+		g.coyoteTimer = 6
+	} else if g.coyoteTimer > 0 {
+		g.coyoteTimer--
+	}
+	if input.JustPressed(0, input.BtnA) {
+		g.jumpBufTimer = 6
+	} else if g.jumpBufTimer > 0 {
+		g.jumpBufTimer--
+	}
+
 	checkOneWay := true
-	if heroBody.Grounded && input.JustPressed(0, input.BtnA) {
-		if input.IsHeld(0, input.BtnDown) {
+	if g.jumpBufTimer > 0 && g.coyoteTimer > 0 {
+		if heroBody.Grounded && input.IsHeld(0, input.BtnDown) {
 			checkOneWay = false
 			heroBody.Grounded = false
 			heroBody.VY = int16(2 << physics.SubShift9)
 		} else {
 			heroBody.VY = -int16(5 << physics.SubShift9)
 			heroBody.Grounded = false
-			g.triggerSFX(120, 7)
+			playSFX(sfxJump)
 		}
+		g.coyoteTimer = 0
+		g.jumpBufTimer = 0
+	} else if !heroBody.Grounded && !input.IsHeld(0, input.BtnA) && heroBody.VY < -int16(2<<physics.SubShift9) {
+		// Variable jump height: releasing BtnA early caps upward velocity for crisp short hops.
+		heroBody.VY = -int16(2 << physics.SubShift9)
 	}
 
 	heroBody.ApplyGravity(int16(1<<(physics.SubShift9-2)), int16(6<<physics.SubShift9))
-	_ = physics.ResolveChunkBody(&heroBody, g.attrAt, physics.SubShift9, checkOneWay)
+	_ = physics.ResolveChunkBody(&heroBody, stage1AttrAt, physics.SubShift9, checkOneWay)
 
 	// Update multi-frame hero animation clip.
 	if !heroBody.Grounded {
@@ -382,7 +284,7 @@ func (g *relicRunGame) Update() error {
 			int32(g.gems[i].x+2), int32(g.gems[i].y+2), int32(g.gems[i].x+14), int32(g.gems[i].y+14)) {
 			g.gems[i].collected = true
 			g.relics++
-			g.triggerSFX(70, 9)
+			playSFX(sfxGem)
 		}
 	}
 
@@ -405,10 +307,11 @@ func (g *relicRunGame) Update() error {
 			if heroBody.VY > 0 && py+12 < g.foes[i].y+10 {
 				g.foes[i].defeated = true
 				heroBody.VY = -int16(4 << physics.SubShift9)
-				g.triggerSFX(95, 8)
+				g.coyoteTimer = 0
+				playSFX(sfxStomp)
 			} else if g.invuln == 0 {
 				g.invuln = 45
-				g.triggerSFX(240, 10)
+				playSFX(sfxHurt)
 				if g.hp > 1 {
 					g.hp--
 				} else {
@@ -421,7 +324,7 @@ func (g *relicRunGame) Update() error {
 
 	// Goal gate trigger at x >= 712 (center of 32x32 temple gate).
 	if px >= 712 && !stageDirector.Transitioning() {
-		g.triggerSFX(55, 14)
+		playSFX(sfxClear)
 		stageDirector.Go(modeClear, scene.FadeOut(2))
 	}
 	return nil
@@ -698,51 +601,55 @@ func (g *relicRunGame) Draw(scr *chibiten.Screen) {
 		}
 
 		g.initBackground(scr)
-		for c := int16(0); c < 44; c++ {
-			g.drawColumn(scr, c)
-		}
-		g.prevCol = 0
+		g.scroller.StartRow = 2
+		g.scroller.RowsPerFrame = 13
+		g.scroller.Reset(scr, stage1Map.WorldWidthPx()-chibiten.ScreenWidth, 0, 0, stage1Parallax)
+		g.scroller.StreamInitial(scr, &stage1Map)
+		g.needScrollReset = false
 
 		scr.DockWindowTop(2)
-		scr.EndBulkLoad()
 		g.font = ui.Font{BaseTile: tileFontBase, ASCIIBase: '0', Pal: 0, Prio: true}
+		g.font.DrawUint(scr, chibiten.PlaneWindow, 36, 0, numGems, 2, true)
+		scr.EndBulkLoad()
 	}
 
 	stageDirector.Advance(scr, false)
 
-	// Stream newly exposed tilemap columns into Plane A as camera scrolls.
-	curCol := g.camX >> 3
-	if g.prevCol < 0 {
-		for c := curCol; c <= curCol+42; c++ {
-			g.drawColumn(scr, c)
-		}
-	} else if curCol > g.prevCol {
-		for c := g.prevCol + 42; c <= curCol+42; c++ {
-			g.drawColumn(scr, c)
-		}
-	} else if curCol < g.prevCol {
-		for c := curCol; c < g.prevCol; c++ {
-			g.drawColumn(scr, c)
+	if g.needScrollReset {
+		g.scroller.StartRow = 2
+		g.scroller.RowsPerFrame = 13
+		g.scroller.Reset(scr, stage1Map.WorldWidthPx()-chibiten.ScreenWidth, 0, 0, stage1Parallax)
+		g.scroller.StreamInitial(scr, &stage1Map)
+		g.needScrollReset = false
+	}
+
+	// Incremental 68K-safe ROM tilemap column streaming via tilemap.Scroller,
+	// with uniform 0.5x HScrollFull parallax on Plane B.
+	g.scroller.SetCamX(g.camX)
+	g.scroller.Sync(scr, &stage1Map, g.tick)
+	camBX := -(g.camX >> 1)
+	if camBX != g.prevCamBX {
+		g.prevCamBX = camBX
+		scr.SetScroll(chibiten.PlaneB, camBX, 0)
+	}
+
+	// Window HUD: only queue VDP tile writes when HP or Relic count changes.
+	if g.hp != g.prevHP {
+		g.prevHP = g.hp
+		for i := uint8(0); i < maxHP; i++ {
+			t := tileHudHeartEmpty
+			if i < g.hp {
+				t = tileHudHeartFull
+			}
+			scr.SetTile(chibiten.PlaneWindow, 2+i, 0, t, 2, false, false, true)
 		}
 	}
-	g.prevCol = curCol
-
-	// Parallax background (0.5x) and foreground tilemap (1.0x).
-	scr.SetScroll(chibiten.PlaneB, -(g.camX >> 1), 0)
-	scr.SetScroll(chibiten.PlaneA, -g.camX, 0)
-
-	// Window HUD: Crimson Hearts (left) and Relic counter 00/06 (right).
-	for i := uint8(0); i < maxHP; i++ {
-		t := tileHudHeartEmpty
-		if i < g.hp {
-			t = tileHudHeartFull
-		}
-		scr.SetTile(chibiten.PlaneWindow, 2+i, 0, t, 2, false, false, true)
+	if g.relics != g.prevRelics {
+		g.prevRelics = g.relics
+		g.font.DrawUint(scr, chibiten.PlaneWindow, 33, 0, uint32(g.relics), 2, true)
 	}
-	g.font.DrawUint(scr, chibiten.PlaneWindow, 33, 0, uint32(g.relics), 2, true)
-	g.font.DrawUint(scr, chibiten.PlaneWindow, 36, 0, numGems, 2, true)
 
-	// Multi-sprite entities: hero explorer, sparkling crystals, guardian slimes, goal gate.
+	// Multi-sprite entities: hero explorer (front), sparkling crystals, guardian slimes, goal gate.
 	scr.ClearSprites()
 	g.drawHeroSprites(scr)
 	g.drawWorldSprites(scr)

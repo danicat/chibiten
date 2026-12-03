@@ -1,0 +1,78 @@
+// Starblade Victory Fanfare: "Sector Clear" (E Major, 144 BPM, 3 bars)
+// Heroic 3-bar boss-defeat arcade fanfare with brass swell, bell sparkle,
+// and triumphant open-hat tonic finish (PSG3 kept free for SFX).
+
+import "starblade_instruments.cmml"
+
+song "victory_clear" {
+  tempo = 144
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+pattern vc_lead =
+  E5:8 G#5:8 B5:8 E6:4 D#6:8 E6:4 |
+  F#6:8 G#6:8 F#6:8 D#6:8 E6:2~ |
+  :2. R:4 |
+
+pattern vc_cnt =
+  G#5:8 B5:8 E6:8 G#6:4 F#6:8 G#6:4 |
+  A6:8 B6:8 A6:8 F#6:8 G#6:2~ |
+  :2. R:4 |
+
+pattern vc_chords =
+  [E4 G#4 B4 E5]:2 [A3 C#4 E4 A4]:2 |
+  [B3 D#4 F#4 B4]:2 [E4 G#4 B4 E5]:2 |
+  [E4 G#4 B4 E5]:2. R:4 |
+
+pattern vc_bass =
+  E2:4 E2->E3:16 E3:8. A2:4 A2:4 |
+  B2:4 B1:4 E2:2~ |
+  :2. R:4 |
+
+pattern vc_arp =
+  (E5 B4 G#4 B4):16*2 (A5 E5 C#5 E5):16*2 |
+  (B5 F#5 D#5 F#5):16*2 (E6 B5 G#5 B5):16*2 |
+  (E6 B5 G#5 B5):16*2 E6:4 R:4 |
+
+drums vc_beat_1 l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . x o |
+  hat:   | x . x .  x . x .  x . x .  x . . . |
+}
+
+drums vc_beat_2 l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . x o  x o x x  x . . .  . . . . |
+  hat:   | x . x .  x . . .  . . . .  . . . . |
+}
+
+drums vc_beat_3 l16 {
+  kick:  | . . . .  . . . .  . . . .  . . . . |
+}
+
+drums vc_hats_1 l16 {
+  hat:   | x . x .  x . x .  x . x .  x . x . |
+}
+
+drums vc_hats_2 l16 {
+  open_hat: | . . . .  . . . .  x . . .  . . . . |
+  hat:      | x . x .  x . x .  . . . .  . . . . |
+}
+
+drums vc_hats_3 l16 {
+  hat:   | . . . .  . . . .  . . . .  . . . . |
+}
+
+arrange {
+  section fanfare (3 bars) {
+    fm1   pulse_bass:   vc_bass @f
+    fm2   star_brass:   vc_lead @macro(lead_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   crystal_bell: vc_cnt @pan=R @f
+    fm3   synth_organ:  vc_chords @mf
+    fm5   star_brass:   vc_lead @delay=3t @pan=R @vol=-24
+    fm6   vc_beat_1:    vc_beat_1 vc_beat_2 vc_beat_3
+    psg1  psg_arp:      vc_arp @mf
+    noise psg_hats:     vc_hats_1 vc_hats_2 vc_hats_3
+  }
+}

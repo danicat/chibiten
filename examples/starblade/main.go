@@ -20,8 +20,8 @@
 
 // Starblade is an original horizontal arcade shoot-'em-up showcasing Chibiten's
 // Tier-1 APIs: 3-layer parallax scrolling, multi-sprite 16-bit composite actors,
-// fixed-capacity actor pools, fixed-point motion, FM+PSG audio, Window-plane HUD,
-// and checksummed SRAM high scores.
+// fixed-capacity actor pools, fixed-point motion, Z80 CSB FM+PSG soundtrack and
+// atomic SFX, Window-plane HUD, and checksummed SRAM high scores.
 //
 // Run on desktop: go run ./examples/starblade
 // Build ROM:      go run ./cmd/chibiten build -o build/starblade.md ./examples/starblade
@@ -30,10 +30,8 @@ package main
 import (
 	"github.com/danicat/chibiten"
 	"github.com/danicat/chibiten/actor"
-	"github.com/danicat/chibiten/audio"
 	"github.com/danicat/chibiten/fixed"
 	"github.com/danicat/chibiten/input"
-	"github.com/danicat/chibiten/physics"
 	"github.com/danicat/chibiten/sram"
 	"github.com/danicat/chibiten/ui"
 )
@@ -51,22 +49,7 @@ const (
 )
 
 var (
-	saveMagic = [4]byte{'S', 'T', 'B', '1'}
-	bgmFnums  = [16]uint16{
-		644, 644, 766, 859, 644, 644, 965, 859,
-		723, 723, 859, 965, 1083, 965, 859, 766,
-	}
-	bassPatch = audio.FMPatch{
-		ALG: 2,
-		FB:  6,
-		PAN: 0xC0,
-		Ops: [4]audio.FMOperator{
-			{MUL: 1, TL: 26, AR: 31, D1R: 12, D1L: 4, RR: 8},
-			{MUL: 2, TL: 30, AR: 31, D1R: 14, D1L: 5, RR: 8},
-			{MUL: 1, TL: 24, AR: 31, D1R: 10, D1L: 3, RR: 8},
-			{MUL: 1, TL: 6, AR: 31, D1R: 8, D1L: 2, RR: 9},
-		},
-	}
+	saveMagic      = [4]byte{'S', 'T', 'B', '1'}
 	highScoreStore = sram.SlotStore{
 		BaseOffset:  0,
 		SlotStride:  32,
@@ -94,8 +77,8 @@ var (
 type bullet struct {
 	active bool
 	beam   bool
-	x, y   fixed.Q16_16
-	vx     fixed.Q16_16
+	x, y   int16
+	vx     int16
 }
 
 type boom struct {
@@ -105,39 +88,37 @@ type boom struct {
 }
 
 type starbladeGame struct {
-	initialized bool
-	frame       uint16
-	scrollX     int16
-	shipX       fixed.Q16_16
-	shipY       fixed.Q16_16
-	shipBank    int8
-	fireCD      uint8
-	charge      uint8
-	invuln      uint8
-	lives       uint8
-	score       uint32
-	highScore   uint32
-	combo       uint8
-	waveTimer   uint16
-	waveSub     uint8
-	bgmTick     uint8
-	bgmIdx      uint8
-	bulletCount uint8
-	boomCount   uint8
-	bossActive  bool
-	bossHP      uint8
-	bossFlash   uint8
-	sfxLaser    uint8
-	sfxBoom     uint8
+	initialized  bool
+	frame        uint16
+	scrollX      int16
+	shipX        fixed.Q16_16
+	shipY        fixed.Q16_16
+	shipBank     int8
+	fireCD       uint8
+	charge       uint8
+	invuln       uint8
+	lives        uint8
+	score        uint32
+	highScore    uint32
+	combo        uint8
+	waveTimer    uint16
+	waveSub      uint8
+	bulletCount  uint8
+	boomCount    uint8
+	bossActive   bool
+	bossHP       uint8
+	bossFlash    uint8
+	shakeTimer   uint8
+	victoryTimer uint8
 
 	// Cached HUD values to avoid redundant per-frame VRAM tile writes on 68000.
-	hudDrawn       bool
-	hudScore       uint32
-	hudHighScore   uint32
-	hudLives       uint8
-	hudCharge      uint8
-	hudBossActive  bool
-	hudBossHP      uint8
+	hudDrawn      bool
+	hudScore      uint32
+	hudHighScore  uint32
+	hudLives      uint8
+	hudCharge     uint8
+	hudBossActive bool
+	hudBossHP     uint8
 
 	enemies actor.Pool
 	bullets [maxBullets]bullet
@@ -198,29 +179,32 @@ func (g *starbladeGame) resetRun() {
 	g.combo = 1
 	g.waveTimer = 0
 	g.waveSub = 0
-	g.bgmTick = 0
-	g.bgmIdx = 0
 	g.bulletCount = 0
 	g.boomCount = 0
 	g.bossActive = false
 	g.bossHP = 0
 	g.bossFlash = 0
+	g.shakeTimer = 0
+	g.victoryTimer = 0
 	g.hudDrawn = false
 	g.enemies.Clear()
 	g.bullets = [maxBullets]bullet{}
 	g.booms = [maxBooms]boom{}
+	if g.initialized {
+		playSong(songStage)
+	}
 }
 
 func (g *starbladeGame) spawnBullet(beam bool) {
 	for i := 0; i < maxBullets; i++ {
 		if !g.bullets[i].active {
-			bx := g.shipX + fixed.FromInt(26)
-			by := g.shipY + fixed.FromInt(4)
-			vx := fixed.FromInt(6)
+			bx := int16(g.shipX.Int()) + 26
+			by := int16(g.shipY.Int()) + 4
+			vx := int16(6)
 			if beam {
-				bx = g.shipX + fixed.FromInt(24)
-				by = g.shipY
-				vx = fixed.FromInt(8)
+				bx = int16(g.shipX.Int()) + 24
+				by = int16(g.shipY.Int())
+				vx = 8
 			}
 			g.bullets[i] = bullet{
 				active: true,
@@ -230,7 +214,11 @@ func (g *starbladeGame) spawnBullet(beam bool) {
 				vx:     vx,
 			}
 			g.bulletCount++
-			g.sfxLaser = 8
+			if beam {
+				playSFX(sfxBeam)
+			} else {
+				playSFX(sfxLaser)
+			}
 			return
 		}
 	}
@@ -241,7 +229,7 @@ func (g *starbladeGame) spawnBoom(x, y int16) {
 		if !g.booms[i].active {
 			g.booms[i] = boom{active: true, x: x, y: y, timer: 18}
 			g.boomCount++
-			g.sfxBoom = 12
+			playSFX(sfxExplosion)
 			return
 		}
 	}
@@ -262,6 +250,9 @@ func (g *starbladeGame) spawnWave() {
 			g.bossActive = true
 			g.bossHP = bossMaxHP
 			g.bossFlash = 0
+			g.victoryTimer = 0
+			playSong(songBoss)
+			playSFX(sfxBossAlarm)
 		}
 		return
 	}
@@ -309,37 +300,7 @@ func (g *starbladeGame) spawnWave() {
 	}
 }
 
-func (g *starbladeGame) stepAudio() {
-	if g.bgmTick == 0 {
-		audio.FMNoteOff(0)
-		audio.FMNoteOn(0, 3, bgmFnums[g.bgmIdx&15], 0)
-		g.bgmIdx = (g.bgmIdx + 1) & 15
-	}
-	g.bgmTick++
-	if g.bgmTick >= 10 {
-		g.bgmTick = 0
-	}
-	if g.sfxLaser > 0 {
-		audio.SetPSGTone(0, uint16(64)+uint16(8-g.sfxLaser)*22, 3)
-		g.sfxLaser--
-		if g.sfxLaser == 0 {
-			audio.SetPSGTone(0, 0, 15)
-		}
-	}
-	if g.sfxBoom > 0 {
-		vol := uint8(12 - g.sfxBoom)
-		if vol > 14 {
-			vol = 14
-		}
-		audio.SetPSGNoise(6, vol)
-		g.sfxBoom--
-		if g.sfxBoom == 0 {
-			audio.SetPSGNoise(6, 15)
-		}
-	}
-}
-
-func enemySize(typeID uint8) (int32, int32) {
+func enemySize(typeID uint8) (int16, int16) {
 	switch typeID {
 	case enemyDiver:
 		return 24, 16
@@ -354,29 +315,49 @@ func (g *starbladeGame) Update() error {
 	if !g.initialized {
 		g.loadHighScore()
 		g.resetRun()
-		audio.SilenceAll()
-		audio.SetFMPatch(0, bassPatch)
-		audio.SetFMPan(0, 3)
+		initAudio()
+		playSong(songStage)
 	}
 
 	g.frame++
 	g.scrollX += 2
 
-	// 8-way fixed-point movement + banking pose state.
-	speed := fixed.Q16_16(2<<16 + 1<<15) // 2.5 px/frame
-	if input.IsHeld(0, input.BtnLeft) {
-		g.shipX -= speed
+	if g.victoryTimer > 0 {
+		g.victoryTimer--
+		if g.victoryTimer == 0 && !g.bossActive {
+			playSong(songStage)
+		}
 	}
-	if input.IsHeld(0, input.BtnRight) {
-		g.shipX += speed
+
+	// 8-way fixed-point movement with diagonal speed normalization + banking pose state.
+	dx := int8(0)
+	dy := int8(0)
+	if input.IsHeld(0, input.BtnLeft) {
+		dx = -1
+	} else if input.IsHeld(0, input.BtnRight) {
+		dx = 1
 	}
 	g.shipBank = 0
 	if input.IsHeld(0, input.BtnUp) {
-		g.shipY -= speed
+		dy = -1
 		g.shipBank = -1
 	} else if input.IsHeld(0, input.BtnDown) {
-		g.shipY += speed
+		dy = 1
 		g.shipBank = 1
+	}
+	speed := fixed.Q16_16(2<<16 + 1<<15) // 2.5 px/frame cardinal
+	if dx != 0 && dy != 0 {
+		speed = fixed.Q16_16(1<<16 + 3<<14) // 1.75 px/frame diagonal
+	}
+	if dx < 0 {
+		g.shipX -= speed
+	} else if dx > 0 {
+		g.shipX += speed
+	}
+	if dy < 0 {
+		g.shipY -= speed
+	} else if dy > 0 {
+		g.shipY += speed
 	}
 	if g.shipX < fixed.FromInt(16) {
 		g.shipX = fixed.FromInt(16)
@@ -404,6 +385,9 @@ func (g *starbladeGame) Update() error {
 	if input.IsHeld(0, input.BtnB) {
 		if g.charge < 30 {
 			g.charge++
+			if g.charge == 18 {
+				playSFX(sfxPowerup)
+			}
 		}
 	} else if g.charge > 0 {
 		g.spawnBullet(g.charge >= 18)
@@ -416,16 +400,22 @@ func (g *starbladeGame) Update() error {
 	if g.bossFlash > 0 {
 		g.bossFlash--
 	}
+	if g.shakeTimer > 0 {
+		g.shakeTimer--
+	}
 
 	// Advance bullets.
 	if g.bulletCount > 0 {
-		for i := 0; i < maxBullets; i++ {
-			if !g.bullets[i].active {
+		rem := g.bulletCount
+		for i := 0; i < maxBullets && rem > 0; i++ {
+			b := &g.bullets[i]
+			if !b.active {
 				continue
 			}
-			g.bullets[i].x += g.bullets[i].vx
-			if g.bullets[i].x.Int() > chibiten.ScreenWidth+16 {
-				g.bullets[i].active = false
+			rem--
+			b.x += b.vx
+			if b.x > chibiten.ScreenWidth+16 {
+				b.active = false
 				g.bulletCount--
 			}
 		}
@@ -433,15 +423,21 @@ func (g *starbladeGame) Update() error {
 
 	g.spawnWave()
 
-	// Advance enemies and check collisions.
-	sx := int32(g.shipX.Int())
-	sy := int32(g.shipY.Int())
-	for i := uint8(0); i < actor.MaxActors; i++ {
+	// Advance enemies and check collisions using native 16-bit integer AABB checks.
+	sx := int16(g.shipX.Int())
+	sy := int16(g.shipY.Int())
+	px1, py1, px2, py2 := sx+6, sy+3, sx+26, sy+13
+	eRem := g.enemies.ActiveCount
+	for i := uint8(0); i < actor.MaxActors && eRem > 0; i++ {
 		e := &g.enemies.Actors[i]
 		if !e.Active {
 			continue
 		}
+		eRem--
 		e.Timer++
+		if e.User[0] > 0 {
+			e.User[0]--
+		}
 		switch e.TypeID {
 		case enemyDrone:
 			e.X += e.VX
@@ -453,9 +449,9 @@ func (g *starbladeGame) Update() error {
 			}
 		case enemyDiver:
 			e.X += e.VX
-			if e.WorldY() < int16(sy) {
+			if e.WorldY() < sy {
 				e.Y += fixed.FromInt(1)
-			} else if e.WorldY() > int16(sy) {
+			} else if e.WorldY() > sy {
 				e.Y -= fixed.FromInt(1)
 			}
 		case enemyTurret:
@@ -484,57 +480,83 @@ func (g *starbladeGame) Update() error {
 			g.enemies.Despawn(i)
 			if e.TypeID == enemyBoss {
 				g.bossActive = false
+				playSong(songStage)
 			}
 			continue
 		}
 
 		ew, eh := enemySize(e.TypeID)
+		ex2 := ex + ew
+		ey2 := ey + eh
 
-		// Bullet vs enemy AABB.
+		// Bullet vs enemy AABB (inlined 16-bit integer comparisons for 68000 speed).
 		killed := false
 		if g.bulletCount > 0 {
-			for bi := 0; bi < maxBullets; bi++ {
-				if !g.bullets[bi].active {
+			bRem := g.bulletCount
+			for bi := 0; bi < maxBullets && bRem > 0; bi++ {
+				b := &g.bullets[bi]
+				if !b.active {
 					continue
 				}
-				bx := int32(g.bullets[bi].x.Int())
-				by := int32(g.bullets[bi].y.Int())
-				bw := int32(16)
-				bh := int32(8)
+				bRem--
+				bx := b.x
+				by := b.y
+				bw := int16(16)
+				bh := int16(8)
 				dmg := uint8(1)
-				if g.bullets[bi].beam {
+				if b.beam {
 					bw = 24
 					bh = 16
 					dmg = 4
 				}
-				if physics.OverlapAABB(bx, by, bx+bw, by+bh, int32(ex), int32(ey), int32(ex)+ew, int32(ey)+eh) {
-					g.bullets[bi].active = false
-					g.bulletCount--
+				if bx < ex2 && bx+bw > ex && by < ey2 && by+bh > ey {
+					// Charged plasma beams pierce regular enemies; consumed on boss hit or normal lasers.
+					if !b.beam || e.TypeID == enemyBoss {
+						b.active = false
+						g.bulletCount--
+					}
 					if e.HP <= dmg {
 						g.spawnBoom(ex, ey)
 						pts := uint32(100) * uint32(g.combo)
-						if e.TypeID == enemyBoss {
+						isBoss := e.TypeID == enemyBoss
+						if isBoss {
 							g.spawnBoom(ex+16, ey+8)
 							g.spawnBoom(ex+28, ey+14)
 							pts = 1000
 							g.bossActive = false
 							g.bossHP = 0
 							g.bossFlash = 0
+							g.shakeTimer = 18
 							g.waveTimer = 0
+							g.victoryTimer = 150
+							playSong(songVictory)
 						}
 						g.score += pts
+						if g.score > g.highScore {
+							if isBoss {
+								g.saveHighScore()
+							} else {
+								g.highScore = g.score
+							}
+						}
 						if g.combo < 8 {
 							g.combo++
+							if g.combo == 8 {
+								playSFX(sfxPowerup)
+							}
 						}
-						g.saveHighScore()
 						g.enemies.Despawn(i)
 						killed = true
 						break
 					}
 					e.HP -= dmg
+					playSFX(sfxHit)
 					if e.TypeID == enemyBoss {
 						g.bossHP = e.HP
 						g.bossFlash = 6
+						g.shakeTimer = 3
+					} else {
+						e.User[0] = 4
 					}
 				}
 			}
@@ -544,10 +566,11 @@ func (g *starbladeGame) Update() error {
 		}
 
 		// Player vs enemy AABB (forgiving arcade core inside 32x16 starfighter).
-		if g.invuln == 0 && physics.OverlapAABB(sx+6, sy+3, sx+26, sy+13, int32(ex), int32(ey), int32(ex)+ew, int32(ey)+eh) {
-			g.spawnBoom(int16(sx+8), int16(sy))
+		if g.invuln == 0 && px1 < ex2 && px2 > ex && py1 < ey2 && py2 > ey {
+			g.spawnBoom(sx+8, sy)
 			g.combo = 1
 			g.invuln = 60
+			g.shakeTimer = 10
 			if g.lives > 1 {
 				g.lives--
 			} else {
@@ -570,7 +593,6 @@ func (g *starbladeGame) Update() error {
 		}
 	}
 
-	g.stepAudio()
 	return nil
 }
 
@@ -758,13 +780,19 @@ func (g *starbladeGame) drawPlayerSprites(scr *chibiten.Screen) {
 }
 
 func (g *starbladeGame) drawEnemySprites(scr *chibiten.Screen) {
-	for i := uint8(0); i < actor.MaxActors; i++ {
+	rem := g.enemies.ActiveCount
+	for i := uint8(0); i < actor.MaxActors && rem > 0; i++ {
 		e := &g.enemies.Actors[i]
 		if !e.Active {
 			continue
 		}
+		rem--
 		ex := e.WorldX()
 		ey := e.WorldY()
+		pal := uint8(2)
+		if e.User[0] > 0 && (e.User[0]&1) != 0 {
+			pal = 3
+		}
 		switch e.TypeID {
 		case enemyDrone:
 			// 16x16 composite Sine Drone: spinning core sprite + armored gyro hull.
@@ -772,17 +800,17 @@ func (g *starbladeGame) drawEnemySprites(scr *chibiten.Screen) {
 			if (e.Timer>>2)&1 != 0 {
 				coreTile = tileDroneCore1
 			}
-			scr.AddSprite(ex+4, ey+4, coreTile, 1, 1, 2, false, false, true)
-			scr.AddSprite(ex, ey, tileDroneHull, 2, 2, 2, false, false, true)
+			scr.AddSprite(ex+4, ey+4, coreTile, 1, 1, pal, false, false, true)
+			scr.AddSprite(ex, ey, tileDroneHull, 2, 2, pal, false, false, true)
 
 		case enemyDiver:
 			// 24x16 composite Dive Striker: hull + separate animated exhaust flame.
-			scr.AddSprite(ex, ey, tileDiverHull, 3, 2, 2, false, false, true)
+			scr.AddSprite(ex, ey, tileDiverHull, 3, 2, pal, false, false, true)
 			exTile := tileDiverEx0
 			if (e.Timer>>2)&1 != 0 {
 				exTile = tileDiverEx1
 			}
-			scr.AddSprite(ex+20, ey+4, exTile, 1, 1, 2, false, false, true)
+			scr.AddSprite(ex+20, ey+4, exTile, 1, 1, pal, false, false, true)
 
 		case enemyTurret:
 			// 16x16 Armored Deck Turret: dual cannon barrel + heavy armored base.
@@ -790,8 +818,8 @@ func (g *starbladeGame) drawEnemySprites(scr *chibiten.Screen) {
 			if (e.Timer>>3)&1 != 0 {
 				recoil = 1
 			}
-			scr.AddSprite(ex-6+recoil, ey+2, tileTurretGun, 2, 1, 2, false, false, true)
-			scr.AddSprite(ex, ey, tileTurretBase, 2, 2, 2, false, false, true)
+			scr.AddSprite(ex-6+recoil, ey+2, tileTurretGun, 2, 1, pal, false, false, true)
+			scr.AddSprite(ex, ey, tileTurretBase, 2, 2, pal, false, false, true)
 
 		case enemyBoss:
 			// 48x32 Multi-Sprite Dreadnought Mini-Boss (5 hardware sprites + hit flash).
@@ -831,13 +859,21 @@ func (g *starbladeGame) Draw(scr *chibiten.Screen) {
 	}
 
 	// 3-layer cell-row parallax: far nebula/planet (0.25x), mid trusses (0.5x), station deck (1.0x).
-	scr.SetHScrollStripRange(chibiten.PlaneB, 2, 12, -(g.scrollX >> 2))
-	scr.SetHScrollStripRange(chibiten.PlaneB, 12, 23, -(g.scrollX >> 1))
-	scr.SetHScrollStripRange(chibiten.PlaneA, 23, 28, -g.scrollX)
+	shake := int16(0)
+	if g.shakeTimer > 0 {
+		if (g.shakeTimer & 1) != 0 {
+			shake = 2
+		} else {
+			shake = -2
+		}
+	}
+	scr.SetHScrollStripRange(chibiten.PlaneB, 2, 12, -(g.scrollX>>2)+shake)
+	scr.SetHScrollStripRange(chibiten.PlaneB, 12, 23, -(g.scrollX>>1)+shake)
+	scr.SetHScrollStripRange(chibiten.PlaneA, 23, 28, -g.scrollX+shake)
 
 	g.drawHUD(scr)
 
-	// Hardware sprites: explosions, projectiles, player composite, enemy composites.
+	// Hardware SAT priority (front-to-back): explosions, player composite, projectiles, enemies.
 	scr.ClearSprites()
 	if g.boomCount > 0 {
 		for i := 0; i < maxBooms; i++ {
@@ -853,25 +889,26 @@ func (g *starbladeGame) Draw(scr *chibiten.Screen) {
 			scr.AddSprite(g.booms[i].x, g.booms[i].y, bTile, 2, 2, 2, false, false, true)
 		}
 	}
+	g.drawPlayerSprites(scr)
 	if g.bulletCount > 0 {
-		for i := 0; i < maxBullets; i++ {
-			if !g.bullets[i].active {
+		rem := g.bulletCount
+		for i := 0; i < maxBullets && rem > 0; i++ {
+			b := &g.bullets[i]
+			if !b.active {
 				continue
 			}
-			bx := int16(g.bullets[i].x.Int())
-			by := int16(g.bullets[i].y.Int())
-			if g.bullets[i].beam {
+			rem--
+			if b.beam {
 				beamTile := tileBeam0
 				if (g.frame>>2)&1 != 0 {
 					beamTile = tileBeam1
 				}
-				scr.AddSprite(bx, by, beamTile, 3, 2, 1, false, false, true)
+				scr.AddSprite(b.x, b.y, beamTile, 3, 2, 1, false, false, true)
 			} else {
-				scr.AddSprite(bx, by, tileLaser, 2, 1, 1, false, false, true)
+				scr.AddSprite(b.x, b.y, tileLaser, 2, 1, 1, false, false, true)
 			}
 		}
 	}
-	g.drawPlayerSprites(scr)
 	g.drawEnemySprites(scr)
 }
 

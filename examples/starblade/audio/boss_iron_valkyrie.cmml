@@ -1,0 +1,128 @@
+// Starblade Mini-Boss Theme: "Iron Valkyrie"
+// Relentless 16-bit Mega Drive dreadnought boss theme in F# Minor (162 BPM, 8 bars).
+// Aggressive FM guitar lead, urgent brass stabs, double-kick FM6 metal drums,
+// dark minor PSG1 arpeggios, and white-noise hats (PSG3 kept free for SFX).
+
+import "starblade_instruments.cmml"
+
+song "boss_iron_valkyrie" {
+  tempo = 162
+  time  = 4/4
+  lfo   = 6.0hz
+}
+
+// --- FM1: Relentless Double-Time Boss Bass ---
+
+pattern b_bass_1 =
+  (F#2 F#2 F#3 F#2 F#2 F#2 G2 F#2):16 (F#2 F#2 C#3 F#2 E2:8 F#2:8):16 |
+  (D2 D2 D3 D2 D2 D2 E2 D2):16 (D2 D2 A2 D2 C#2:8 D2:8):16 |
+  (E2 E2 E3 E2 E2 E2 F#2 E2):16 (E2 E2 B2 E2 D2:8 E2:8):16 |
+  (C#2 C#2 C#3 C#2 C#2:8 D2:8):16 (C#2:8 G#2:16 B2 C#3:8 G#2:8) |
+
+pattern b_bass_2 =
+  (F#2 F#2 F#3 R F#2 A2 C#3 R):16 (G2 G2 G3 R G2 B2 D3 R):16 |
+  (A2 A2 A3 R A2 E3 A3 R):16 (B2 B2 B3 R B2 F#3 B3 R):16 |
+  (D2 D2 D3 R D2 A2 D3 R):16 (E2 E2 E3 R E2 B2 E3 R):16 |
+  (C#2:8 C#3:8 G#2:8 C#3:8 F#2:4 C#2:8 F#2:8) |
+
+// --- FM2: Shredding FM Guitar Lead ---
+
+pattern b_lead_1 =
+  F#5:8 C#6:8 B5:8 A5:8 G#5:8 A5:8 B5:8 A5:8 |
+  A5:8 F#5:8 D5:8 F#5:8 A5:4 G#5:8 F#5:8 |
+  G#5:8 B5:8 E6:8 D6:8 C#6:8 B5:8 A5:8 G#5:8 |
+  G#5:4. F#5:8 C#5:4. R:8 |
+
+pattern b_lead_2 =
+  F#5:16 A5:16 C#6:8 F#6:8 E6:8 G6:8 F#6:8 D6:8 B5:8 |
+  E6:8 C#6:8 A5:8 C#6:8 F#6:8 D6:8 B5:8 D6:8 |
+  A5:8 D6:8 F#6:8 E6:8 G#5:8 B5:8 E6:8 D6:8 |
+  C#6:8 B5:8 G#5:8 E#5:8 F#5:4. R:8 |
+
+// --- FM3 Special Mode: Urgent Minor Power Chords ---
+
+pattern b_chords_1 =
+  [F#4 A4 C#5 F#5]:8@staccato R:8 [F#4 A4 C#5 F#5]:8@staccato R:8 R:2 |
+  [D4 F#4 A4 D5]:8@staccato R:8 [D4 F#4 A4 D5]:8@staccato R:8 R:2 |
+  [E4 G#4 B4 E5]:8@staccato R:8 [E4 G#4 B4 E5]:8@staccato R:8 R:2 |
+  [C#4 E#4 G#4 C#5]:4@marcato R:4 [C#4 E#4 G#4 B4]:4@marcato R:4 |
+
+pattern b_chords_2 =
+  [F#4 A4 C#5 F#5]:4@marcato R:4 [G4 B4 D5 G5]:4@marcato R:4 |
+  [A4 C#5 E5 A5]:4@marcato R:4 [B4 D5 F#5 B5]:4@marcato R:4 |
+  [D4 F#4 A4 D5]:4@marcato R:4 [E4 G#4 B4 E5]:4@marcato R:4 |
+  [C#4 E#4 G#4 C#5]:4 [C#4 E#4 G#4 B4]:4 [F#4 A4 C#5 F#5]:4. R:8 |
+
+// --- FM5: Urgent Brass Stabs ---
+
+pattern b_brass_1 =
+  R:2 F#5:8 G5:8 F#5:8 R:8 |
+  R:2 A5:8 B5:8 A5:8 R:8 |
+  R:2 B5:8 C#6:8 B5:8 R:8 |
+  G#5:8 F#5:8 E#5:8 G#5:8 C#6:4 R:4 |
+
+pattern b_brass_2 =
+  F#5:4 R:4 G5:4 R:4 |
+  A5:4 R:4 B5:4 R:4 |
+  A5:8 F#5:8 D5:8 A5:8 B5:8 G#5:8 E5:8 B5:8 |
+  C#6:4 B5:4 A5:4. R:8 |
+
+// --- PSG1: Dark Minor Boss Arpeggios ---
+
+pattern b_arp_1 =
+  (F#5 C#5 A4 C#5):16*4 |
+  (D5 A4 F#4 A4):16*4 |
+  (E5 B4 G#4 B4):16*4 |
+  (C#5 G#4 E#4 G#4):16*4 |
+
+pattern b_arp_2 =
+  (F#5 C#5 A4 C#5):16*2 (G5 D5 B4 D5):16*2 |
+  (A5 E5 C#5 E5):16*2 (B5 F#5 D5 F#5):16*2 |
+  (D5 A4 F#4 A4):16*2 (E5 B4 G#4 B4):16*2 |
+  (C#5 G#4 E#4 G#4):16*2 (F#5 C#5 A4 C#5):16*2 |
+
+// --- FM6 + PSG Noise: Double-Kick Boss Drums ---
+
+drums b_beat_metal l16 {
+  kick:  | x . x .  . . x .  x . x .  . . x . |
+  snare: | . . . .  x . . .  . . . .  x . . . |
+  hat:   | x x x x  x x x x  x x x x  x x x x |
+}
+
+drums b_beat_fill l16 {
+  kick:    | x . x .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x x x  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums b_hats_metal l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . o . |
+  hat:      | x o x x  o x x o  x o x x  o x . o |
+}
+
+arrange {
+  @loop
+  section boss_a (4 bars) {
+    fm1   pulse_bass:   b_bass_1 @ff
+    fm2   metal_guitar: b_lead_1 @macro(lead_swell) @pan=L @vib(4t,2t,2) @ff
+    fm4   cyber_lead:   b_lead_1 @delay=3t @pan=R @vol=-24
+    fm3   synth_organ:  b_chords_1 @mf
+    fm5   star_brass:   b_brass_1 @pan=R @f
+    fm6   b_beat_metal: b_beat_metal*3 b_beat_fill
+    psg1  psg_arp:      b_arp_1 @mf
+    noise psg_hats:     b_hats_metal*4
+  }
+
+  section boss_b (4 bars) {
+    fm1   pulse_bass:   b_bass_2 @ff
+    fm2   metal_guitar: b_lead_2 @macro(lead_swell) @pan=L @vib(4t,2t,2) @ff
+    fm4   cyber_lead:   b_lead_2 @delay=3t @pan=R @vol=-22
+    fm3   synth_organ:  b_chords_2 @f
+    fm5   star_brass:   b_brass_2 @pan=R @f
+    fm6   b_beat_metal: b_beat_metal*3 b_beat_fill
+    psg1  psg_arp:      b_arp_2 @mf
+    noise psg_hats:     b_hats_metal*4
+  }
+}

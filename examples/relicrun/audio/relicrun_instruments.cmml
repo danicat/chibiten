@@ -1,0 +1,103 @@
+// Shared YM2612 FM + SN76489 PSG instrument bank, macros, and atomic SFX
+// for Relic Run ("Temple of the Twilight Relics").
+
+inst fm ruin_bass {
+  preset = ym2612_slap_bass
+  fb     = 6
+  op1 { tl = 20, d1r = 14 }
+}
+
+inst fm ruin_brass {
+  preset = ym2612_brass
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm ruin_flute {
+  preset = ym2612_flute
+  fb     = 3
+  pms    = 2
+}
+
+inst fm temple_bell {
+  preset = ym2612_bell
+  fb     = 4
+  ams    = 1
+  pms    = 2
+}
+
+inst fm ruin_organ {
+  preset = ym2612_organ
+  fb     = 2
+}
+
+inst fm ruin_strings {
+  preset = ym2612_strings
+  fb     = 4
+}
+
+inst fm ym2612_kick  { preset = ym2612_kick }
+inst fm ym2612_snare { preset = ym2612_snare }
+inst fm ym2612_tom   { preset = ym2612_tom }
+inst fm ym2612_hat   { preset = ym2612_hat }
+
+inst psg psg_sparkle {
+  preset = psg_arp
+  env    = [13, 10, 8, 6, 4, 2, 1, 0]
+  arp    = [0, 7, 12]
+}
+
+inst psg psg_chime {
+  preset = psg_bell
+  env    = [12, 9, 6, 4, 2, 1, 0]
+}
+
+inst psg psg_hats {
+  preset = psg_hat
+}
+
+inst psg psg_open_hat {
+  preset = psg_open_hat
+}
+
+inst psg psg_swoosh {
+  preset = psg_laser
+}
+
+// Live YM2612 modulator TL filter sweep for mystical chorus brass sheen.
+macro temple_swell {
+  target = op1.tl
+  steps  = [30, 26, 22, 18, 16, 18, 22, 26]
+  rate   = 2t
+  loop   = 0
+}
+
+// --- Atomic Gameplay SFX (IDs 0..4; PSG3 kept free in BGM for zero-ducking 1-lane PSG SFX) ---
+
+sfx "jump" {
+  prio = 6
+  psg psg_swoosh: 260Hz->780Hz:110ms @curve=exp @ff
+}
+
+sfx "gem" {
+  prio = 8
+  fm  temple_bell: A5:45ms D6:45ms F6:110ms @ff
+  psg psg_chime:   D6:45ms F6:45ms A6:110ms @f
+}
+
+sfx "stomp" {
+  prio = 7
+  psg psg_swoosh: 520Hz->180Hz:60ms @curve=exp @ff 260Hz->640Hz:65ms @curve=exp @f
+}
+
+sfx "hurt" {
+  prio = 9
+  psg psg_swoosh: 420Hz->110Hz:150ms @curve=exp @ff
+}
+
+sfx "clear" {
+  prio = 10
+  fm  temple_bell: D5:65ms F5:65ms A5:65ms D6:65ms F6:220ms @ff
+  psg psg_sparkle: F5:65ms A5:65ms D6:65ms F6:65ms A6:210ms @ff
+}

@@ -1,0 +1,246 @@
+// Starblade Stage Theme: "Orbital Assault"
+// High-octane 16-bit Mega Drive arcade shmup theme in E Minor (150 BPM, 16 bars).
+// Full 9-channel YM2612 FM + SN76489 PSG band: driving 16th slap bass, soaring
+// saw lead with Koshiro stereo delay echo, FM3 4-note power chords, crunchy FM
+// guitar counter-riffs, driving FM6 rock drum kit, PSG1 sci-fi arpeggios, PSG2
+// chorus counter-lead, and white-noise hi-hats (PSG3 kept free for zero-ducking SFX).
+
+import "starblade_instruments.cmml"
+
+song "stage_orbital_assault" {
+  tempo = 150
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- FM1: Driving 16th-Note Arcade Shmup Bass ---
+
+pattern st_bass_a =
+  (E2 E2 E3 R E2 B2 E3 R):16 (E2 E2 B2 E3 E2:8 D2:8):16 |
+  (C2 C2 C3 R C2 G2 C3 R):16 (C2 C2 G2 C3 C2:8 B1:8):16 |
+  (D2 D2 D3 R D2 A2 D3 R):16 (D2 D2 A2 D3 D2:8 C2:8):16 |
+  (B1 B1 B2 R B1 F#2 B2 R):16 (B1:8 D2:16 E2 F#2 B2:8 R:16) |
+
+pattern st_bass_a2 =
+  (E2 E2->E3 E3 R E2 G2 B2 R):16 (E3:8 B2:16 A2 G2 E2:8 R:16) |
+  (C2 C2 C3 R C2 G2 C3 R):16 (D2 D2 D3 R D2 A2 D3 R):16 |
+  (G2 G2 G3 R G2 D3 G3 R):16 (F#2 F#2 F#3 R F#2 C#3 F#3 R):16 |
+  (B1 B1 B2 R F#2:8 B1:8):16 (E2:4 B1:8 E2:8) |
+
+pattern st_bass_b =
+  (A1 A1 A2 R A1 E2 A2 R):16 (A1:8 E2:16 G2 A2:8 E2:8) |
+  (G1 G1 G2 R G1 D2 G2 R):16 (G1:8 D2:16 F#2 G2:8 D2:8) |
+  (F#1 F#1 F#2 R F#1 C#2 F#2 R):16 (F#1:8 C#2:16 E2 F#2:8 C#2:8) |
+  (B1 B1 B2 R B1 F#2 B2 R):16 (B1:8 C#2:16 D#2 F#2 B2:8 R:16) |
+
+pattern st_bass_c =
+  (E2 E2->E3 E3 R E2 B2 E3 R):16 (G2 G2->G3 G3 R G2 D3 G3 R):16 |
+  (C2 C2 C3 R C2 G2 C3 R):16 (D2 D2 D3 R D2 A2 D3 R):16 |
+  (A1 A1 A2 R A1 E2 A2 R):16 (B1 B1 B2 R B1 F#2 B2 R):16 |
+  (C2:8 C3:8 D2:8 D3:8 E2:4 B1:8 E2:8) |
+
+// --- FM2: Soaring Cyber Synth Lead ---
+
+pattern st_lead_a =
+  E5:8 G5:8 B5:8 E6:8 D6:8 B5:8 A5:16 B5:16 G5:8 |
+  G5:8 A5:8 C6:8 B5:8 G5:4 E5:8 G5:8 |
+  A5:8 B5:8 D6:8 C6:8 A5:8 F#5:8 D5:8 A5:8 |
+  B5:4. A5:8 F#5:4. R:8 |
+
+pattern st_lead_a2 =
+  D5->E5:16 E5:16 G5:8 B5:8 E6:8 F#6:8 E6:8 D6:8 B5:8 |
+  C6:8 B5:8 A5:8 G5:8 A5:8 B5:8 D6:8 A5:8 |
+  B5:8 D6:8 G6:8 F#6:8 E6:8 D6:8 C#6:8 A5:8 |
+  B5:8 A5:8 F#5:8 D#5:8 E5:4. R:8 |
+
+pattern st_lead_b =
+  C6:4. B5:8 A5:8 G5:8 E5:8 A5:8 |
+  B5:4. A5:8 G5:8 F#5:8 D5:8 G5:8 |
+  A5:8 B5:8 C#6:8 A5:8 F#5:8 A5:8 C#6:8 R:8 |
+  B5:8 C#6:8 D#6:8 F#6:8 B5:4. R:8 |
+
+pattern st_lead_c =
+  E6:8 B5:8 G5:8 B5:8 D6:8 G6:8 F#6:8 E6:8~ |
+  :8 D6:8 C6:8 B5:8 A5:8 G5:8 F#5:8 A5:8 |
+  C6:8 E6:8 D6:8 C6:8 B5:8 F#5:8 D#5:8 F#5:8 |
+  G5:8 B5:8 A5:8 D6:8 E6:4. R:8 |
+
+// --- FM3 Special Mode: 4-Note Polyphonic Power Chords ---
+
+pattern st_chords_a =
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [E4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:4 [C4 E4 G4 B4]:8@staccato R:8 R:4 |
+  [D4 F#4 A4 D5]:8@staccato R:8 R:4 [D4 F#4 A4 C5]:8@staccato R:8 R:4 |
+  [B3 D#4 F#4 B4]:4@marcato R:4 [B3 D#4 F#4 A4]:4@marcato R:4 |
+
+pattern st_chords_a2 =
+  [E4 G4 B4 E5]:8@staccato R:8 [E4 G4 B4 D5]:8@staccato R:8 [E4 G4 B4 E5]:4 R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:4 [D4 F#4 A4 D5]:8@staccato R:8 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [C#4 F#4 A4 C#5]:8@staccato R:8 R:4 |
+  [B3 D#4 F#4 B4]:4 R:4 [E4 G4 B4 E5]:4. R:8 |
+
+pattern st_chords_b =
+  [A3 C4 E4 G4]:2. R:4 |
+  [G3 B3 D4 F#4]:2. R:4 |
+  [F#3 A3 C#4 E4]:2. R:4 |
+  [B3 D#4 F#4 B4]:4 R:4 [B3 D#4 F#4 A4]:4 R:4 |
+
+pattern st_chords_c =
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [D4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:4 [D4 F#4 A4 D5]:8@staccato R:8 R:4 |
+  [A3 C4 E4 A4]:8@staccato R:8 R:4 [B3 D#4 F#4 B4]:8@staccato R:8 R:4 |
+  [C4 E4 G4 C5]:4 [D4 F#4 A4 D5]:4 [E4 G4 B4 E5]:4. R:8 |
+
+// --- FM4 Bridge: Atmospheric Space Strings ---
+
+pattern st_strings_b =
+  E5:2 C5:2 |
+  D5:2 B4:2 |
+  C#5:2 A4:4 C#5:4 |
+  D#5:2 F#5:4 B5:4 |
+
+// --- FM5: Crunchy FM Guitar Counter-Riffs & Chorus Harmony ---
+
+pattern st_riff_a =
+  R:2. B4:16 G4:16 E4:8 |
+  R:2. G4:16 E4:16 C4:8 |
+  R:2. A4:16 F#4:16 D4:8 |
+  R:2 F#4:8 A4:8 B4:8 R:8 |
+
+pattern st_riff_a2 =
+  R:2 E4:8 G4:8 B4:8 R:8 |
+  R:2 C4:8 E4:8 G4:8 R:8 |
+  R:2 G4:8 B4:8 D5:8 R:8 |
+  R:2 F#4:8 B4:8 E5:8 R:8 |
+
+pattern st_riff_b =
+  A4:8 C5:8 E5:8 R:8 R:2 |
+  G4:8 B4:8 D5:8 R:8 R:2 |
+  F#4:8 A4:8 C#5:8 R:8 R:2 |
+  F#4:8 B4:8 D#5:8 R:8 B4:8 F#4:8 D#4:8 R:8 |
+
+pattern st_riff_c =
+  B5:8 G5:8 E5:8 G5:8 B5:8 D6:8 C6:8 B5:8 |
+  G5:8 B5:8 A5:8 G5:8 F#5:8 D5:8 A4:8 D5:8 |
+  A5:8 C6:8 B5:8 A5:8 F#5:8 D#5:8 B4:8 D#5:8 |
+  E5:8 G5:8 F#5:8 A5:8 B5:4. R:8 |
+
+// --- PSG1 & PSG2: Fast Sci-Fi Arpeggios & Chorus Pulse ---
+
+pattern st_arp_a =
+  (E5 B4 G4 B4):16*4 |
+  (C5 G4 E4 G4):16*4 |
+  (D5 A4 F#4 A4):16*4 |
+  (B4 F#4 D#4 F#4):16*4 |
+
+pattern st_arp_a2 =
+  (E5 B4 G4 B4):16*4 |
+  (C5 G4 E4 G4):16*2 (D5 A4 F#4 A4):16*2 |
+  (G5 D5 B4 D5):16*2 (F#5 C#5 A4 C#5):16*2 |
+  (B4 F#4 D#4 F#4):16*2 (E5 B4 G4 B4):16*2 |
+
+pattern st_arp_b =
+  (A4 E4 C4 E4):16*4 |
+  (G4 D4 B3 D4):16*4 |
+  (F#4 C#4 A3 C#4):16*4 |
+  (B4 F#4 D#4 F#4):16*2 (D#5 B4 F#4 B4):16*2 |
+
+pattern st_arp_c =
+  (E6 B5 G5 B5):16*2 (G6 D6 B5 D6):16*2 |
+  (C6 G5 E5 G5):16*2 (D6 A5 F#5 A5):16*2 |
+  (A5 E5 C5 E5):16*2 (B5 F#5 D#5 F#5):16*2 |
+  (C6 G5 E5 G5):16 (D6 A5 F#5 A5):16 (E6 B5 G5 B5):16*2 |
+
+pattern st_pulse_c =
+  R:4 G6:8 B6:8 R:4 G6:8 E6:8 |
+  R:4 E6:8 C6:8 R:4 F#6:8 D6:8 |
+  R:4 E6:8 C6:8 R:4 D#6:8 B5:8 |
+  R:4 G6:8 F#6:8 E6:4. R:8 |
+
+// --- FM6 + PSG Noise: High-Speed Arcade Rock Drums ---
+
+drums st_beat_drive l16 {
+  kick:  | x . . .  . . x .  x . x .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . . x . |
+  hat:   | x o x o  x o x o  x o x o  x o x x |
+}
+
+drums st_beat_fill l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x x .  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | x o x o  x o x o  . . . .  . . . . |
+}
+
+drums st_beat_bridge l16 {
+  kick:  | x . . .  . . . .  x . . .  . . x . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  hat:   | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums st_hats_drive l16 {
+  hat: | x o x x  o x x o  x o x x  o x x o |
+}
+
+drums st_hats_chorus l16 {
+  open_hat: | . . . .  . . o .  . . . .  . . o . |
+  hat:      | x o x x  o x . o  x o x x  o x . o |
+}
+
+drums st_hats_fill l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . x . |
+  hat:      | x o x x  o x x o  x o x .  . . . . |
+}
+
+// --- Full 9-Channel Arrangement (PSG3 kept free for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section stage_a (4 bars) {
+    fm1   pulse_bass:    st_bass_a @f
+    fm2   cyber_lead:    st_lead_a @macro(off) @pan=L @vib(5t,3t,2) @f
+    fm4   cyber_lead:    st_lead_a @delay=3t @pan=R @vol=-24
+    fm3   synth_organ:   st_chords_a @mp
+    fm5   metal_guitar:  st_riff_a @pan=R @mf
+    fm6   st_beat_drive: st_beat_drive*3 st_beat_fill
+    psg1  psg_arp:       st_arp_a @mp
+    noise psg_hats:      st_hats_drive*3 st_hats_fill
+  }
+
+  section stage_a2 (4 bars) {
+    fm1   pulse_bass:    st_bass_a2 @f
+    fm2   cyber_lead:    st_lead_a2 @pan=L @vib(5t,3t,2) @f
+    fm4   cyber_lead:    st_lead_a2 @delay=3t @pan=R @vol=-24
+    fm3   synth_organ:   st_chords_a2 @mf
+    fm5   metal_guitar:  st_riff_a2 @pan=R @mf
+    fm6   st_beat_drive: st_beat_drive*3 st_beat_fill
+    psg1  psg_arp:       st_arp_a2 @mf
+    noise psg_hats:      st_hats_drive*3 st_hats_fill
+  }
+
+  section stage_b (4 bars) {
+    fm1   pulse_bass:     st_bass_b @mp
+    fm2   star_brass:     st_lead_b @pan=L @vib(5t,3t,2) @mf
+    fm3   synth_organ:    st_chords_b @mp
+    fm4   space_strings:  st_strings_b @pan=R @mp
+    fm5   crystal_bell:   st_riff_b @pan=R @mp
+    fm6   st_beat_bridge: st_beat_bridge*3 st_beat_fill
+    psg1  psg_arp:        st_arp_b @p
+    noise psg_hats:       st_hats_drive*3 st_hats_fill
+  }
+
+  section stage_c (4 bars) {
+    fm1   pulse_bass:    st_bass_c @ff
+    fm2   cyber_lead:    st_lead_c @macro(lead_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   star_brass:    st_lead_c @delay=3t @pan=R @vol=-22
+    fm3   synth_organ:   st_chords_c @mf
+    fm5   metal_guitar:  st_riff_c @pan=R @f
+    fm6   st_beat_drive: st_beat_drive*3 st_beat_fill
+    psg1  psg_arp:       st_arp_c @mf
+    psg2  psg_pulse:     st_pulse_c @mp
+    noise psg_hats:      st_hats_chorus*3 st_hats_fill
+  }
+}

@@ -1,0 +1,119 @@
+// Shared YM2612 FM + SN76489 PSG instrument bank, macros, and atomic SFX
+// for Starblade (imported by all song files so patch/macro/SFX IDs match).
+
+inst fm pulse_bass {
+  preset = ym2612_slap_bass
+  fb     = 6
+  op1 { tl = 18, d1r = 14 }
+}
+
+inst fm cyber_lead {
+  preset = ym2612_saw_lead
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm metal_guitar {
+  preset = ym2612_guitar
+  fb     = 7
+  pms    = 2
+}
+
+inst fm star_brass {
+  preset = ym2612_brass
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm crystal_bell {
+  preset = ym2612_bell
+  fb     = 4
+  ams    = 1
+  pms    = 2
+}
+
+inst fm synth_organ {
+  preset = ym2612_organ
+  fb     = 3
+}
+
+inst fm space_strings {
+  preset = ym2612_strings
+  fb     = 4
+}
+
+inst fm ym2612_kick  { preset = ym2612_kick }
+inst fm ym2612_snare { preset = ym2612_snare }
+inst fm ym2612_tom   { preset = ym2612_tom }
+inst fm ym2612_hat   { preset = ym2612_hat }
+
+inst psg psg_arp {
+  preset = psg_arp
+  env    = [13, 10, 7, 5, 3, 1, 0]
+  arp    = [0, 7, 12]
+}
+
+inst psg psg_pulse {
+  preset = psg_square
+  env    = [12, 9, 6, 4, 2, 1, 0]
+}
+
+// White-noise percussion instruments: ONLY use on `noise` channel in songs.
+inst psg psg_hats {
+  preset = psg_hat
+}
+
+inst psg psg_open_hat {
+  preset = psg_open_hat
+}
+
+// Tone-channel sweep instrument for zero-ducking PSG3 SFX.
+inst psg psg_zap {
+  preset = psg_laser
+}
+
+// Live YM2612 modulator TL filter sweep for soaring arcade lead sheen.
+macro lead_swell {
+  target = op1.tl
+  steps  = [28, 24, 20, 16, 14, 16, 20, 24]
+  rate   = 2t
+  loop   = 0
+}
+
+// --- Atomic Multi-Channel Gameplay SFX (IDs 0..5) ---
+
+sfx "laser" {
+  prio = 5
+  psg psg_zap: 1280Hz->320Hz:60ms @curve=exp @f
+}
+
+sfx "beam" {
+  prio = 8
+  fm  cyber_lead: E5:45ms B4:50ms E4:85ms @ff
+  psg psg_zap: 1480Hz->180Hz:165ms @curve=exp @ff
+}
+
+sfx "hit" {
+  prio = 6
+  psg psg_zap: 560Hz->210Hz:45ms @curve=exp @f
+}
+
+sfx "explosion" {
+  prio = 9
+  fm  ym2612_snare: C2:45ms G1:65ms C1:95ms @ff
+  psg psg_zap: 380Hz->85Hz:180ms @curve=exp @ff
+}
+
+sfx "boss_alarm" {
+  prio = 10
+  fm  star_brass: A4:85ms E5:85ms A4:85ms E5:120ms @ff
+  psg psg_zap: 620Hz->980Hz:170ms @curve=exp @f 620Hz->980Hz:170ms @curve=exp @f
+}
+
+sfx "powerup" {
+  prio = 8
+  fm  crystal_bell: E5:50ms B5:50ms E6:120ms @ff
+  psg psg_arp:      B5:50ms E6:110ms @f
+}

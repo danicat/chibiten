@@ -15,7 +15,14 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -117,6 +124,192 @@ func TestStarbladeCheckAndBuildMegaDriveROM(t *testing.T) {
 		perf.SteadyFPS, perf.Frames, perf.VBlanks, perf.SlowFrames)
 	if perf.SlowFrames > 0 || perf.SteadyFPS < 59.0 {
 		t.Fatalf("Starblade BlastEm dropped frames: %+v", perf)
+	}
+
+	// Verify BlastEm active-gameplay 60 FPS stress test with real controller inputs
+	// (8-way movement, rapid BtnA laser fire, charged BtnB plasma beams, waves,
+	// Dreadnought mini-boss, and Z80 CSB music + SFX) over 340 measured frames.
+	padCurrAddr, ok := res.WRAMSymbol("github.com/danicat/chibiten/internal/engine.padCurr")
+	if !ok {
+		t.Fatal("missing engine.padCurr symbol")
+	}
+	padPrevAddr, ok := res.WRAMSymbol("github.com/danicat/chibiten/internal/engine.padPrev")
+	if !ok {
+		t.Fatal("missing engine.padPrev symbol")
+	}
+	gameAddr, ok := res.WRAMSymbol("github.com/danicat/chibiten/examples/starblade.starGame")
+	if !ok {
+		t.Fatal("missing starGame symbol")
+	}
+	scrollXOff, ok := res.GlobalFieldOffset("github.com/danicat/chibiten/examples/starblade.starGame", "scrollX")
+	if !ok {
+		t.Fatal("missing starGame.scrollX field offset")
+	}
+	shipXOff, ok := res.GlobalFieldOffset("github.com/danicat/chibiten/examples/starblade.starGame", "shipX")
+	if !ok {
+		t.Fatal("missing starGame.shipX field offset")
+	}
+	scoreOff, ok := res.GlobalFieldOffset("github.com/danicat/chibiten/examples/starblade.starGame", "score")
+	if !ok {
+		t.Fatal("missing starGame.score field offset")
+	}
+	waveTimerOff, ok := res.GlobalFieldOffset("github.com/danicat/chibiten/examples/starblade.starGame", "waveTimer")
+	if !ok {
+		t.Fatal("missing starGame.waveTimer field offset")
+	}
+	bossActiveOff, ok := res.GlobalFieldOffset("github.com/danicat/chibiten/examples/starblade.starGame", "bossActive")
+	if !ok {
+		t.Fatal("missing starGame.bossActive field offset")
+	}
+
+	blastemPath, err := exec.LookPath("blastem")
+	if err != nil {
+		t.Fatalf("blastem not found: %v", err)
+	}
+	cmd := exec.Command(blastemPath, "-b", "1200", "-D", romPath)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = io.WriteString(stdin, "$k#6b")
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}()
+	rd := bufio.NewReader(stdout)
+	send := func(payload string) string {
+		var sum byte
+		for i := 0; i < len(payload); i++ {
+			sum += payload[i]
+		}
+		_, _ = io.WriteString(stdin, fmt.Sprintf("$%s#%02x", payload, sum))
+		for {
+			b, err := rd.ReadByte()
+			if err != nil {
+				t.Fatalf("RSP read: %v", err)
+			}
+			if b != '$' {
+				continue
+			}
+			var buf bytes.Buffer
+			for {
+				c, err := rd.ReadByte()
+				if err != nil {
+					t.Fatalf("RSP read body: %v", err)
+				}
+				if c == '#' {
+					_, _ = rd.ReadByte()
+					_, _ = rd.ReadByte()
+					return buf.String()
+				}
+				buf.WriteByte(c)
+			}
+		}
+	}
+	readU32 := func(addr uint32) uint32 {
+		rep := send(fmt.Sprintf("m%x,4", addr))
+		b, _ := hex.DecodeString(rep)
+		return binary.BigEndian.Uint32(b)
+	}
+	readU16 := func(addr uint32) uint16 {
+		rep := send(fmt.Sprintf("m%x,2", addr))
+		b, _ := hex.DecodeString(rep)
+		return binary.BigEndian.Uint16(b)
+	}
+	readU8 := func(addr uint32) uint8 {
+		rep := send(fmt.Sprintf("m%x,1", addr))
+		b, _ := hex.DecodeString(rep)
+		return b[0]
+	}
+	if rep := send(fmt.Sprintf("Z0,%x,2", codeBase+updateSym)); rep != "OK" {
+		t.Fatalf("breakpoint update failed: %s", rep)
+	}
+
+	var prevVbl, playVbl uint32
+	var prevPad uint16
+	playFrames, playSlow := 0, 0
+	minShipX := int32(1 << 30)
+	maxShipX := int32(-1)
+	var maxScore uint32
+	var maxWave, maxScroll uint16
+	sawBoss := false
+
+	for f := 0; f < 360; f++ {
+		send("c")
+		var pad uint16
+		// Alternate BtnB charge beams and rapid BtnA laser fire.
+		if (f >= 180 && f < 204) || (f >= 260 && f < 284) {
+			pad |= uint16(input.BtnB)
+		} else {
+			pad |= uint16(input.BtnA)
+		}
+		// Sweep up/down and forward/back to dodge and engage waves + mini-boss.
+		if f%64 < 24 {
+			pad |= uint16(input.BtnUp)
+		} else if f%64 < 48 {
+			pad |= uint16(input.BtnDown)
+		}
+		if f >= 25 && f < 65 {
+			pad |= uint16(input.BtnRight)
+		} else if f >= 100 && f < 130 {
+			pad |= uint16(input.BtnLeft)
+		}
+		send(fmt.Sprintf("M%x,2:%04x", padPrevAddr, prevPad))
+		send(fmt.Sprintf("M%x,2:%04x", padCurrAddr, pad))
+		prevPad = pad
+
+		vbl := readU32(0xFF0000)
+		if f >= 20 {
+			dt := vbl - prevVbl
+			playVbl += dt
+			playFrames++
+			if dt > 1 {
+				playSlow++
+				t.Logf("slow frame %d: deltaVbl=%d", f, dt)
+			}
+			sx := int32(readU32(gameAddr+shipXOff)) >> 16
+			if sx < minShipX {
+				minShipX = sx
+			}
+			if sx > maxShipX {
+				maxShipX = sx
+			}
+			if sc := readU32(gameAddr + scoreOff); sc > maxScore {
+				maxScore = sc
+			}
+			if wt := readU16(gameAddr + waveTimerOff); wt > maxWave {
+				maxWave = wt
+			}
+			if scrX := readU16(gameAddr + scrollXOff); scrX > maxScroll {
+				maxScroll = scrX
+			}
+			if readU8(gameAddr+bossActiveOff) != 0 {
+				sawBoss = true
+			}
+		}
+		prevVbl = vbl
+	}
+	playFPS := 60.0 * float64(playFrames) / float64(playVbl)
+	t.Logf("BlastEm Starblade Active Gameplay 60 FPS: steadyFPS=%.2f (frames=%d, vblanks=%d, slow=%d) | progress: shipX=[%d..%d] score=%d wave=%d scrollX=%d boss=%v",
+		playFPS, playFrames, playVbl, playSlow, minShipX, maxShipX, maxScore, maxWave, maxScroll, sawBoss)
+	if playFrames < 300 {
+		t.Fatalf("expected >= 300 measured frames, got %d", playFrames)
+	}
+	if playSlow > 0 || playFPS < 59.5 {
+		t.Fatalf("Starblade BlastEm active gameplay dropped frames: fps=%.2f slow=%d", playFPS, playSlow)
+	}
+	if maxShipX <= minShipX {
+		t.Fatalf("expected ship movement during gameplay: shipX=[%d..%d]", minShipX, maxShipX)
+	}
+	if maxScore == 0 || !sawBoss || maxScroll < 400 {
+		t.Fatalf("expected active gameplay progression: score=%d wave=%d scrollX=%d boss=%v", maxScore, maxWave, maxScroll, sawBoss)
 	}
 
 	// Optional screenshot & animated GIF capture when CHIBITEN_CAPTURE_DIR is set.
