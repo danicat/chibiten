@@ -128,11 +128,20 @@ func LowerPackages(cfg LowerConfig, roots []*packages.Package) (*Program, error)
 		}
 	}
 
-	arch := ArchM68k
-	unitName := "main68k"
-	if target == "z80" {
+	var arch Arch
+	var unitName string
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "", "md", "megadrive", "genesis", "segacd", "mcd", "megacd":
+		arch = ArchM68k
+		unitName = "main68k"
+	case "sub68k", "scd_sub":
+		arch = ArchSub68k
+		unitName = "sub68k"
+	case "z80", "md-z80":
 		arch = ArchZ80
 		unitName = "z80"
+	default:
+		return nil, fmt.Errorf("ir: unsupported lower target %q", target)
 	}
 
 	mainUnit, z80Launches, err := lowerSingleUnit(arch, unitName, pkgs, ebitenrtPkg, cfg, nil)

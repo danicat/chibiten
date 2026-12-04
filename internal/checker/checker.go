@@ -55,6 +55,15 @@ const (
 // reserved at 0x00FF0000..0x00FF0003.
 const DefaultMDWRAMBudget uint32 = 65536 - 4
 
+// Sega CD memory budget defaults for checker.Config.WRAMBudget.
+const (
+	// DefaultSegaCDWordRAM2MBudget is the 256 KB 2M Word RAM window ($200000-$23FFFF).
+	DefaultSegaCDWordRAM2MBudget uint32 = 256 * 1024
+	// DefaultSegaCDSubPRGRAMBudget is the usable 512 KB Sub-CPU PRG RAM above the
+	// 24 KB Sega CD BIOS work area ($000000-$005FFF).
+	DefaultSegaCDSubPRGRAMBudget uint32 = 512*1024 - 0x6000
+)
+
 // Diagnostic describes a single Strict Hardware Go validation failure.
 type Diagnostic struct {
 	Code    Code
@@ -175,7 +184,7 @@ func LoadAndCheck(cfg Config, patterns ...string) (*Result, error) {
 	}
 	flags := cfg.BuildFlags
 	if len(flags) == 0 {
-		flags = []string{"-tags=chibiten_md"}
+		flags = []string{"-tags=chibiten_md,chibiten_console,chibiten_target_md,chibiten_cpu_m68k"}
 	}
 	loadCfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
@@ -338,6 +347,9 @@ func isHALOrEnginePkg(pkgPath string) bool {
 		strings.HasSuffix(pkgPath, "/chibiten/hw/z80") ||
 		pkgPath == "github.com/danicat/chibiten/hw/md" ||
 		strings.HasSuffix(pkgPath, "/chibiten/hw/md") ||
+		pkgPath == "github.com/danicat/chibiten/hw/mcd" ||
+		strings.HasSuffix(pkgPath, "/chibiten/hw/mcd") ||
+		pkgPath == "github.com/danicat/chibiten/disc" ||
 		pkgPath == "github.com/danicat/chibiten/input" ||
 		pkgPath == "github.com/danicat/chibiten/sram" ||
 		pkgPath == "github.com/danicat/chibiten/compress" ||
@@ -715,7 +727,7 @@ func isIntrinsicBody(pkgPath string, fnDecl *ast.FuncDecl) bool {
 		switch name {
 		case "Read8", "Write8", "Read16", "Write16", "Read32", "Write32",
 			"Nop", "DisableInterrupts", "EnableInterrupts", "WaitVBlank",
-			"StringDataAddr", "Asm", "EmitM68k":
+			"StringDataAddr", "MakeString", "Asm", "EmitM68k":
 			return true
 		}
 	}

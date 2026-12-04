@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build chibiten_md
+//go:build chibiten_md || chibiten_scd_sub
 
 package reg
 
@@ -92,4 +92,12 @@ func WaitVBlank() {
 //go:noinline
 func StringDataAddr(s string) uint32 {
 	panic("internal/hal/reg.StringDataAddr must be lowered by chibitenc")
+}
+
+// MakeString constructs a zero-allocation 8-byte string header {ptr: addr, len: length}
+// pointing directly to memory at addr (e.g. Sega CD Word RAM). Lowered directly by chibitenc.
+//
+//go:noinline
+func MakeString(addr, length uint32) string {
+	panic("internal/hal/reg.MakeString must be lowered by chibitenc")
 }

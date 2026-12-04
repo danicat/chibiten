@@ -29,8 +29,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	if emu := detectEmulator(); emu != "" {
 		writef(stdout, "  Emulator     : %s\n", emu)
+		writef(stdout, "  Sega CD      : ready (pure-Go ISO-9660/CUE builder; emulator %s detected)\n", emu)
 	} else {
-		writeln(stdout, "  Emulator     : not found (install blastem or ares for Mega Drive testing)")
+		writeln(stdout, "  Emulator     : not found (install blastem or ares for Mega Drive / Sega CD testing)")
+		writeln(stdout, "  Sega CD      : ready (pure-Go ISO-9660/CUE builder; install blastem or ares for emulator boot)")
 	}
 
 	for _, tool := range []string{"golangci-lint", "godoctor"} {

@@ -61,6 +61,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBake(args[1:], stdout, stderr)
 	case "audio":
 		return runAudio(args[1:], stdout, stderr)
+	case "bios":
+		return runBIOS(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return 0
@@ -76,28 +78,30 @@ func printUsage(w io.Writer) {
 	writeln(w, "")
 	writeln(w, "Usage:")
 	writeln(w, "  chibiten init [-dir DIR] [-chibiten-path PATH] <name>")
-	writeln(w, "  chibiten run [-emu auto|PATH] [-o out.md] <pkg>")
+	writeln(w, "  chibiten run [-target megadrive|segacd] [-emu auto|PATH] [-o out.md|out.iso] <pkg>")
 	writeln(w, "  chibiten doctor [pkg]")
-	writeln(w, "  chibiten check [-profile] <pkg...>")
-	writeln(w, "  chibiten build [-o out.md] [-title TITLE] [-sram] <pkg...>")
+	writeln(w, "  chibiten check [-target megadrive|z80|segacd] [-profile] <pkg...>")
+	writeln(w, "  chibiten build [-target megadrive|z80|segacd] [-o out.md|out.iso] [-title TITLE] [-sram] [segacd flags] <pkg...>")
 	writeln(w, "  chibiten bake [-o assets_gen.go] [-pkg PKG] <manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
+	writeln(w, "  chibiten bios [-o chibiten_cd_bios.bin] [-minimal]")
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd)")
 	profile := fs.Bool("profile", false, "print detailed WRAM breakdown and top symbols")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	pkgs := fs.Args()
 	if len(pkgs) == 0 {
-		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-profile] <pkg...>)")
+		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-target megadrive|z80|segacd] [-profile] <pkg...>)")
 		return 1
 	}
 
-	res, err := compiler.Check(compiler.CheckConfig{}, pkgs...)
+	res, err := compiler.Check(compiler.CheckConfig{Target: *target}, pkgs...)
 	if res != nil {
 		for _, w := range res.WRAMProfile.SpillWarnings {
 			writef(stderr, "WARNING: %s:%d:%d: global %s.%s (%d bytes) spilled to .data because its address was taken at %s:%d:%d (consider //chibiten:rodata or read-only access)\n",
@@ -213,40 +217,73 @@ func printWRAMProfile(w io.Writer, res *checker.Result) {
 func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80; planned: segacd, 32x)")
-	outPath := fs.String("o", "", "output ROM file path")
-	title := fs.String("title", "", "ROM header title")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd; planned: 32x)")
+	outPath := fs.String("o", "", "output ROM/ISO file path")
+	title := fs.String("title", "", "ROM/disc header title")
 	sram := fs.Bool("sram", false, "enable battery-backed cartridge SRAM in header")
+	region := fs.String("region", "", "target region (for segacd: us, eu, jp)")
+	cdBIOS := fs.String("cd-bios", "", "path to user-supplied 128 KB Sega CD BIOS for local security block extraction")
+	cdSecurity := fs.String("cd-security", "", "path to raw Sega CD region security block (<= 0x600 bytes)")
+	cdDir := fs.String("cd-dir", "", "directory of extra files to include in Sega CD ISO-9660 root")
+	cdAudio := fs.String("cd-audio", "", "comma-separated Red Book CD-DA audio tracks (.wav/.bin) for Track 02..99")
+	cdSub := fs.String("cd-sub", "", "optional Go package extending built-in Sega CD Sub-CPU SP (use -cd-sub-raw for bare-metal $006000 takeover)")
+	cdSubRaw := fs.Bool("cd-sub-raw", false, "compile -cd-sub as a bare-metal $006000 Sub-CPU SP replacing the built-in dispatcher")
+	cdLayout := fs.String("cd-layout", "", "Sega CD Main-CPU layout: '2m' (256 KB Word RAM) or 'wram' (<=63 KB WRAM-resident for 1M/1M double buffering)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	var titleExplicit, sramExplicit bool
+	setFlags := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "title":
-			titleExplicit = true
-		case "sram":
-			sramExplicit = true
-		}
+		setFlags[f.Name] = true
 	})
+	titleExplicit := setFlags["title"]
+	sramExplicit := setFlags["sram"]
 	pkgs := fs.Args()
 	if len(pkgs) == 0 {
-		writeln(stderr, "chibiten build: missing package pattern (usage: chibiten build -target=megadrive [-o out.md] <pkg>)")
+		writeln(stderr, "chibiten build: missing package pattern (usage: chibiten build -target=megadrive|z80|segacd [-o out.md|out.iso] <pkg>)")
+		return 1
+	}
+
+	manifest, err := loadProjectManifest(pkgs[0])
+	if err != nil {
+		writeln(stderr, err)
+		return 1
+	}
+
+	targetStr := *target
+	if !setFlags["target"] && manifest != nil && manifest.Target != "" {
+		targetStr = manifest.Target
+	}
+	normTarget, err := compiler.NormalizeTarget(targetStr)
+	if err != nil {
+		writeln(stderr, err)
 		return 1
 	}
 
 	resolvedOut := strings.TrimSpace(*outPath)
 	if resolvedOut == "" {
-		resolvedOut = defaultOutputPath(pkgs[0])
+		resolvedOut = defaultOutputPathForTarget(pkgs[0], normTarget)
 	}
 
-	res, err := compiler.BuildToFile(compiler.BuildConfig{
-		Target:        *target,
-		Title:         *title,
-		TitleExplicit: titleExplicit,
-		EnableSRAM:    *sram,
-		SRAMExplicit:  sramExplicit,
-	}, resolvedOut, pkgs...)
+	cfg := compiler.BuildConfig{
+		Target:                  normTarget,
+		Title:                   *title,
+		TitleExplicit:           titleExplicit,
+		Region:                  *region,
+		EnableSRAM:              *sram,
+		SRAMExplicit:            sramExplicit,
+		SegaCDRegion:            *region,
+		SegaCDBIOSPath:          *cdBIOS,
+		SegaCDSecurityBlockPath: *cdSecurity,
+		SegaCDDataDir:           *cdDir,
+		SegaCDAudioTracks:       splitCSVFlag(*cdAudio),
+		SegaCDSubPackage:        *cdSub,
+		SegaCDSubRaw:            *cdSubRaw,
+		SegaCDLayout:            *cdLayout,
+	}
+	applyManifestToBuildConfig(&cfg, manifest, setFlags)
+
+	res, err := compiler.BuildToFile(cfg, resolvedOut, pkgs...)
 	if err != nil {
 		writeln(stderr, err)
 		return 1
@@ -261,6 +298,13 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cu := res.CompiledUnit
+	if res.Target == compiler.TargetSegaCD {
+		writef(stdout, "Built %s (%s/%s): %d bytes, cue=%s (main=%d B, wordram=%d/%d B, code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
+			resolvedOut, res.Target, res.SegaCDLayout, len(res.ROM), res.CUEPath, res.MainBinSize,
+			res.WordRAMUsed, checker.DefaultSegaCDWordRAM2MBudget,
+			len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes)
+		return 0
+	}
 	if len(res.Z80Images) > 0 {
 		var zBytes int
 		for _, zi := range res.Z80Images {
@@ -308,7 +352,7 @@ func runBake(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func defaultOutputPath(pkgPattern string) string {
+func defaultOutputPathForTarget(pkgPattern, target string) string {
 	clean := strings.TrimSuffix(pkgPattern, "/...")
 	clean = strings.TrimRight(clean, "/\\")
 	base := filepath.Base(clean)
@@ -319,5 +363,71 @@ func defaultOutputPath(pkgPattern string) string {
 			base = "out"
 		}
 	}
-	return base + ".md"
+	switch target {
+	case compiler.TargetSegaCD:
+		return base + ".iso"
+	case compiler.TargetZ80:
+		return base + ".z80"
+	default:
+		return base + ".md"
+	}
+}
+
+func splitCSVFlag(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func loadProjectManifest(pkgPattern string) (*compiler.Manifest, error) {
+	clean := strings.TrimSuffix(pkgPattern, "/...")
+	if st, err := os.Stat(clean); err == nil && st.IsDir() {
+		if m, err := compiler.LoadManifest(clean); err != nil || m != nil {
+			return m, err
+		}
+	}
+	return compiler.LoadManifest(".")
+}
+
+func applyManifestToBuildConfig(cfg *compiler.BuildConfig, m *compiler.Manifest, setFlags map[string]bool) {
+	if m == nil {
+		return
+	}
+	if !setFlags["title"] && cfg.Title == "" && m.Title != "" {
+		cfg.Title = m.Title
+	}
+	if !setFlags["region"] && cfg.Region == "" && m.Region != "" {
+		cfg.Region = m.Region
+		cfg.SegaCDRegion = m.Region
+	}
+	if !setFlags["cd-layout"] && cfg.SegaCDLayout == "" && m.SegaCD.Layout != "" {
+		cfg.SegaCDLayout = m.SegaCD.Layout
+	}
+	if !setFlags["cd-dir"] && cfg.SegaCDDataDir == "" && m.SegaCD.DataDir != "" {
+		cfg.SegaCDDataDir = m.SegaCD.DataDir
+	}
+	if !setFlags["cd-audio"] && len(cfg.SegaCDAudioTracks) == 0 && len(m.SegaCD.AudioTracks) > 0 {
+		cfg.SegaCDAudioTracks = append([]string(nil), m.SegaCD.AudioTracks...)
+	}
+	if !setFlags["cd-sub"] && cfg.SegaCDSubPackage == "" && m.SegaCD.SubPackage != "" {
+		cfg.SegaCDSubPackage = m.SegaCD.SubPackage
+	}
+	if !setFlags["cd-sub-raw"] && !cfg.SegaCDSubRaw && m.SegaCD.SubRaw {
+		cfg.SegaCDSubRaw = true
+	}
+	if !setFlags["cd-bios"] && cfg.SegaCDBIOSPath == "" && m.SegaCD.BIOS != "" {
+		cfg.SegaCDBIOSPath = m.SegaCD.BIOS
+	}
+	if !setFlags["cd-security"] && cfg.SegaCDSecurityBlockPath == "" && m.SegaCD.SecurityBlock != "" {
+		cfg.SegaCDSecurityBlockPath = m.SegaCD.SecurityBlock
+	}
 }

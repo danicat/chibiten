@@ -14,6 +14,52 @@
 
 package ebiten
 
+import (
+	"os"
+	"strings"
+	"sync/atomic"
+)
+
+// unrestrictedOverride stores tri-state desktop limit mode:
+// 0 = inspect CHIBITEN_UNRESTRICTED env var (default honest hardware limits),
+// 1 = forced honest hardware limits (false),
+// 2 = forced unrestricted Steam/desktop bypass (true).
+var unrestrictedOverride atomic.Int32
+
+// UnrestrictedDesktop reports whether the opt-in commercial Steam/desktop bypass
+// (CHIBITEN_UNRESTRICTED=1 or SetUnrestrictedDesktop(true)) is active.
+// Defaults to false so desktop/WASM runs enforce authentic Mega Drive / Sega CD limits.
+func UnrestrictedDesktop() bool {
+	switch unrestrictedOverride.Load() {
+	case 1:
+		return false
+	case 2:
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CHIBITEN_UNRESTRICTED"))) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// SetUnrestrictedDesktop explicitly enables or disables the desktop hardware-limit bypass
+// (overriding CHIBITEN_UNRESTRICTED). Default is false (honest hardware limits).
+func SetUnrestrictedDesktop(enabled bool) {
+	if enabled {
+		unrestrictedOverride.Store(2)
+	} else {
+		unrestrictedOverride.Store(1)
+	}
+}
+
+// ResetUnrestrictedDesktop clears any explicit SetUnrestrictedDesktop override and
+// restores CHIBITEN_UNRESTRICTED environment-variable detection.
+func ResetUnrestrictedDesktop() {
+	unrestrictedOverride.Store(0)
+}
+
 // Hardware-authentic Mega Drive H40 VDP dimensions and memory layout constants.
 const (
 	ScreenWidth               = 320

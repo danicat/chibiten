@@ -303,8 +303,6 @@ func main() {}
 		wantSub  string
 		wantStub bool
 	}{
-		{target: TargetSegaCD, wantSub: "Milestone 2", wantStub: true},
-		{target: "mcd", wantSub: "Milestone 2", wantStub: true},
 		{target: Target32X, wantSub: "Milestone 2", wantStub: true},
 		{target: "m32x", wantSub: "Milestone 2", wantStub: true},
 		{target: "saturn", wantSub: "unsupported target", wantStub: false},

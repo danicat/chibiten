@@ -39,7 +39,23 @@ const (
 	TargetZ80       = "z80"
 	TargetSegaCD    = "segacd"
 	Target32X       = "32x"
+
+	// Sega CD Main-CPU layout modes for BuildConfig.SegaCDLayout.
+	SegaCDLayout2M   = "2m"   // Execute MAIN.BIN from 256 KB Word RAM 2M ($200000); 2 KB top staging slot reserved
+	SegaCDLayoutWRAM = "wram" // Relocate <= ~63 KB MAIN.BIN into WRAM ($FF0080), leaving all 256 KB Word RAM free for 1M/1M
 )
+
+// NormalizeSegaCDLayout normalizes and validates a Sega CD Main-CPU layout mode.
+func NormalizeSegaCDLayout(layout string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(layout)) {
+	case "", SegaCDLayout2M:
+		return SegaCDLayout2M, nil
+	case SegaCDLayoutWRAM, "1m", "1m/1m":
+		return SegaCDLayoutWRAM, nil
+	default:
+		return "", fmt.Errorf("compiler: unsupported Sega CD layout %q (want %q or %q)", layout, SegaCDLayout2M, SegaCDLayoutWRAM)
+	}
+}
 
 // TargetInfo describes a console build target and its readiness status.
 type TargetInfo struct {
@@ -63,8 +79,8 @@ func Targets() []TargetInfo {
 		},
 		{
 			Name:   TargetSegaCD,
-			Status: "planned (Milestone 2)",
-			Notes:  "Sega CD expansion (dual 68000, 256 KB Word RAM, RF5C164 PCM, CD-DA, ISO-9660)",
+			Status: "ready",
+			Notes:  "Sega CD expansion (dual 68000, 256 KB Word RAM, RF5C164 PCM, CD-DA, ISO-9660 .iso/.cue)",
 		},
 		{
 			Name:   Target32X,
@@ -90,19 +106,20 @@ func NormalizeTarget(target string) (string, error) {
 	case Target32X, "m32x", "mega32x":
 		return Target32X, nil
 	default:
-		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s; planned for Milestone 2: %s, %s)",
+		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s, %s; planned for Milestone 2: %s)",
 			target, TargetMegaDrive, TargetZ80, TargetSegaCD, Target32X)
 	}
 }
 
 // CheckConfig configures Strict Hardware Go package loading and validation.
 type CheckConfig struct {
+	Target     string
 	Dir        string
 	BuildFlags []string
 	WRAMBudget uint32
 }
 
-// BuildConfig configures an end-to-end console ROM build.
+// BuildConfig configures an end-to-end console ROM or disc image build.
 type BuildConfig struct {
 	Target        string
 	Dir           string
@@ -118,12 +135,26 @@ type BuildConfig struct {
 	SRAMEnd       uint32
 	SRAMExplicit  bool
 	TitleExplicit bool
+
+	// Sega CD (TargetSegaCD) options.
+	SegaCDRegion            string   // "us", "eu", "jp" (defaults to "us")
+	SegaCDBIOSPath          string   // Path to user-supplied Sega CD BIOS for local security block extraction
+	SegaCDSecurityBlockPath string   // Path to raw <=0x600-byte region security block
+	SegaCDDataDir           string   // Optional directory of files added to ISO-9660 root alongside MAIN.BIN
+	SegaCDAudioTracks       []string // Optional Red Book CD-DA audio tracks (.wav/.bin) for Track 02..99
+	SegaCDSubPackage        string   // Optional Go package compiled as custom Sega CD Sub-CPU SP
+	SegaCDSubRaw            bool     // When true, -cd-sub replaces the entire $006000 SP; when false, extends built-in SP dispatcher
+	SegaCDLayout            string   // "2m" (default) or "wram" (WRAM-resident 1M/1M double-buffered high-performance mode)
 }
 
-// BuildResult holds the compiled console ROM image and intermediate artifacts.
+// BuildResult holds the compiled console ROM/ISO image and intermediate artifacts.
 type BuildResult struct {
 	Target       string
+	SegaCDLayout string
 	ROM          []byte
+	CUEPath      string
+	WordRAMUsed  int
+	MainBinSize  int
 	CheckResult  *checker.Result
 	Program      *ir.Program
 	CompiledUnit *m68k.CompiledUnit
@@ -131,12 +162,35 @@ type BuildResult struct {
 	Z80Images    []*z80.LinkedImage
 }
 
-// Check loads Go packages with -tags=chibiten_md and runs Strict Hardware Go v1 validation.
+// Check loads Go packages for the configured target and runs Strict Hardware Go v1 validation.
 func Check(cfg CheckConfig, patterns ...string) (*checker.Result, error) {
 	if len(patterns) == 0 {
 		return nil, fmt.Errorf("compiler: at least one package pattern is required")
 	}
-	flags := defaultBuildFlags(cfg.BuildFlags)
+	target, err := NormalizeTarget(cfg.Target)
+	if err != nil {
+		return nil, err
+	}
+	flags := cfg.BuildFlags
+	wramBudget := cfg.WRAMBudget
+	switch target {
+	case TargetSegaCD:
+		if len(flags) == 0 {
+			flags = []string{"-tags=chibiten_md,chibiten_scd,chibiten_console,chibiten_target_scd,chibiten_cpu_m68k"}
+		}
+		if wramBudget == 0 {
+			wramBudget = segaCDMainWRAMBudget
+		}
+	case TargetZ80:
+		if len(flags) == 0 {
+			flags = []string{"-tags=chibiten_md,chibiten_z80,chibiten_console,chibiten_target_md,chibiten_cpu_z80"}
+		}
+		if wramBudget == 0 {
+			wramBudget = uint32(z80.InitialSP)
+		}
+	default:
+		flags = defaultBuildFlags(flags)
+	}
 	roots, err := loadPackages(cfg.Dir, flags, patterns...)
 	if err != nil {
 		return nil, err
@@ -144,7 +198,7 @@ func Check(cfg CheckConfig, patterns ...string) (*checker.Result, error) {
 	return checker.CheckPackages(checker.Config{
 		Dir:        cfg.Dir,
 		BuildFlags: flags,
-		WRAMBudget: cfg.WRAMBudget,
+		WRAMBudget: wramBudget,
 	}, roots)
 }
 
@@ -162,13 +216,11 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 
 	switch target {
 	case TargetMegaDrive:
-		// Supported Milestone 1 target; continue below.
+		// Supported target; continue below.
 	case TargetZ80:
 		return buildZ80(cfg, patterns...)
 	case TargetSegaCD:
-		_, stubErr := rom.BuildSegaCDISO(rom.SegaCDConfig{Title: cfg.Title})
-		return nil, fmt.Errorf("compiler: target %q is not implemented yet (planned for Milestone 2: Sub-CPU 68000, Word RAM, and ISO-9660 disc image): %w",
-			TargetSegaCD, stubErr)
+		return buildSegaCD(cfg, patterns...)
 	case Target32X:
 		_, stubErr := rom.Build32XROM(rom.S32XConfig{Title: cfg.Title})
 		return nil, fmt.Errorf("compiler: target %q is not implemented yet (planned for Milestone 2: Master/Slave Hitachi SH-2 codegen and MARS .32x ROM): %w",
@@ -255,6 +307,10 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 			}
 			blobGlob := roByName[sub.EmbeddedBlobSym]
 			strGlob := roByName[sub.EmbeddedStrSym]
+			if blobGlob == nil && strGlob == nil {
+				// Dead branch (e.g. z80.Launch guarded by compile-time target check) was DCE'd.
+				continue
+			}
 			if blobGlob == nil || strGlob == nil {
 				return nil, fmt.Errorf("compiler: missing host .rodata symbols (%s, %s) for embedded Z80 unit %s",
 					sub.EmbeddedBlobSym, sub.EmbeddedStrSym, sub.Name)
@@ -340,7 +396,9 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	}, nil
 }
 
-// BuildToFile runs Build and writes the resulting ROM image atomically to outPath.
+// BuildToFile runs Build and writes the resulting ROM or ISO image to outPath.
+// For TargetSegaCD, a matching CUE sheet is also written alongside outPath and
+// recorded in res.CUEPath.
 func BuildToFile(cfg BuildConfig, outPath string, patterns ...string) (*BuildResult, error) {
 	if strings.TrimSpace(outPath) == "" {
 		return nil, fmt.Errorf("compiler: output path must not be empty")
@@ -355,8 +413,24 @@ func BuildToFile(cfg BuildConfig, outPath string, patterns ...string) (*BuildRes
 			return nil, fmt.Errorf("compiler: create output directory %q: %w", dir, err)
 		}
 	}
+	var stagedTracks []string
+	if res.Target == TargetSegaCD {
+		var stageErr error
+		stagedTracks, stageErr = stageSegaCDAudioTracks(dir, cfg.SegaCDAudioTracks)
+		if stageErr != nil {
+			return nil, stageErr
+		}
+	}
 	if err := os.WriteFile(outPath, res.ROM, 0o644); err != nil {
-		return nil, fmt.Errorf("compiler: write ROM %q: %w", outPath, err)
+		return nil, fmt.Errorf("compiler: write output %q: %w", outPath, err)
+	}
+	if res.Target == TargetSegaCD {
+		cuePath := cuePathForISO(outPath)
+		cue := rom.GenerateCUE(filepath.Base(outPath), stagedTracks)
+		if err := os.WriteFile(cuePath, []byte(cue), 0o644); err != nil {
+			return nil, fmt.Errorf("compiler: write CUE %q: %w", cuePath, err)
+		}
+		res.CUEPath = cuePath
 	}
 	return res, nil
 }
@@ -364,7 +438,7 @@ func BuildToFile(cfg BuildConfig, outPath string, patterns ...string) (*BuildRes
 func buildZ80(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	flags := cfg.BuildFlags
 	if len(flags) == 0 {
-		flags = []string{"-tags=chibiten_md,chibiten_z80"}
+		flags = []string{"-tags=chibiten_md,chibiten_z80,chibiten_console,chibiten_target_md,chibiten_cpu_z80"}
 	}
 	roots, err := loadPackages(cfg.Dir, flags, patterns...)
 	if err != nil {
@@ -422,7 +496,7 @@ func defaultBuildFlags(flags []string) []string {
 	if len(flags) > 0 {
 		return flags
 	}
-	return []string{"-tags=chibiten_md"}
+	return []string{"-tags=chibiten_md,chibiten_console,chibiten_target_md,chibiten_cpu_m68k"}
 }
 
 func loadPackages(dir string, flags []string, patterns ...string) ([]*packages.Package, error) {

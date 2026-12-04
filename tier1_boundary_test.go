@@ -35,12 +35,14 @@ var tier1Packages = []string{
 	"actor",
 	"audio",
 	"compress",
+	"disc",
 	"fixed",
 	"input",
 	"physics",
 	"scene",
 	"sprite",
 	"sram",
+	"target",
 	"tilemap",
 	"ui",
 }
@@ -110,14 +112,14 @@ func checkExportedTier1Name(fset *token.FileSet, pos token.Pos, kind, name strin
 	if reason, bad := forbiddenTier1ExportNames[name]; bad {
 		*violations = append(*violations, fmt.Sprintf("%s: forbidden Tier-1 exported %s %q (%s)", fset.Position(pos), kind, name, reason))
 	}
-	for _, prefix := range []string{"Valis", "MD00"} {
+	for _, prefix := range []string{"Valis", "MD00", "COMM", "WordRAM", "SuperVDP", "PWM", "MARS"} {
 		if strings.HasPrefix(name, prefix) {
 			*violations = append(*violations, fmt.Sprintf("%s: forbidden Tier-1 exported %s %q (forbidden prefix %q)", fset.Position(pos), kind, name, prefix))
 		}
 	}
 }
 
-func checkExportedTypeExpr(fset *token.FileSet, expr ast.Expr, context string, violations *[]string) {
+func checkExportedTypeExpr(fset *token.FileSet, expr ast.Expr, halAliases map[string]bool, context string, violations *[]string) {
 	if expr == nil {
 		return
 	}
@@ -130,19 +132,19 @@ func checkExportedTypeExpr(fset *token.FileSet, expr ast.Expr, context string, v
 		if !ok {
 			return true
 		}
-		if ident.Name == "md" || ident.Name == "reg" {
+		if halAliases[ident.Name] {
 			*violations = append(*violations, fmt.Sprintf("%s: internal HAL package %s.%s leaked into exported %s signature", fset.Position(sel.Pos()), ident.Name, sel.Sel.Name, context))
 		}
 		return true
 	})
 }
 
-func checkExportedFieldList(fset *token.FileSet, list *ast.FieldList, context string, checkParamNames bool, violations *[]string) {
+func checkExportedFieldList(fset *token.FileSet, list *ast.FieldList, halAliases map[string]bool, context string, checkParamNames bool, violations *[]string) {
 	if list == nil {
 		return
 	}
 	for _, field := range list.List {
-		checkExportedTypeExpr(fset, field.Type, context, violations)
+		checkExportedTypeExpr(fset, field.Type, halAliases, context, violations)
 		if !checkParamNames {
 			continue
 		}
@@ -163,12 +165,21 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 	}
 
 	var violations []string
+	halAliases := map[string]bool{"md": true, "mcd": true, "reg": true}
 
 	// 1. Check imports: no Tier-1 package may import chibiten/hw/* or legacy chibiten/z80.
+	//    Record local package aliases for internal/hal/* so aliased leaks are caught.
 	for _, imp := range file.Imports {
 		importPath, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: unquote import %s: %w", filename, imp.Path.Value, err)
+		}
+		if strings.HasPrefix(importPath, "github.com/danicat/chibiten/internal/hal/") {
+			if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
+				halAliases[imp.Name.Name] = true
+			} else if idx := strings.LastIndexByte(importPath, '/'); idx >= 0 {
+				halAliases[importPath[idx+1:]] = true
+			}
 		}
 		if importPath == "github.com/danicat/chibiten/hw" || strings.HasPrefix(importPath, "github.com/danicat/chibiten/hw/") {
 			violations = append(violations, fmt.Sprintf("%s: Tier-1 package imports Tier-2 hardware package %q", fset.Position(imp.Pos()), importPath))
@@ -192,8 +203,8 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 				ctx = "method " + d.Name.Name
 			}
 			checkExportedTier1Name(fset, d.Name.Pos(), kind, d.Name.Name, &violations)
-			checkExportedFieldList(fset, d.Type.Params, ctx, true, &violations)
-			checkExportedFieldList(fset, d.Type.Results, ctx, false, &violations)
+			checkExportedFieldList(fset, d.Type.Params, halAliases, ctx, true, &violations)
+			checkExportedFieldList(fset, d.Type.Results, halAliases, ctx, false, &violations)
 
 		case *ast.GenDecl:
 			for _, spec := range d.Specs {
@@ -208,7 +219,7 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 							continue
 						}
 						checkExportedTier1Name(fset, id.Pos(), kind, id.Name, &violations)
-						checkExportedTypeExpr(fset, s.Type, kind+" "+id.Name, &violations)
+						checkExportedTypeExpr(fset, s.Type, halAliases, kind+" "+id.Name, &violations)
 					}
 
 				case *ast.TypeSpec:
@@ -224,7 +235,7 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 						for _, field := range t.Fields.List {
 							if len(field.Names) == 0 {
 								// Embedded field: check if its type leaks internal HAL.
-								checkExportedTypeExpr(fset, field.Type, "struct "+s.Name.Name, &violations)
+								checkExportedTypeExpr(fset, field.Type, halAliases, "struct "+s.Name.Name, &violations)
 								continue
 							}
 							for _, id := range field.Names {
@@ -236,7 +247,7 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 									continue
 								}
 								checkExportedTier1Name(fset, id.Pos(), "struct field", id.Name, &violations)
-								checkExportedTypeExpr(fset, field.Type, "struct field "+s.Name.Name+"."+id.Name, &violations)
+								checkExportedTypeExpr(fset, field.Type, halAliases, "struct field "+s.Name.Name+"."+id.Name, &violations)
 							}
 						}
 
@@ -246,7 +257,7 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 						}
 						for _, m := range t.Methods.List {
 							if len(m.Names) == 0 {
-								checkExportedTypeExpr(fset, m.Type, "interface "+s.Name.Name, &violations)
+								checkExportedTypeExpr(fset, m.Type, halAliases, "interface "+s.Name.Name, &violations)
 								continue
 							}
 							for _, id := range m.Names {
@@ -256,8 +267,8 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 								checkExportedTier1Name(fset, id.Pos(), "interface method", id.Name, &violations)
 								if ft, ok := m.Type.(*ast.FuncType); ok {
 									ctx := "interface method " + s.Name.Name + "." + id.Name
-									checkExportedFieldList(fset, ft.Params, ctx, true, &violations)
-									checkExportedFieldList(fset, ft.Results, ctx, false, &violations)
+									checkExportedFieldList(fset, ft.Params, halAliases, ctx, true, &violations)
+									checkExportedFieldList(fset, ft.Results, halAliases, ctx, false, &violations)
 								}
 							}
 						}
@@ -266,7 +277,7 @@ func checkTier1FileAST(filename string, src any) ([]string, error) {
 						// Type aliases (e.g. type FMPatch = md.FMPatch) are excluded when s.Assign is valid;
 						// defined exported types must not wrap internal md.*/reg.* types directly.
 						if !s.Assign.IsValid() {
-							checkExportedTypeExpr(fset, s.Type, "type "+s.Name.Name, &violations)
+							checkExportedTypeExpr(fset, s.Type, halAliases, "type "+s.Name.Name, &violations)
 						}
 					}
 				}
@@ -387,6 +398,36 @@ func TestTier1BoundaryGuardrailCatchesViolations(t *testing.T) {
 			name: "leaked ASIC struct field",
 			src:  "package p\ntype Params struct { StampMapAddr uint32 }\n",
 			want: "StampMapAddr",
+		},
+		{
+			name: "import hw/mcd",
+			src:  "package p\nimport _ \"github.com/danicat/chibiten/hw/mcd\"\n",
+			want: "Tier-2 hardware package",
+		},
+		{
+			name: "exported COMM prefix",
+			src:  "package p\nconst COMMFlagMain = 0xA1200E\n",
+			want: "COMM",
+		},
+		{
+			name: "exported WordRAM prefix",
+			src:  "package p\nfunc WordRAMSwap() {}\n",
+			want: "WordRAM",
+		},
+		{
+			name: "exported SuperVDP prefix",
+			src:  "package p\ntype SuperVDPMode uint8\n",
+			want: "SuperVDP",
+		},
+		{
+			name: "exported PWM prefix",
+			src:  "package p\nfunc PWMWrite(ch uint8, v uint16) {}\n",
+			want: "PWM",
+		},
+		{
+			name: "exported MARS prefix",
+			src:  "package p\nconst MARSAdapter = 0xA15100\n",
+			want: "MARS",
 		},
 	}
 

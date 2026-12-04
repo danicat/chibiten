@@ -15,8 +15,9 @@
 package md
 
 import (
-	"github.com/danicat/chibiten/internal/hal/reg"
 	"unsafe"
+
+	"github.com/danicat/chibiten/internal/hal/reg"
 )
 
 // Scroll granularity and palette fade constants matching Mega Drive VDP Reg 11 and CRAM fade states.
@@ -364,16 +365,18 @@ func WriteHScrollCells(entries *[ScreenCellRows][2]int16) {
 }
 
 const (
-	dmaBankSize   uint32 = 0x20000
-	dmaBankMask   uint32 = dmaBankSize - 1
-	dmaFillMaxPol uint32 = 131072
+	dmaBankSize     uint32 = 0x20000
+	dmaBankMask     uint32 = dmaBankSize - 1
+	dmaFillMaxPol   uint32 = 131072
+	scdWordRAMStart uint32 = 0x200000
+	scdWordRAMEnd   uint32 = 0x240000
 )
 
 // dmaTriggerCmd lives in WRAM (.bss) so the final DMA trigger write to VDPControl
 // originates from WRAM rather than cartridge ROM immediate data.
 var dmaTriggerCmd uint16
 
-func dmaCopySingleBank(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint16) {
+func dmaCopySingleBankRaw(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint16) {
 	srcWord := srcAddr >> 1
 	reg.Write32(VDPControl, (uint32(0x9300|(wordCount&0xFF))<<16)|uint32(0x9400|((wordCount>>8)&0xFF)))
 	reg.Write32(VDPControl, (uint32(0x9500|(srcWord&0xFF))<<16)|uint32(0x9600|((srcWord>>8)&0xFF)))
@@ -383,6 +386,23 @@ func dmaCopySingleBank(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint1
 	reg.Write16(VDPControl, uint16(cmd>>16))
 	dmaTriggerCmd = uint16(cmd)
 	reg.Write16(VDPControl, dmaTriggerCmd)
+}
+
+// dmaCopySingleBankSCD compensates for the real Sega CD gate array 1-word VDP DMA
+// pipeline delay when sourcing from Word RAM ($200000..$23FFFF). Hardware DMA from
+// Word RAM writes a latched garbage word to dstByte on cycle 0 and shifts every
+// subsequent word by +1 cycle, so we DMA from srcAddr+2 for wordCount words (when
+// wordCount > 1) and manually write the first word from srcAddr to dstByte afterward.
+func dmaCopySingleBankSCD(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint16) {
+	if srcAddr >= scdWordRAMStart && srcAddr < scdWordRAMEnd {
+		if wordCount > 1 {
+			dmaCopySingleBankRaw(cd, srcAddr+2, dstByte, wordCount)
+		}
+		reg.Write32(VDPControl, VDPCommand(cd&^0x20, dstByte))
+		reg.Write16(VDPData, reg.Read16(srcAddr))
+		return
+	}
+	dmaCopySingleBankRaw(cd, srcAddr, dstByte, wordCount)
 }
 
 func dmaCopySplitStride(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint16, autoInc uint8) {

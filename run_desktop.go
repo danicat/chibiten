@@ -136,6 +136,25 @@ func SetDesktopRegion(r Region) {
 	}
 }
 
+// UnrestrictedDesktop reports whether the opt-in commercial Steam/desktop hardware-limit
+// bypass (CHIBITEN_UNRESTRICTED=1 or SetUnrestrictedDesktop(true)) is active.
+// Defaults to false so desktop/WASM runs enforce Mega Drive / Sega CD limits.
+func UnrestrictedDesktop() bool {
+	return ebitenhost.UnrestrictedDesktop()
+}
+
+// SetUnrestrictedDesktop explicitly enables or disables the desktop hardware-limit bypass
+// (7.2 KB VBlank DMA cap and single-laser CD-DA stop). Default is false.
+func SetUnrestrictedDesktop(enabled bool) {
+	ebitenhost.SetUnrestrictedDesktop(enabled)
+}
+
+// ResetUnrestrictedDesktop clears any explicit SetUnrestrictedDesktop override and
+// restores CHIBITEN_UNRESTRICTED environment-variable detection.
+func ResetUnrestrictedDesktop() {
+	ebitenhost.ResetUnrestrictedDesktop()
+}
+
 func flushVRAMFillOverflow(s *Screen) {
 	for i := uint8(0); i < vramFillQueueLen; i++ {
 		desktopOverflowVRAMFills = append(desktopOverflowVRAMFills, vramFillQueue[i])
@@ -215,10 +234,18 @@ func (d *desktopDriver) SyncXGM(xgm *ebitenhost.XGMPlayer) {
 }
 
 func (d *desktopDriver) DebugStats() ebitenhost.DebugStats {
+	budget := d.screen.dmaBudgetBytes
+	if budget == 0 && !ebitenhost.UnrestrictedDesktop() {
+		hwCap := uint32(DefaultNTSCVBlankDMABytes) + uint32(d.screen.extVBlankLines)*uint32(ExtVBlankBytesPerLine)
+		if hwCap > 0xFFFF {
+			hwCap = 0xFFFF
+		}
+		budget = uint16(hwCap)
+	}
 	return ebitenhost.DebugStats{
 		LastFrameDMABytes: d.screen.LastFrameDMABytes(),
 		PendingDMABytes:   d.screen.PendingDMABytes(),
-		DMABudget:         d.screen.dmaBudgetBytes,
+		DMABudget:         budget,
 	}
 }
 
@@ -383,6 +410,7 @@ func newHeadlessHostDriverWithSRAM(drv *desktopDriver, sram *engine.DesktopSRAMS
 	xgm := ebitenhost.NewXGMPlayer(psg, ym)
 	mixer := ebitenhost.NewAudioMixer(psg, ym)
 	mixer.SetXGM(xgm)
+	ebitenhost.SetActiveAudioMixer(mixer)
 	attachDesktopVDP(vdp)
 	drv.screen.resetAll()
 	layoutFn()
@@ -400,6 +428,7 @@ func newHeadlessHostDriverWithSRAM(drv *desktopDriver, sram *engine.DesktopSRAMS
 // Step advances the game by one simulated 60 Hz frame with player 1 and 2 button masks.
 func (h *HeadlessHost) Step(p0, p1 input.Button) error {
 	engine.SetActiveDesktopSRAM(h.sram)
+	ebitenhost.SetActiveAudioMixer(h.Audio)
 	desktopVDP = h.VDP
 	h.driver.SyncInput(uint16(p0), uint16(p1), true, true, false, false)
 	if err := h.driver.Update(); err != nil {
@@ -418,6 +447,7 @@ func (h *HeadlessHost) Step(p0, p1 input.Button) error {
 // interleaved stereo 44100 Hz PCM samples (h.Audio.SamplesPerFrame()*2 int16 values) with zero ring drift.
 func (h *HeadlessHost) StepWithAudio(p0, p1 input.Button, pcm16 []int16) error {
 	engine.SetActiveDesktopSRAM(h.sram)
+	ebitenhost.SetActiveAudioMixer(h.Audio)
 	desktopVDP = h.VDP
 	h.driver.SyncInput(uint16(p0), uint16(p1), true, true, false, false)
 	if err := h.driver.Update(); err != nil {
@@ -437,6 +467,7 @@ func (h *HeadlessHost) renderAudioSamplesErr(numFrames int) ([]int16, error) {
 		return nil, fmt.Errorf("chibiten: numFrames must be > 0, got %d", numFrames)
 	}
 	engine.SetActiveDesktopSRAM(h.sram)
+	ebitenhost.SetActiveAudioMixer(h.Audio)
 	frameLen := h.Audio.SamplesPerFrame() * 2
 	out := make([]int16, numFrames*frameLen)
 	for f := 0; f < numFrames; f++ {
@@ -806,9 +837,123 @@ func loadPlaneBytesDMAPlatform(s *Screen, planeBase uint16, planeBytes []byte) {
 	vdp.LoadPlaneBulk(planeBase, string(planeBytes))
 }
 
+func estimateDesktopVBlankOverhead(s *Screen) uint32 {
+	var total uint32
+	if s.cramDirtyMask[0] == 0xFFFF && s.cramDirtyMask[1] == 0xFFFF && s.cramDirtyMask[2] == 0xFFFF && s.cramDirtyMask[3] == 0xFFFF {
+		total += uint32(md.CRAMBytes)
+	} else {
+		for pal := uint8(0); pal < md.CRAMPalettes; pal++ {
+			mask := s.cramDirtyMask[pal]
+			if mask == 0 {
+				continue
+			}
+			if mask == 0xFFFF {
+				total += uint32(md.ColorsPerPalette) * 2
+			} else {
+				for idx := uint8(0); idx < md.ColorsPerPalette; idx++ {
+					if (mask & (uint16(1) << idx)) != 0 {
+						total += 2
+					}
+				}
+			}
+		}
+	}
+	if s.satDirty {
+		if s.satMaxPlusOne == 0 {
+			total += 8
+		} else {
+			total += uint32(s.satMaxPlusOne) * 8
+		}
+	}
+	if s.scrollDirty {
+		hMode, vMode := s.effectiveScrollModes()
+		switch hMode {
+		case HScrollLine:
+			total += uint32(md.ScreenHeight) * 4
+		case HScrollCell:
+			total += uint32(md.ScreenCellRows) * 4
+		default:
+			total += 4
+		}
+		if vMode == VScroll2Tile {
+			total += uint32(md.VScrollColumns) * 4
+		} else {
+			total += 4
+		}
+	}
+	for _, op := range desktopOverflowVRAMFills {
+		total += uint32(op.byteCount)
+	}
+	for i := uint8(0); i < vramFillQueueLen; i++ {
+		total += uint32(vramFillQueue[i].byteCount)
+	}
+	for _, b := range desktopOverflowTileBulks {
+		total += uint32(len(b.tileBytes))
+	}
+	for i := uint8(0); i < s.tileBulkQueueLen; i++ {
+		total += uint32(len(s.tileBulkQueue[i].tileBytes))
+	}
+	for _, e := range desktopOverflowDMAs {
+		total += uint32(e.tileCount) * uint32(md.TileBytes)
+	}
+	total += uint32(len(desktopOverflowTiles)+int(tileQueueLen)) * uint32(md.TileBytes)
+	for _, op := range desktopOverflowVRAMCopies {
+		total += uint32(op.byteCount)
+	}
+	for i := uint8(0); i < vramCopyQueueLen; i++ {
+		total += uint32(vramCopyQueue[i].byteCount)
+	}
+	for _, b := range desktopOverflowPlaneBulks {
+		total += uint32(len(b.planeBytes))
+	}
+	for i := uint8(0); i < s.planeBulkQueueLen; i++ {
+		total += uint32(len(s.planeBulkQueue[i].planeBytes))
+	}
+	for _, op := range desktopOverflowMapOps {
+		switch op.kind {
+		case mapOpFillRect:
+			total += uint32(op.w) * uint32(op.h) * 2
+		case mapOpHLine, mapOpVLine:
+			total += uint32(len(op.tiles)) * 2
+		}
+	}
+	for i := uint8(0); i < s.mapOpQueueLen; i++ {
+		op := &s.mapOpQueue[i]
+		switch op.kind {
+		case mapOpFillRect:
+			total += uint32(op.w) * uint32(op.h) * 2
+		case mapOpHLine, mapOpVLine:
+			total += uint32(op.count) * 2
+		}
+	}
+	total += uint32(len(desktopOverflowCells)+int(s.cellQueueLen)) * 2
+	return total
+}
+
 func flushScreen(s *Screen) {
 	vdp := desktopVDP
 	if vdp != nil {
+		// Compute effective VBlank DMA budget before draining queues.
+		// Honest-by-default desktop parity enforces the 7.2 KB NTSC VBlank cap
+		// (plus extended VBlank scanlines) unless CHIBITEN_UNRESTRICTED=1 or display is blanked.
+		unrestricted := ebitenhost.UnrestrictedDesktop()
+		budgetActive := !s.displayBlanked && !unrestricted
+		var capBytes uint32
+		var remBudget uint32
+		var vblankSpilled bool
+		if budgetActive {
+			capBytes = uint32(DefaultNTSCVBlankDMABytes) + uint32(s.extVBlankLines)*uint32(ExtVBlankBytesPerLine)
+			if s.dmaBudgetBytes > 0 && uint32(s.dmaBudgetBytes) < capBytes {
+				capBytes = uint32(s.dmaBudgetBytes)
+			}
+			overhead := estimateDesktopVBlankOverhead(s)
+			if overhead < capBytes {
+				remBudget = capBytes - overhead
+			} else if overhead > capBytes {
+				vblankSpilled = true
+			}
+		}
+
 		flushDesktopLayout(vdp, s)
 		if s.extVBlankDirty {
 			vdp.SetExtendedVBlankLines(s.extVBlankLines)
@@ -850,21 +995,36 @@ func flushScreen(s *Screen) {
 			vdp.LoadTilesBulk(b.startTile, b.tileBytes)
 			s.lastFrameDMABytes += uint32(len(b.tileBytes))
 		}
-		for _, e := range desktopOverflowDMAs {
-			flushOneDMADesktop(vdp, e.dstTile, e.srcStr, e.srcBytes, e.byteOff, e.tileCount, e.isBytes)
-			s.lastFrameDMABytes += uint32(e.tileCount) * uint32(md.TileBytes)
-		}
-		budget := uint32(0)
-		if s.dmaBudgetBytes > 0 && !s.displayBlanked {
-			budget = uint32(s.dmaBudgetBytes)
-		}
 		var dmaFlushed uint32
+		overflowConsumed := 0
+		for _, e := range desktopOverflowDMAs {
+			bytes := uint32(e.tileCount) * uint32(md.TileBytes)
+			if budgetActive && dmaFlushed+bytes > remBudget {
+				vblankSpilled = true
+				if !(overflowConsumed == 0 && bytes > remBudget) {
+					break
+				}
+			}
+			flushOneDMADesktop(vdp, e.dstTile, e.srcStr, e.srcBytes, e.byteOff, e.tileCount, e.isBytes)
+			dmaFlushed += bytes
+			overflowConsumed++
+		}
+		if overflowConsumed < len(desktopOverflowDMAs) {
+			rem := len(desktopOverflowDMAs) - overflowConsumed
+			copy(desktopOverflowDMAs[:rem], desktopOverflowDMAs[overflowConsumed:])
+			clear(desktopOverflowDMAs[rem:])
+			desktopOverflowDMAs = desktopOverflowDMAs[:rem]
+		} else {
+			clear(desktopOverflowDMAs)
+			desktopOverflowDMAs = desktopOverflowDMAs[:0]
+		}
 		dmaConsumed := uint8(0)
 		for i := uint8(0); i < s.dmaQueueLen; i++ {
 			e := s.dmaQueue[i]
 			bytes := uint32(e.tileCount) * uint32(md.TileBytes)
-			if budget > 0 && dmaFlushed+bytes > budget {
-				if !(dmaConsumed == 0 && bytes > budget) {
+			if budgetActive && dmaFlushed+bytes > remBudget {
+				vblankSpilled = true
+				if !(overflowConsumed == 0 && dmaConsumed == 0 && bytes > remBudget) {
 					break
 				}
 			}
@@ -892,8 +1052,9 @@ func flushScreen(s *Screen) {
 			for i := uint8(0); i < dmaBytesQueueLen; i++ {
 				e := dmaBytesQueue[i]
 				bytes := uint32(e.tileCount) * uint32(md.TileBytes)
-				if budget > 0 && dmaFlushed+bytesFlushed+bytes > budget {
-					if !(dmaConsumed == 0 && bytesConsumed == 0 && bytes > budget) {
+				if budgetActive && dmaFlushed+bytesFlushed+bytes > remBudget {
+					vblankSpilled = true
+					if !(overflowConsumed == 0 && dmaConsumed == 0 && bytesConsumed == 0 && bytes > remBudget) {
 						break
 					}
 				}
@@ -913,6 +1074,9 @@ func flushScreen(s *Screen) {
 			} else {
 				dmaBytesQueueLen = 0
 			}
+		}
+		if vblankSpilled {
+			s.vblankSpillCount++
 		}
 		for _, t := range desktopOverflowTiles {
 			vdp.LoadTile(t.idx, t.data)
@@ -995,12 +1159,18 @@ func flushScreen(s *Screen) {
 		s.tileBulkQueue[i].tileBytes = ""
 	}
 	s.tileBulkQueueLen = 0
-	desktopOverflowDMAs = desktopOverflowDMAs[:0]
-	if vdp == nil && dmaBytesUsed {
-		for i := uint8(0); i < dmaBytesQueueLen; i++ {
-			dmaBytesQueue[i].srcBytes = nil
+	if vdp == nil {
+		desktopOverflowDMAs = desktopOverflowDMAs[:0]
+		for i := uint8(0); i < s.dmaQueueLen; i++ {
+			s.dmaQueue[i].srcStr = ""
 		}
-		dmaBytesQueueLen = 0
+		s.dmaQueueLen = 0
+		if dmaBytesUsed {
+			for i := uint8(0); i < dmaBytesQueueLen; i++ {
+				dmaBytesQueue[i].srcBytes = nil
+			}
+			dmaBytesQueueLen = 0
+		}
 	}
 	desktopOverflowTiles = desktopOverflowTiles[:0]
 	tileQueueLen = 0

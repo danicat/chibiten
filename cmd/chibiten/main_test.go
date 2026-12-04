@@ -97,8 +97,8 @@ func main() { _ = chibiten.Run(&g) }
 		t.Fatalf("unexpected reset PC in CLI built ROM")
 	}
 
-	// Build expansion targets must fail fast with roadmap error.
-	for _, target := range []string{"segacd", "32x"} {
+	// Build unimplemented expansion targets must fail fast with roadmap error.
+	for _, target := range []string{"32x"} {
 		out.Reset()
 		errBuf.Reset()
 		if code := run([]string{"build", "-target=" + target, "."}, &out, &errBuf); code == 0 {

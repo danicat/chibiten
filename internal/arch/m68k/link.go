@@ -84,19 +84,32 @@ type CompiledUnit struct {
 	Relocs       []Reloc
 }
 
+// LinkConfig configures section base addresses, memory bounds, and layout mode
+// for linking a CompiledUnit onto Mega Drive or Sega CD (Main-CPU or Sub-CPU).
+type LinkConfig struct {
+	CodeBase        uint32 // Base address for .text (must be even).
+	CodeMaxEnd      uint32 // Exclusive upper bound for the code region (or full single-region RAM); 0 skips bound check.
+	WRAMBase        uint32 // Base address for mutable .data/.bss in dual-region mode (must be even; ignored when SingleRegionRAM is true).
+	WRAMMaxEnd      uint32 // Exclusive upper bound for WRAM in dual-region mode; 0 skips bound check.
+	SingleRegionRAM bool   // When true, .text -> .rodata -> .data (in-place) -> .bss sit contiguously starting at CodeBase.
+}
+
 // LinkedImage holds relocated segment payloads and resolved physical addresses.
 type LinkedImage struct {
-	Code         []byte
-	Rodata       []byte
-	Data         []byte
-	BSSSize      uint32
-	CodeBase     uint32
-	RodataBase   uint32
-	ROMDataBase  uint32
-	WRAMDataBase uint32
-	WRAMBSSBase  uint32
-	EntryAddr    uint32
-	HBlankAddr   uint32
+	Code            []byte
+	Rodata          []byte
+	Data            []byte
+	DataSize        uint32
+	BSSSize         uint32
+	CodeBase        uint32
+	RodataBase      uint32
+	ROMDataBase     uint32
+	WRAMDataBase    uint32
+	WRAMBSSBase     uint32
+	ImageEnd        uint32
+	SingleRegionRAM bool
+	EntryAddr       uint32
+	HBlankAddr      uint32
 }
 
 const (
@@ -118,7 +131,7 @@ func evenSize32(n uint32) uint32 {
 	return (n + 1) &^ 1
 }
 
-func alignUp32(n, align uint32) uint32 {
+func alignUp64(n, align uint64) uint64 {
 	if align <= 1 {
 		return n
 	}
@@ -130,20 +143,39 @@ func alignUp32(n, align uint32) uint32 {
 }
 
 // Link places sections at codeBase (ROM) and wramBase (WRAM) and applies all relocations.
+// Existing Mega Drive bounds (4 MB cartridge ROM and 64 KB WRAM) are enforced when
+// codeBase < 0x00400000 or wramBase >= 0x00FF0000.
 func Link(cu *CompiledUnit, codeBase, wramBase uint32) (*LinkedImage, error) {
+	cfg := LinkConfig{
+		CodeBase: codeBase,
+		WRAMBase: wramBase,
+	}
+	if codeBase < mdROMMaxEnd {
+		cfg.CodeMaxEnd = mdROMMaxEnd
+	}
+	if wramBase >= mdWRAMStart {
+		cfg.WRAMMaxEnd = mdWRAMEnd
+	}
+	return LinkWithConfig(cu, cfg)
+}
+
+// LinkWithConfig links cu according to cfg's base addresses, bounds, and
+// dual-region vs. single-region RAM layout mode.
+func LinkWithConfig(cu *CompiledUnit, cfg LinkConfig) (*LinkedImage, error) {
 	if cu == nil {
 		return nil, fmt.Errorf("m68k: cannot link nil CompiledUnit")
 	}
-	if codeBase%2 != 0 {
-		return nil, fmt.Errorf("m68k: unaligned codeBase 0x%X", codeBase)
+	if cfg.CodeBase%2 != 0 {
+		return nil, fmt.Errorf("m68k: unaligned codeBase 0x%X", cfg.CodeBase)
 	}
-	if wramBase%2 != 0 {
-		return nil, fmt.Errorf("m68k: unaligned wramBase 0x%X", wramBase)
+	if !cfg.SingleRegionRAM && cfg.WRAMBase%2 != 0 {
+		return nil, fmt.Errorf("m68k: unaligned wramBase 0x%X", cfg.WRAMBase)
 	}
 
 	code := evenPad(cu.Code)
 	rodata := evenPad(cu.Rodata)
 	data := evenPad(cu.Data)
+	dataSize := uint32(len(data))
 	bssSize := evenSize32(cu.BSSSize)
 
 	rodataAlign := cu.RodataAlign
@@ -154,19 +186,58 @@ func Link(cu *CompiledUnit, codeBase, wramBase uint32) (*LinkedImage, error) {
 		return nil, fmt.Errorf("m68k: non-power-of-two RodataAlign %d", rodataAlign)
 	}
 
-	rodataBase := alignUp32(codeBase+uint32(len(code)), rodataAlign)
-	romDataBase := rodataBase + uint32(len(rodata))
-	romEnd := romDataBase + uint32(len(data))
-	if codeBase < mdROMMaxEnd && romEnd > mdROMMaxEnd {
-		return nil, fmt.Errorf("m68k: ROM image end 0x%X exceeds 4 MB cartridge limit", romEnd)
-	}
+	codeBase := cfg.CodeBase
+	rodataBase64 := alignUp64(uint64(codeBase)+uint64(len(code)), uint64(rodataAlign))
+	dataLoadBase64 := rodataBase64 + uint64(len(rodata))
 
-	wramDataBase := wramBase
-	wramBSSBase := wramDataBase + uint32(len(data))
-	wramEnd := wramBSSBase + bssSize
-	if wramBase >= mdWRAMStart && wramEnd > mdWRAMEnd {
-		return nil, fmt.Errorf("m68k: static WRAM end 0x%X exceeds 64 KB Mega Drive WRAM limit (0x%X)", wramEnd, mdWRAMEnd)
+	var (
+		romDataBase  uint32
+		wramDataBase uint32
+		wramBSSBase  uint32
+		imageEnd64   uint64
+	)
+
+	if cfg.SingleRegionRAM {
+		wramDataBase64 := dataLoadBase64
+		wramBSSBase64 := wramDataBase64 + uint64(dataSize)
+		regionEnd64 := wramBSSBase64 + uint64(bssSize)
+		if cfg.CodeMaxEnd != 0 {
+			if uint64(codeBase) >= uint64(cfg.CodeMaxEnd) || regionEnd64 > uint64(cfg.CodeMaxEnd) {
+				return nil, fmt.Errorf("m68k: single-region RAM image end 0x%X exceeds region limit 0x%X", regionEnd64, cfg.CodeMaxEnd)
+			}
+		} else if regionEnd64 >= 0x100000000 {
+			return nil, fmt.Errorf("m68k: single-region RAM image end 0x%X overflows 32-bit address space", regionEnd64)
+		}
+		romDataBase = uint32(wramDataBase64)
+		wramDataBase = uint32(wramDataBase64)
+		wramBSSBase = uint32(wramBSSBase64)
+		imageEnd64 = regionEnd64
+	} else {
+		romEnd64 := dataLoadBase64 + uint64(dataSize)
+		if cfg.CodeMaxEnd != 0 {
+			if uint64(codeBase) >= uint64(cfg.CodeMaxEnd) || romEnd64 > uint64(cfg.CodeMaxEnd) {
+				return nil, fmt.Errorf("m68k: code image end 0x%X exceeds region limit 0x%X", romEnd64, cfg.CodeMaxEnd)
+			}
+		} else if romEnd64 >= 0x100000000 {
+			return nil, fmt.Errorf("m68k: code image end 0x%X overflows 32-bit address space", romEnd64)
+		}
+
+		wramDataBase64 := uint64(cfg.WRAMBase)
+		wramBSSBase64 := wramDataBase64 + uint64(dataSize)
+		wramEnd64 := wramBSSBase64 + uint64(bssSize)
+		if cfg.WRAMMaxEnd != 0 {
+			if wramDataBase64 >= uint64(cfg.WRAMMaxEnd) || wramEnd64 > uint64(cfg.WRAMMaxEnd) {
+				return nil, fmt.Errorf("m68k: static WRAM end 0x%X exceeds WRAM limit 0x%X", wramEnd64, cfg.WRAMMaxEnd)
+			}
+		} else if wramEnd64 > 0x100000000 {
+			return nil, fmt.Errorf("m68k: static WRAM end 0x%X overflows 32-bit address space", wramEnd64)
+		}
+		romDataBase = uint32(dataLoadBase64)
+		wramDataBase = uint32(wramDataBase64)
+		wramBSSBase = uint32(wramBSSBase64)
+		imageEnd64 = romEnd64
 	}
+	rodataBase := uint32(rodataBase64)
 
 	entryAddr := codeBase + cu.EntryOffset
 	if cu.EntrySymbol != "" {
@@ -250,16 +321,19 @@ func Link(cu *CompiledUnit, codeBase, wramBase uint32) (*LinkedImage, error) {
 	}
 
 	return &LinkedImage{
-		Code:         code,
-		Rodata:       rodata,
-		Data:         data,
-		BSSSize:      bssSize,
-		CodeBase:     codeBase,
-		RodataBase:   rodataBase,
-		ROMDataBase:  romDataBase,
-		WRAMDataBase: wramDataBase,
-		WRAMBSSBase:  wramBSSBase,
-		EntryAddr:    entryAddr,
-		HBlankAddr:   hblankAddr,
+		Code:            code,
+		Rodata:          rodata,
+		Data:            data,
+		DataSize:        dataSize,
+		BSSSize:         bssSize,
+		CodeBase:        codeBase,
+		RodataBase:      rodataBase,
+		ROMDataBase:     romDataBase,
+		WRAMDataBase:    wramDataBase,
+		WRAMBSSBase:     wramBSSBase,
+		ImageEnd:        uint32(imageEnd64),
+		SingleRegionRAM: cfg.SingleRegionRAM,
+		EntryAddr:       entryAddr,
+		HBlankAddr:      hblankAddr,
 	}, nil
 }

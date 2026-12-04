@@ -334,86 +334,41 @@ func isHBlankReferenced(unit *CPUUnit) bool {
 	return false
 }
 
-// eliminateDeadGlobals drops Globals unreachable from live Funcs, Rodata relocs,
-// and transitive Global relocs.
+// eliminateDeadGlobals drops Globals (and on ArchZ80, ArchM68k, and ArchSub68k,
+// Rodata globals) unreachable from live Funcs and transitive relocations.
 func eliminateDeadGlobals(unit *CPUUnit) bool {
 	if unit == nil || unit.Entry == nil {
 		return false
 	}
-	changed := false
-
-	// On ArchZ80 (8 KB RAM), also prune unreferenced .rodata globals so a Z80 entry
-	// living inside a larger 68K game package never pulls 68K assets into Z80 RAM.
-	if unit.Arch == ArchZ80 && len(unit.Rodata) > 0 {
-		roMap := make(map[string]*Global, len(unit.Rodata))
-		for _, r := range unit.Rodata {
-			if r != nil {
-				roMap[r.Name] = r
-			}
-		}
-		liveRO := make(map[*Global]bool, len(unit.Rodata))
-		var roQueue []*Global
-		markRO := func(name string) {
-			if g := roMap[name]; g != nil && !liveRO[g] {
-				liveRO[g] = true
-				roQueue = append(roQueue, g)
-			}
-		}
-		for _, fn := range unit.Funcs {
-			if fn == nil {
-				continue
-			}
-			for _, b := range fn.Blocks {
-				for _, v := range b.Instrs {
-					if v.Op == OpAddrGlobal {
-						markRO(v.AuxSymbol)
-					}
-				}
-			}
-		}
-		for _, g := range unit.Globals {
-			if g == nil {
-				continue
-			}
-			for _, rel := range g.Relocs {
-				markRO(rel.Target)
-			}
-		}
-		for len(roQueue) > 0 {
-			cur := roQueue[0]
-			roQueue = roQueue[1:]
-			for _, rel := range cur.Relocs {
-				markRO(rel.Target)
-			}
-		}
-		if len(liveRO) < len(unit.Rodata) {
-			kept := make([]*Global, 0, len(liveRO))
-			for _, r := range unit.Rodata {
-				if r != nil && liveRO[r] {
-					kept = append(kept, r)
-				}
-			}
-			unit.Rodata = kept
-			changed = true
-		}
+	pruneRodata := unit.Arch == ArchZ80 || unit.Arch == ArchM68k || unit.Arch == ArchSub68k
+	if len(unit.Globals) == 0 && (!pruneRodata || len(unit.Rodata) == 0) {
+		return false
 	}
 
-	if len(unit.Globals) == 0 {
-		return changed
-	}
 	globalMap := make(map[string]*Global, len(unit.Globals))
 	for _, g := range unit.Globals {
 		if g != nil {
 			globalMap[g.Name] = g
 		}
 	}
+	roMap := make(map[string]*Global, len(unit.Rodata))
+	for _, r := range unit.Rodata {
+		if r != nil {
+			roMap[r.Name] = r
+		}
+	}
 
-	live := make(map[*Global]bool, len(unit.Globals))
+	liveGlobal := make(map[*Global]bool, len(unit.Globals))
+	liveRO := make(map[*Global]bool, len(unit.Rodata))
 	var queue []*Global
-	mark := func(name string) {
-		if g := globalMap[name]; g != nil && !live[g] {
-			live[g] = true
+	markSym := func(name string) {
+		if g := globalMap[name]; g != nil && !liveGlobal[g] {
+			liveGlobal[g] = true
 			queue = append(queue, g)
+		}
+		if r := roMap[name]; r != nil && !liveRO[r] {
+			liveRO[r] = true
+			queue = append(queue, r)
 		}
 	}
 
@@ -424,17 +379,20 @@ func eliminateDeadGlobals(unit *CPUUnit) bool {
 		for _, b := range fn.Blocks {
 			for _, v := range b.Instrs {
 				if v.Op == OpAddrGlobal {
-					mark(v.AuxSymbol)
+					markSym(v.AuxSymbol)
 				}
 			}
 		}
 	}
-	for _, r := range unit.Rodata {
-		if r == nil {
-			continue
-		}
-		for _, rel := range r.Relocs {
-			mark(rel.Target)
+
+	// When .rodata is not pruned for this arch, treat all .rodata entries as roots
+	// so any mutable Globals they reference remain live.
+	if !pruneRodata {
+		for _, r := range unit.Rodata {
+			if r != nil && !liveRO[r] {
+				liveRO[r] = true
+				queue = append(queue, r)
+			}
 		}
 	}
 
@@ -442,21 +400,32 @@ func eliminateDeadGlobals(unit *CPUUnit) bool {
 		cur := queue[0]
 		queue = queue[1:]
 		for _, rel := range cur.Relocs {
-			mark(rel.Target)
+			markSym(rel.Target)
 		}
 	}
 
-	if len(live) == len(unit.Globals) {
-		return changed
-	}
-	kept := make([]*Global, 0, len(live))
-	for _, g := range unit.Globals {
-		if live[g] {
-			kept = append(kept, g)
+	changed := false
+	if pruneRodata && len(liveRO) < len(unit.Rodata) {
+		kept := make([]*Global, 0, len(liveRO))
+		for _, r := range unit.Rodata {
+			if r != nil && liveRO[r] {
+				kept = append(kept, r)
+			}
 		}
+		unit.Rodata = kept
+		changed = true
 	}
-	unit.Globals = kept
-	return true
+	if len(liveGlobal) < len(unit.Globals) {
+		kept := make([]*Global, 0, len(liveGlobal))
+		for _, g := range unit.Globals {
+			if g != nil && liveGlobal[g] {
+				kept = append(kept, g)
+			}
+		}
+		unit.Globals = kept
+		changed = true
+	}
+	return changed
 }
 
 func optimizeFunc(fn *Func) {

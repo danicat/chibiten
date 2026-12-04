@@ -1,0 +1,559 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package rom
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/danicat/chibiten/internal/arch/m68k"
+)
+
+func TestBuildSegaCDMainBinary(t *testing.T) {
+	em := m68k.NewEmitter()
+	_ = em.Rts()
+	code, err := em.Bytes()
+	if err != nil {
+		t.Fatalf("emit code: %v", err)
+	}
+
+	cu := &m68k.CompiledUnit{
+		Code:         code,
+		Rodata:       []byte{0x11, 0x22, 0x33, 0x44},
+		Data:         []byte{0xDE, 0xAD, 0xBE, 0xEF},
+		BSSSize:      32,
+		EntrySymbol:  "main",
+		HBlankSymbol: "hblank",
+		Symbols: map[string]m68k.SymbolDef{
+			"main":   {Name: "main", Section: m68k.SecCode, Offset: 0},
+			"hblank": {Name: "hblank", Section: m68k.SecCode, Offset: 0},
+		},
+	}
+
+	bin, err := BuildSegaCDMainBinary(SegaCDMainConfig{Unit: cu, StackBytes: 1024})
+	if err != nil {
+		t.Fatalf("BuildSegaCDMainBinary failed: %v", err)
+	}
+	if uint32(len(bin)) > SegaCDWordRAM2MSize {
+		t.Fatalf("MAIN.BIN len %d exceeds Word RAM 2M", len(bin))
+	}
+
+	// Verify VBlank ISR installs JMP ($4EF9) at $00FFFD06 and H-Int vector writes $FD0C to $00A12006.
+	if !bytes.Contains(bin, []byte{0x00, 0xFF, 0xFD, 0x06}) {
+		t.Fatalf("boot stub missing BIOS VBlank jump table address $00FFFD06")
+	}
+	if !bytes.Contains(bin, []byte{0x00, 0xA1, 0x20, 0x06}) {
+		t.Fatalf("boot stub missing Gate Array H-Int vector register $00A12006")
+	}
+	// Verify VBlank ISR body (ADDQ.L #1, $00FF0000; RTE).
+	wantVBlank := []byte{0x52, 0xB9, 0x00, 0xFF, 0x00, 0x00, 0x4E, 0x73}
+	if !bytes.Contains(bin, wantVBlank) {
+		t.Fatalf("boot stub missing VBlank ISR sequence")
+	}
+	// Verify .rodata and .data payloads embedded in MAIN.BIN.
+	if !bytes.Contains(bin, []byte{0x11, 0x22, 0x33, 0x44}) {
+		t.Fatalf("MAIN.BIN missing .rodata payload")
+	}
+	if !bytes.Contains(bin, []byte{0xDE, 0xAD, 0xBE, 0xEF}) {
+		t.Fatalf("MAIN.BIN missing .data payload")
+	}
+
+	// Verify oversized Word RAM fails fast.
+	if _, err := BuildSegaCDMainBinary(SegaCDMainConfig{
+		Code:   code,
+		Rodata: make([]byte, SegaCDWordRAM2MSize),
+	}); err == nil {
+		t.Fatalf("expected error when MAIN.BIN exceeds 256 KB Word RAM")
+	}
+
+	// Verify oversized WRAM stack fails fast below $FFFC00.
+	if _, err := BuildSegaCDMainBinary(SegaCDMainConfig{
+		Code:       code,
+		BSSSize:    60 * 1024,
+		StackBytes: 8 * 1024,
+	}); err == nil {
+		t.Fatalf("expected error when WRAM static + stack exceeds $FFFC00")
+	}
+}
+
+func TestBuildSegaCDISOEndToEnd(t *testing.T) {
+	em := m68k.NewEmitter()
+	_ = em.Rts()
+	code, err := em.Bytes()
+	if err != nil {
+		t.Fatalf("emit code: %v", err)
+	}
+	mainBin, err := BuildSegaCDMainBinary(SegaCDMainConfig{Code: code})
+	if err != nil {
+		t.Fatalf("BuildSegaCDMainBinary: %v", err)
+	}
+
+	iso, err := BuildSegaCDISO(SegaCDConfig{
+		Title:       "CHIBI CD DEMO",
+		Serial:      "GM CHIBI002-00",
+		Region:      "US",
+		MainProgram: mainBin,
+		Files: []ISOFile{
+			{Name: "STAGE1.DAT", Data: []byte("STAGE1_TILES")},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDISO failed: %v", err)
+	}
+
+	// 1. Disc header at LBA 0 $0000-$00FF.
+	if got := string(iso[0x00:0x10]); got != SegaCDHeaderMagic {
+		t.Fatalf("disc header magic = %q, want %q", got, SegaCDHeaderMagic)
+	}
+	ipOff := binary.BigEndian.Uint32(iso[0x30:0x34])
+	ipSize := binary.BigEndian.Uint32(iso[0x34:0x38])
+	spOff := binary.BigEndian.Uint32(iso[0x40:0x44])
+	spSize := binary.BigEndian.Uint32(iso[0x44:0x48])
+	if ipOff != SegaCDSecurityBlockOffset {
+		t.Fatalf("IP offset = 0x%X, want 0x%X", ipOff, SegaCDSecurityBlockOffset)
+	}
+	if ipSize <= SegaCDSecurityBlockSize {
+		t.Fatalf("IP size = 0x%X, expected > 0x%X", ipSize, SegaCDSecurityBlockSize)
+	}
+	if spOff%ISOSectorSize != 0 || spOff < SegaCDIPDiscOffset+ISOSectorSize {
+		t.Fatalf("unexpected SP offset 0x%X", spOff)
+	}
+	if spSize == 0 || spSize%ISOSectorSize != 0 {
+		t.Fatalf("unexpected SP size 0x%X", spSize)
+	}
+
+	// 2. Standard Mega Drive header at LBA 0 $0100-$01FF.
+	if got := string(iso[0x100:0x110]); got != "SEGA MEGA DRIVE " {
+		t.Fatalf("MD header console = %q", got)
+	}
+	if got := strings.TrimSpace(string(iso[0x120:0x150])); got != "CHIBI CD DEMO" {
+		t.Fatalf("MD header title = %q", got)
+	}
+	if got := strings.TrimSpace(string(iso[0x1F0:0x200])); got != "U" {
+		t.Fatalf("MD header region = %q, want U", got)
+	}
+
+	// 3. Clean-room security stub at $0200 (BRA.W +0x5FE = 60 00 05 FE).
+	wantStub := []byte{0x60, 0x00, 0x05, 0xFE}
+	if !bytes.Equal(iso[0x200:0x204], wantStub) {
+		t.Fatalf("clean-room security stub = % X, want % X", iso[0x200:0x204], wantStub)
+	}
+
+	// 4. Built-in IP at $0800 references MAIN.BIN jump target $00200000 and Gate Array $00A1200E.
+	ipSlice := iso[SegaCDIPDiscOffset : SegaCDIPDiscOffset+ISOSectorSize]
+	if !bytes.Contains(ipSlice, []byte{0x00, 0x20, 0x00, 0x00}) {
+		t.Fatalf("IP missing jump target $00200000")
+	}
+	if !bytes.Contains(ipSlice, []byte{0x00, 0xA1, 0x20, 0x0E}) {
+		t.Fatalf("IP missing MainFlag register $00A1200E")
+	}
+
+	// 5. Built-in SP at spOff has standard "MAIN" module header, valid call table, _CDBIOS, _BURAM, PCM, ASIC.
+	spSlice := iso[spOff : spOff+spSize]
+	if got := string(spSlice[0:12]); got != "MAIN       \x00" {
+		t.Fatalf("SP module header = %q", got)
+	}
+	spInitRel := binary.BigEndian.Uint16(spSlice[0x20:0x22])
+	spMainRel := binary.BigEndian.Uint16(spSlice[0x22:0x24])
+	spInt2Rel := binary.BigEndian.Uint16(spSlice[0x24:0x26])
+	spUserRel := binary.BigEndian.Uint16(spSlice[0x26:0x28])
+	if spInitRel == 0 || spMainRel <= spInitRel || spInt2Rel == 0 || spUserRel == 0 {
+		t.Fatalf("invalid SP user call table: init=%d main=%d int2=%d user=%d", spInitRel, spMainRel, spInt2Rel, spUserRel)
+	}
+	for name, sig := range map[string][]byte{
+		"_CDBIOS":    {0x00, 0x00, 0x5F, 0x22},
+		"_BURAM":     {0x00, 0x00, 0x5F, 0x16},
+		"PCM CTRL":   {0x00, 0xFF, 0x00, 0x0F},
+		"ASIC BASE":  {0x00, 0xFF, 0x80, 0x58},
+		"PING REPLY": {0x43, 0x44},
+	} {
+		if !bytes.Contains(spSlice, sig) {
+			t.Fatalf("SP missing %s signature % X", name, sig)
+		}
+	}
+
+	// 6. Parse ISO-9660 and verify MAIN.BIN + STAGE1.DAT round-trip.
+	parsed, err := ParseISO9660(iso)
+	if err != nil {
+		t.Fatalf("ParseISO9660 on Sega CD ISO failed: %v", err)
+	}
+	gotMain, err := parsed.ReadFile("MAIN.BIN")
+	if err != nil {
+		t.Fatalf("ReadFile(MAIN.BIN): %v", err)
+	}
+	if !bytes.Equal(gotMain, mainBin) {
+		t.Fatalf("MAIN.BIN in ISO does not match BuildSegaCDMainBinary output")
+	}
+	gotStage, err := parsed.ReadFile("STAGE1.DAT")
+	if err != nil {
+		t.Fatalf("ReadFile(STAGE1.DAT): %v", err)
+	}
+	if string(gotStage) != "STAGE1_TILES" {
+		t.Fatalf("STAGE1.DAT = %q, want STAGE1_TILES", gotStage)
+	}
+}
+
+func TestSegaCDSecurityBlockAndBIOSExtraction(t *testing.T) {
+	// 1. Caller-supplied SecurityBlock.
+	customSec := []byte{0x4E, 0x71, 0x60, 0x00, 0x05, 0xFC}
+	iso, err := BuildSegaCDISO(SegaCDConfig{
+		Region:        "E",
+		SecurityBlock: customSec,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDISO with SecurityBlock failed: %v", err)
+	}
+	if !bytes.Equal(iso[0x200:0x200+len(customSec)], customSec) {
+		t.Fatalf("custom SecurityBlock not placed at $0200")
+	}
+
+	// 2. BIOS extraction from a synthetic 128 KB BIOS file (clean-room test fixture).
+	tmpDir := t.TempDir()
+	biosPath := filepath.Join(tmpDir, "test_bios_us.bin")
+	bios := make([]byte, SegaCDBIOSExpectedSize)
+	copy(bios[0x0100:], "SEGA MEGA-CD    ")
+	copy(bios[0x01F0:], "U               ")
+	copy(bios[0x1200:], "CHIBISEC_US_BLOCK")
+	if err := os.WriteFile(biosPath, bios, 0o600); err != nil {
+		t.Fatalf("write synthetic BIOS: %v", err)
+	}
+
+	isoBIOS, err := BuildSegaCDISO(SegaCDConfig{
+		Region:   "US",
+		BIOSPath: biosPath,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDISO with BIOSPath failed: %v", err)
+	}
+	if !bytes.HasPrefix(isoBIOS[0x200:], []byte("CHIBISEC_US_BLOCK")) {
+		t.Fatalf("extracted BIOS security block not found at $0200")
+	}
+
+	// 3. Region mismatch against BIOS must fail fast.
+	if _, err := BuildSegaCDISO(SegaCDConfig{
+		Region:   "JP",
+		BIOSPath: biosPath,
+	}); err == nil {
+		t.Fatalf("expected region mismatch error for JP on US BIOS")
+	}
+
+	// 4. Invalid BIOS size must fail fast.
+	if _, err := ExtractSegaCDSecurityBlock(make([]byte, 1024), "U"); err == nil {
+		t.Fatalf("expected error for invalid BIOS size")
+	}
+
+	// 5. Specifying both SecurityBlock and BIOSPath must fail fast.
+	if _, err := BuildSegaCDISO(SegaCDConfig{
+		SecurityBlock: customSec,
+		BIOSPath:      biosPath,
+	}); err == nil {
+		t.Fatalf("expected error when both SecurityBlock and BIOSPath are set")
+	}
+}
+
+func TestSegaCDCustomOverridesAndOverflow(t *testing.T) {
+	customIP := []byte{0x4E, 0x71, 0x4E, 0x75}
+	customSP := []byte("MAIN       \x00\x01\x00\x00\x00")
+	iso, err := BuildSegaCDISO(SegaCDConfig{
+		IPBinary: customIP,
+		SPBinary: customSP,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDISO custom IP/SP failed: %v", err)
+	}
+	if !bytes.Equal(iso[SegaCDIPDiscOffset:SegaCDIPDiscOffset+len(customIP)], customIP) {
+		t.Fatalf("custom IP not placed at $0800")
+	}
+	spOff := binary.BigEndian.Uint32(iso[0x40:0x44])
+	if !bytes.Equal(iso[spOff:spOff+uint32(len(customSP))], customSP) {
+		t.Fatalf("custom SP not placed at 0x%X", spOff)
+	}
+
+	// Overflowing 30 KB system area (LBA 1..15) must fail fast.
+	if _, err := BuildSegaCDISO(SegaCDConfig{
+		IPBinary: make([]byte, 16*1024),
+		SPBinary: make([]byte, 16*1024),
+	}); err == nil {
+		t.Fatalf("expected error when IP+SP exceeds 30 KB system area")
+	}
+}
+
+func TestGenerateCUE(t *testing.T) {
+	cueDataOnly := GenerateCUE("game.iso", nil)
+	wantDataOnly := "FILE \"game.iso\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n"
+	if cueDataOnly != wantDataOnly {
+		t.Fatalf("data-only CUE mismatch:\ngot:\n%s\nwant:\n%s", cueDataOnly, wantDataOnly)
+	}
+
+	cueAudio := GenerateCUE("game.iso", []string{"bgm01.wav", "bgm02.bin"})
+	for _, want := range []string{
+		`FILE "game.iso" BINARY`,
+		"TRACK 01 MODE1/2048",
+		`FILE "bgm01.wav" WAVE`,
+		"TRACK 02 AUDIO",
+		"PREGAP 00:02:00",
+		`FILE "bgm02.bin" BINARY`,
+		"TRACK 03 AUDIO",
+	} {
+		if !strings.Contains(cueAudio, want) {
+			t.Fatalf("CUE missing %q:\n%s", want, cueAudio)
+		}
+	}
+	if strings.Count(cueAudio, "PREGAP 00:02:00") != 1 {
+		t.Fatalf("PREGAP should appear only on Track 02:\n%s", cueAudio)
+	}
+}
+
+func TestSegaCDMainWRAMTrampolineAndISRs(t *testing.T) {
+	em := m68k.NewEmitter()
+	_ = em.Rts()
+	code, err := em.Bytes()
+	if err != nil {
+		t.Fatalf("emit code: %v", err)
+	}
+
+	// Verify WRAM trampoline blob layout and exact 68000 safety sequence.
+	blob, err := emitSegaCDWRAMTrampolineBlob()
+	if err != nil {
+		t.Fatalf("emitSegaCDWRAMTrampolineBlob: %v", err)
+	}
+	if SegaCDWRAMVBlankISRAddr+uint32(len(blob)) > SegaCDWRAMDataStart {
+		t.Fatalf("WRAM trampoline blob (%d B) overflows reserved region before $%08X", len(blob), SegaCDWRAMDataStart)
+	}
+	// Offset 0 ($FF0008): ADDQ.L #1,$00FF0000; RTE
+	wantVBlank := []byte{0x52, 0xB9, 0x00, 0xFF, 0x00, 0x00, 0x4E, 0x73}
+	if !bytes.Equal(blob[0:8], wantVBlank) {
+		t.Fatalf("WRAM VBlank ISR = % X, want % X", blob[0:8], wantVBlank)
+	}
+	// Offset 8 ($FF0010): RTE; NOP
+	wantHBlank := []byte{0x4E, 0x73, 0x4E, 0x71}
+	if !bytes.Equal(blob[8:12], wantHBlank) {
+		t.Fatalf("WRAM HBlank RTE = % X, want % X", blob[8:12], wantHBlank)
+	}
+	// Offset 12 ($FF0014): Word RAM handoff + IPC lockstep trampoline.
+	tramp := blob[12:]
+	for name, seq := range map[string][]byte{
+		"MOVE SR,-(SP)":       {0x40, 0xE7},
+		"ORI #$0700,SR":       {0x00, 0x7C, 0x07, 0x00},
+		"BSET #1,$00A12003":   {0x08, 0xF9, 0x00, 0x01, 0x00, 0xA1, 0x20, 0x03},
+		"WRAM seq addr":       {0x00, 0xFF, 0x00, 0x04},
+		"MainFlag $00A1200E":  {0x00, 0xA1, 0x20, 0x0E},
+		"SubFlag $00A1200F":   {0x00, 0xA1, 0x20, 0x0F},
+		"BTST #0,$00A12003":   {0x08, 0x39, 0x00, 0x00, 0x00, 0xA1, 0x20, 0x03},
+		"MOVE (SP)+,SR + RTS": {0x46, 0xDF, 0x4E, 0x75},
+	} {
+		if !bytes.Contains(tramp, seq) {
+			t.Fatalf("WRAM trampoline missing %s (% X)", name, seq)
+		}
+	}
+
+	// Verify BuildSegaCDMainBinary installs VBlank ($FF0008) and default HBlank ($FF0010)
+	// pointing into WRAM, and links .data at SegaCDWRAMDataStart ($FF0080).
+	bin, err := BuildSegaCDMainBinary(SegaCDMainConfig{
+		Code:    code,
+		Data:    []byte{0x12, 0x34},
+		BSSSize: 16,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDMainBinary: %v", err)
+	}
+	if !bytes.Contains(bin, []byte{0x00, 0xFF, 0x00, 0x08}) {
+		t.Fatalf("MAIN.BIN boot stub missing WRAM VBlank ISR target $00FF0008")
+	}
+	if !bytes.Contains(bin, []byte{0x00, 0xFF, 0x00, 0x10}) {
+		t.Fatalf("MAIN.BIN boot stub missing WRAM HBlank RTE target $00FF0010")
+	}
+	if !bytes.Contains(bin, []byte{0x00, 0xFF, 0x00, 0x80}) {
+		t.Fatalf("MAIN.BIN boot stub missing SegaCDWRAMDataStart $00FF0080 for .data")
+	}
+}
+
+func TestSegaCDIPHandshakeFlagsAndReadOffset(t *testing.T) {
+	ip, err := BuildDefaultSegaCDIP()
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDIP: %v", err)
+	}
+
+	// #2: MainFlag must use 0x02 and 0x03 (never 0x01 which collides with SP busy flag).
+	// MOVE.B #imm, $00A1200E = 13 FC 00 <imm> 00 A1 20 0E
+	// CMPI.B #imm, $00A1200F = 0C 39 00 <imm> 00 A1 20 0F
+	badMainFlag01 := []byte{0x13, 0xFC, 0x00, 0x01, 0x00, 0xA1, 0x20, 0x0E}
+	if bytes.Contains(ip, badMainFlag01) {
+		t.Fatalf("IP still writes colliding MainFlag=0x01")
+	}
+	for name, seq := range map[string][]byte{
+		"MainFlag=0x02":        {0x13, 0xFC, 0x00, 0x02, 0x00, 0xA1, 0x20, 0x0E},
+		"SubFlag==0x02":        {0x0C, 0x39, 0x00, 0x02, 0x00, 0xA1, 0x20, 0x0F},
+		"MainFlag=0x03":        {0x13, 0xFC, 0x00, 0x03, 0x00, 0xA1, 0x20, 0x0E},
+		"SubFlag==0x03":        {0x0C, 0x39, 0x00, 0x03, 0x00, 0xA1, 0x20, 0x0F},
+		"ReadSec dst offset 0": {0x42, 0xB9, 0x00, 0xA1, 0x20, 0x18}, // CLR.L $00A12018
+	} {
+		if !bytes.Contains(ip, seq) {
+			t.Fatalf("IP missing %s (% X)", name, seq)
+		}
+	}
+}
+
+func TestSegaCDSPIPCHandlers(t *testing.T) {
+	sp, err := BuildDefaultSegaCDSP()
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDSP: %v", err)
+	}
+
+	// #5: Status code alignment with mcd.IPCStatusNotFound (0x0002).
+	if SCDStatusErrNotFound != 0x0002 {
+		t.Fatalf("SCDStatusErrNotFound = 0x%04X, want 0x0002", SCDStatusErrNotFound)
+	}
+
+	// #7: SP must NEVER read write-only RF5C164 CDIS ($00FF0011) via MOVE.B $00FF0011, D0 (10 39 00 FF 00 11).
+	if bytes.Contains(sp, []byte{0x10, 0x39, 0x00, 0xFF, 0x00, 0x11}) {
+		t.Fatalf("SP reads write-only RF5C164 CDIS register $00FF0011")
+	}
+
+	for name, seq := range map[string][]byte{
+		// #4 Ping: CLR.W $00FF8020; MOVE.W #$4344, $00FF8022
+		"Ping COMSTAT0=0 + COMSTAT1=0x4344": {0x42, 0x79, 0x00, 0xFF, 0x80, 0x20, 0x33, 0xFC, 0x43, 0x44, 0x00, 0xFF, 0x80, 0x22},
+		// #5 FindFile: NUL-to-space normalization (MOVEQ #' ', D6 = 7C 20)
+		"FindFile NUL->space pad": {0x7C, 0x20},
+		// #6 ReadSectors: mask $3FFFF + add $080000 + BSET #0,$00FF8003 (RET=1)
+		"WordRAM 2M mask $3FFFF":  {0x00, 0x03, 0xFF, 0xFF},
+		"WordRAM 2M base $080000": {0x00, 0x08, 0x00, 0x00},
+		"RET=1 ($00FF8003 bit 0)": {0x08, 0xF9, 0x00, 0x00, 0x00, 0xFF, 0x80, 0x03},
+		// #7 PCM: CDIS shadow at $00007826
+		"PCM CDIS shadow $00007826": {0x00, 0x00, 0x78, 0x26},
+		// #8 ASIC: writes ImageOffset ($00FF8060) and TraceTableBase ($00FF8066) from COMCMD4 ($00FF8018)
+		"ASIC ImageOffset $00FF8060":  {0x00, 0xFF, 0x80, 0x60},
+		"ASIC TraceBase from COMCMD4": {0x33, 0xF9, 0x00, 0xFF, 0x80, 0x18, 0x00, 0xFF, 0x80, 0x66},
+		// #8 BURAM: fixed filename "CHIBISAV" in scratch params
+		"BURAM filename CHIB": {0x43, 0x48, 0x49, 0x42},
+		"BURAM filename ISAV": {0x49, 0x53, 0x41, 0x56},
+		// #10 FindFile multi-sector root dir: reads PVD+170 ($000070AA), tracks LBA ($00007820) & count ($00007824)
+		"FindFile PVD+170 RootDirSize": {0x00, 0x00, 0x70, 0xAA},
+		"FindFile DirLBA $00007820":    {0x00, 0x00, 0x78, 0x20},
+		"FindFile DirRem $00007824":    {0x00, 0x00, 0x78, 0x24},
+	} {
+		if !bytes.Contains(sp, seq) {
+			t.Fatalf("SP missing %s (% X)", name, seq)
+		}
+	}
+
+	// Verify RET=1 (BSET #0,$00FF8003) appears in all 5 Word-RAM-handoff SP commands
+	// (ReadSectors, BURAMRead, BURAMWrite, PCMUpload, ASICRender).
+	retSeq := []byte{0x08, 0xF9, 0x00, 0x00, 0x00, 0xFF, 0x80, 0x03}
+	if got := bytes.Count(sp, retSeq); got != 5 {
+		t.Fatalf("SP RET=1 (BSET #0,$00FF8003) count = %d, want 5 (ReadSectors, BURAMRead, BURAMWrite, PCMUpload, ASICRender)", got)
+	}
+
+	// Verify new IPC commands: WordRAMMode (0x0002), WordRAMSwap (0x0003), CDFade (0x0013), PCMLoadDisc (0x0043).
+	for name, seq := range map[string][]byte{
+		"CMPI.W #$0002, D0 (WordRAMMode)": {0x0C, 0x40, 0x00, 0x02},
+		"CMPI.W #$0003, D0 (WordRAMSwap)": {0x0C, 0x40, 0x00, 0x03},
+		"CMPI.W #$0013, D0 (CDFade)":      {0x0C, 0x40, 0x00, 0x13},
+		"CMPI.W #$0043, D0 (PCMLoadDisc)": {0x0C, 0x40, 0x00, 0x43},
+		"FDRSET (0x0008)":                 {0x30, 0x3C, 0x00, 0x08},
+		"FDRCHG (0x0009)":                 {0x30, 0x3C, 0x00, 0x09},
+		"BCHG #0, $00FF8003 (1M swap)":    {0x08, 0x79, 0x00, 0x00, 0x00, 0xFF, 0x80, 0x03},
+	} {
+		if !bytes.Contains(sp, seq) {
+			t.Fatalf("SP missing %s (% X)", name, seq)
+		}
+	}
+}
+
+func TestSegaCDWRAMTrampolineZ80BusReqSafety(t *testing.T) {
+	blob, err := emitSegaCDWRAMTrampolineBlob()
+	if err != nil {
+		t.Fatalf("emitSegaCDWRAMTrampolineBlob: %v", err)
+	}
+	// MOVE.W #$0100, $00A11100 (assert Z80 BUSREQ)
+	assertSeq := []byte{0x33, 0xFC, 0x01, 0x00, 0x00, 0xA1, 0x11, 0x00}
+	// BTST #0, $00A11100 (wait Z80 bus grant)
+	waitSeq := []byte{0x08, 0x39, 0x00, 0x00, 0x00, 0xA1, 0x11, 0x00}
+	// BSET #1, $00A12003 (DMNA=1)
+	dmnaSeq := []byte{0x08, 0xF9, 0x00, 0x01, 0x00, 0xA1, 0x20, 0x03}
+	// MOVE.W #$0000, $00A11100 (release Z80 BUSREQ)
+	releaseSeq := []byte{0x33, 0xFC, 0x00, 0x00, 0x00, 0xA1, 0x11, 0x00}
+
+	assertIdx := bytes.Index(blob, assertSeq)
+	waitIdx := bytes.Index(blob, waitSeq)
+	dmnaIdx := bytes.Index(blob, dmnaSeq)
+	releaseIdx := bytes.Index(blob, releaseSeq)
+	if assertIdx < 0 || waitIdx < 0 || dmnaIdx < 0 || releaseIdx < 0 {
+		t.Fatalf("trampoline missing Z80 BUSREQ/DMNA sequence: assert=%d wait=%d dmna=%d release=%d",
+			assertIdx, waitIdx, dmnaIdx, releaseIdx)
+	}
+	if !(assertIdx < waitIdx && waitIdx < dmnaIdx && dmnaIdx < releaseIdx) {
+		t.Fatalf("invalid Z80 BUSREQ ordering: assert=%d wait=%d dmna=%d release=%d",
+			assertIdx, waitIdx, dmnaIdx, releaseIdx)
+	}
+}
+
+func TestBuildSegaCDMainWRAMBinaryAndBounds(t *testing.T) {
+	// Minimal valid 68K code: RTS (0x4E75).
+	bin, err := BuildSegaCDMainWRAMBinary(SegaCDMainConfig{
+		Code:       []byte{0x4E, 0x75},
+		Data:       []byte{0xDE, 0xAD},
+		BSSSize:    16,
+		StackBytes: 256,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDMainWRAMBinary: %v", err)
+	}
+	// Must contain JMP $00FF0080 (4E F9 00 FF 00 80) to jump into WRAM-resident code.
+	jmpWRAM := []byte{0x4E, 0xF9, 0x00, 0xFF, 0x00, 0x80}
+	if !bytes.Contains(bin, jmpWRAM) {
+		t.Fatalf("WRAM MAIN.BIN missing JMP $00FF0080 (% X)", jmpWRAM)
+	}
+
+	// Overflowing ~63 KB WRAM budget must fail fast.
+	tooBig := make([]byte, 64*1024)
+	tooBig[0], tooBig[1] = 0x4E, 0x75
+	if _, err := BuildSegaCDMainWRAMBinary(SegaCDMainConfig{Code: tooBig}); err == nil {
+		t.Fatalf("expected error for 64 KB code in WRAM layout")
+	}
+
+	// 2M layout reserves top 2 KB staging slot ($3F800..$3FFFF).
+	almost256K := make([]byte, SegaCDWordRAM2MSize-1024)
+	almost256K[0], almost256K[1] = 0x4E, 0x75
+	if _, err := BuildSegaCDMainBinary(SegaCDMainConfig{Code: almost256K}); err == nil {
+		t.Fatalf("expected error when 2M MAIN.BIN intrudes into top 2 KB staging slot")
+	}
+}
+
+func TestBuildDefaultSegaCDSPWithHooks(t *testing.T) {
+	sp, err := BuildDefaultSegaCDSPWithHooks(SegaCDSPHooks{
+		InitAddr: 0x00008000,
+		CmdAddr:  0x00008100,
+		TickAddr: 0x00008200,
+		BSSBase:  0x00009000,
+		BSSSize:  64,
+	})
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDSPWithHooks: %v", err)
+	}
+	for name, seq := range map[string][]byte{
+		"JSR InitAddr": {0x4E, 0xB9, 0x00, 0x00, 0x80, 0x00},
+		"JSR CmdAddr":  {0x4E, 0xB9, 0x00, 0x00, 0x81, 0x00},
+		"JSR TickAddr": {0x4E, 0xB9, 0x00, 0x00, 0x82, 0x00},
+	} {
+		if !bytes.Contains(sp, seq) {
+			t.Fatalf("hooked SP missing %s (% X)", name, seq)
+		}
+	}
+}

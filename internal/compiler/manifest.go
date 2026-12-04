@@ -1,0 +1,350 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package compiler
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// ManifestFileName is the optional project manifest filename recognized by
+// chibiten build and chibiten run.
+const ManifestFileName = "chibiten.toml"
+
+// Manifest represents optional project-level defaults loaded from chibiten.toml.
+// CLI flags always take precedence over values from chibiten.toml.
+type Manifest struct {
+	Dir    string // Directory containing chibiten.toml
+	Title  string
+	Target string
+	Region string
+	SegaCD SegaCDManifest
+}
+
+// SegaCDManifest holds Sega CD-specific settings from [segacd] in chibiten.toml.
+type SegaCDManifest struct {
+	Layout        string   // "wram" or "2m"
+	DataDir       string   // ISO-9660 root data directory
+	AudioTracks   []string // Red Book CD-DA audio track paths
+	SubPackage    string   // Optional Sub-CPU Go package
+	SubRaw        bool     // Bare-metal $006000 takeover when true
+	BIOS          string   // Optional path to 128 KB Sega CD BIOS
+	SecurityBlock string   // Optional path to raw <= 0x600-byte security block
+}
+
+// LoadManifest loads chibiten.toml from dir if present. If the file does not
+// exist, LoadManifest returns (nil, nil). Malformed TOML fails fast with a
+// line-numbered error.
+func LoadManifest(dir string) (*Manifest, error) {
+	if strings.TrimSpace(dir) == "" {
+		dir = "."
+	}
+	path := filepath.Join(dir, ManifestFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("compiler: read %s: %w", path, err)
+	}
+	m, err := ParseManifest(string(data), dir)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: %s: %w", path, err)
+	}
+	return m, nil
+}
+
+// ParseManifest parses the Chibiten TOML subset from src with relative paths
+// anchored at baseDir.
+func ParseManifest(src, baseDir string) (*Manifest, error) {
+	m := &Manifest{Dir: baseDir}
+	lines := strings.Split(src, "\n")
+	section := ""
+
+	for i := 0; i < len(lines); i++ {
+		lineNo := i + 1
+		line := stripTOMLComment(lines[i])
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			if !strings.HasSuffix(line, "]") {
+				return nil, fmt.Errorf("line %d: unterminated section header %q", lineNo, line)
+			}
+			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			switch section {
+			case "", "project", "segacd", "cd":
+			default:
+				return nil, fmt.Errorf("line %d: unknown section [%s]", lineNo, section)
+			}
+			continue
+		}
+
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			return nil, fmt.Errorf("line %d: expected key = value, got %q", lineNo, line)
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:eq]))
+		rawVal := strings.TrimSpace(line[eq+1:])
+
+		// Support multi-line string arrays like audio_tracks = [\n  "a.wav",\n]
+		if strings.HasPrefix(rawVal, "[") && !hasClosingBracket(rawVal) {
+			var b strings.Builder
+			b.WriteString(rawVal)
+			for i+1 < len(lines) {
+				i++
+				next := strings.TrimSpace(stripTOMLComment(lines[i]))
+				if next == "" {
+					continue
+				}
+				b.WriteByte(' ')
+				b.WriteString(next)
+				if hasClosingBracket(next) {
+					break
+				}
+			}
+			rawVal = b.String()
+		}
+
+		if err := applyManifestKV(m, section, key, rawVal, lineNo); err != nil {
+			return nil, err
+		}
+	}
+
+	if m.SegaCD.Layout != "" {
+		norm, err := NormalizeSegaCDLayout(m.SegaCD.Layout)
+		if err != nil {
+			return nil, err
+		}
+		m.SegaCD.Layout = norm
+	}
+	return m, nil
+}
+
+func applyManifestKV(m *Manifest, section, key, rawVal string, lineNo int) error {
+	isSegaCD := section == "segacd" || section == "cd"
+	switch {
+	case !isSegaCD && key == "title":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.Title = s
+	case !isSegaCD && key == "target":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.Target = s
+	case !isSegaCD && key == "region":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.Region = s
+	case key == "layout":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.Layout = s
+	case key == "data_dir":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.DataDir = resolveManifestPath(m.Dir, s)
+	case key == "audio_tracks":
+		arr, err := parseTOMLStringArray(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		out := make([]string, len(arr))
+		for i, p := range arr {
+			out[i] = resolveManifestPath(m.Dir, p)
+		}
+		m.SegaCD.AudioTracks = out
+	case key == "sub_package":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.SubPackage = s
+	case key == "sub_raw":
+		b, err := parseTOMLBool(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.SubRaw = b
+	case key == "bios":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		if strings.EqualFold(s, "universal") {
+			m.SegaCD.BIOS = s
+		} else {
+			m.SegaCD.BIOS = resolveManifestPath(m.Dir, s)
+		}
+	case key == "security_block":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.SecurityBlock = resolveManifestPath(m.Dir, s)
+	default:
+		return fmt.Errorf("line %d: unknown key %q in section [%s]", lineNo, key, section)
+	}
+	return nil
+}
+
+func resolveManifestPath(baseDir, p string) string {
+	if p == "" || filepath.IsAbs(p) || baseDir == "" || baseDir == "." {
+		return p
+	}
+	return filepath.Join(baseDir, p)
+}
+
+func stripTOMLComment(line string) string {
+	inQuotes := false
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' && inQuotes {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if c == '#' && !inQuotes {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func hasClosingBracket(s string) bool {
+	inQuotes := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' && inQuotes {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if c == ']' && !inQuotes {
+			return true
+		}
+	}
+	return false
+}
+
+func parseTOMLString(raw string, lineNo int) (string, error) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", fmt.Errorf("line %d: expected quoted string, got %q", lineNo, raw)
+	}
+	s, err := strconv.Unquote(raw)
+	if err != nil {
+		return "", fmt.Errorf("line %d: invalid string %q: %w", lineNo, raw, err)
+	}
+	return s, nil
+}
+
+func parseTOMLBool(raw string, lineNo int) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("line %d: expected boolean true/false, got %q", lineNo, raw)
+	}
+}
+
+func parseTOMLStringArray(raw string, lineNo int) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 2 || raw[0] != '[' || raw[len(raw)-1] != ']' {
+		return nil, fmt.Errorf("line %d: expected string array [...], got %q", lineNo, raw)
+	}
+	inner := strings.TrimSpace(raw[1 : len(raw)-1])
+	if inner == "" {
+		return nil, nil
+	}
+	var out []string
+	var cur strings.Builder
+	inQuotes := false
+	escaped := false
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && inQuotes {
+			cur.WriteByte(c)
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			inQuotes = !inQuotes
+			cur.WriteByte(c)
+			continue
+		}
+		if c == ',' && !inQuotes {
+			tok := strings.TrimSpace(cur.String())
+			if tok == "" {
+				return nil, fmt.Errorf("line %d: empty element in array", lineNo)
+			}
+			s, err := parseTOMLString(tok, lineNo)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, s)
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	if inQuotes {
+		return nil, fmt.Errorf("line %d: unterminated string in array", lineNo)
+	}
+	if tok := strings.TrimSpace(cur.String()); tok != "" {
+		s, err := parseTOMLString(tok, lineNo)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}

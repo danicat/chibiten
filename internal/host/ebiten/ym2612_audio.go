@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	ymClockHz      = 53693175.0 / 7.0
-	ymNativeRate   = ymClockHz / 144.0
-	ymChannels     = 6
-	ymOperators    = 4
-	ymSinSize      = 1024
-	ymPhaseBits    = 20
-	ymPhaseMask    = (1 << ymPhaseBits) - 1
+	ymClockHz          = 53693175.0 / 7.0
+	ymNativeRate       = ymClockHz / 144.0
+	ymChannels         = 6
+	ymOperators        = 4
+	ymSinSize          = 1024
+	ymPhaseBits        = 20
+	ymPhaseMask        = (1 << ymPhaseBits) - 1
 	ymMaxAtten         = 1023
 	ymMasterGain       = 0.16
 	ymDACGain          = 0.85
@@ -1161,14 +1161,17 @@ type SubFrameCoproc struct {
 	StepCycles func(cycles uint32, ym *YM2612Synth, psg *PSGSynth)
 }
 
-// AudioMixer mixes a PSGSynth and a YM2612Synth into a unified 60 Hz frame-locked
-// stereo 44100 Hz float32/PCM16 output stream with headroom soft-limiting.
+// AudioMixer mixes PSGSynth, YM2612Synth, XGMPlayer, CDDAPlayer, and RF5C164Synth
+// into a unified 60 Hz frame-locked stereo 44100 Hz float32/PCM16 output stream
+// with headroom soft-limiting.
 type AudioMixer struct {
 	renderMu          sync.Mutex // serializes StepFrame, RenderPCM16, and coprocessor stepping; never acquired by StreamF32.Read
 	mu                sync.Mutex // protects ring buffer and playback cursor
 	psg               *PSGSynth
 	ym                *YM2612Synth
 	xgm               *XGMPlayer
+	cdda              *CDDAPlayer
+	rf5c164           *RF5C164Synth
 	samplesPerFrame   int
 	ringBuf           []float32
 	frameScratch      []float32
@@ -1199,9 +1202,17 @@ func NewAudioMixer(psg *PSGSynth, ym *YM2612Synth) *AudioMixer {
 	}
 	ringCap := mixerRingCapFrames * samplesPerFrame
 	maxQueued := mixerMaxQueuedFrames * samplesPerFrame
+	sampleRate := samplesPerFrame * psgFrameRate
+	if psg != nil && psg.sampleRate > 0 {
+		sampleRate = int(math.Round(psg.sampleRate))
+	} else if ym != nil && ym.sampleRate > 0 {
+		sampleRate = int(math.Round(ym.sampleRate))
+	}
 	m := &AudioMixer{
 		psg:             psg,
 		ym:              ym,
+		cdda:            NewCDDAPlayer(sampleRate),
+		rf5c164:         NewRF5C164Synth(sampleRate),
 		samplesPerFrame: samplesPerFrame,
 		ringBuf:         make([]float32, ringCap*2),
 		frameScratch:    make([]float32, samplesPerFrame*2),
@@ -1222,6 +1233,72 @@ func (m *AudioMixer) SetXGM(xgm *XGMPlayer) {
 	defer m.renderMu.Unlock()
 	m.xgm = xgm
 	m.renderSamplePos = 0
+}
+
+// CDDA returns the software CD-DA streamer attached to this mixer.
+func (m *AudioMixer) CDDA() *CDDAPlayer {
+	if m == nil {
+		return nil
+	}
+	m.renderMu.Lock()
+	c := m.cdda
+	m.renderMu.Unlock()
+	return c
+}
+
+// SetCDDA replaces the software CD-DA streamer mixed by this AudioMixer.
+func (m *AudioMixer) SetCDDA(cdda *CDDAPlayer) {
+	m.renderMu.Lock()
+	defer m.renderMu.Unlock()
+	m.cdda = cdda
+}
+
+// RF5C164 returns the software Ricoh RF5C164 8-channel PCM synthesizer attached to this mixer.
+func (m *AudioMixer) RF5C164() *RF5C164Synth {
+	if m == nil {
+		return nil
+	}
+	m.renderMu.Lock()
+	rf := m.rf5c164
+	m.renderMu.Unlock()
+	return rf
+}
+
+// SetRF5C164 replaces the software Ricoh RF5C164 synthesizer mixed by this AudioMixer.
+func (m *AudioMixer) SetRF5C164(rf *RF5C164Synth) {
+	m.renderMu.Lock()
+	defer m.renderMu.Unlock()
+	m.rf5c164 = rf
+}
+
+var (
+	activeMixerMu sync.RWMutex
+	activeMixer   *AudioMixer
+)
+
+// SetActiveAudioMixer binds the active desktop/headless AudioMixer so portable audio APIs
+// (such as audio.PlayTrack) stream directly into the frame-locked mixer.
+func SetActiveAudioMixer(m *AudioMixer) {
+	activeMixerMu.Lock()
+	activeMixer = m
+	activeMixerMu.Unlock()
+}
+
+// ActiveAudioMixer returns the currently bound desktop/headless AudioMixer, or nil.
+func ActiveAudioMixer() *AudioMixer {
+	activeMixerMu.RLock()
+	m := activeMixer
+	activeMixerMu.RUnlock()
+	return m
+}
+
+// ActiveCDDAPlayer returns the CDDAPlayer of the currently bound AudioMixer, or nil.
+func ActiveCDDAPlayer() *CDDAPlayer {
+	m := ActiveAudioMixer()
+	if m == nil {
+		return nil
+	}
+	return m.CDDA()
 }
 
 // SetSubFrameCoproc installs a persistent sub-frame coprocessor callback invoked during every
@@ -1275,9 +1352,21 @@ func (m *AudioMixer) lockSynths() {
 	if m.ym != nil {
 		m.ym.mu.Lock()
 	}
+	if m.cdda != nil {
+		m.cdda.mu.Lock()
+	}
+	if m.rf5c164 != nil {
+		m.rf5c164.mu.Lock()
+	}
 }
 
 func (m *AudioMixer) unlockSynths() {
+	if m.rf5c164 != nil {
+		m.rf5c164.mu.Unlock()
+	}
+	if m.cdda != nil {
+		m.cdda.mu.Unlock()
+	}
 	if m.ym != nil {
 		m.ym.mu.Unlock()
 	}
@@ -1289,8 +1378,8 @@ func (m *AudioMixer) unlockSynths() {
 	}
 }
 
-// sampleMixedSynthsLocked advances XGM PCM (if attached), PSG, and YM2612 by one output sample.
-// Caller must hold m.renderMu, m.xgm.mu (if non-nil), m.psg.mu (if non-nil), and m.ym.mu (if non-nil).
+// sampleMixedSynthsLocked advances XGM PCM (if attached), PSG, YM2612, CD-DA, and RF5C164 by one output sample.
+// Caller must hold m.renderMu and all attached synth mutexes via lockSynths.
 func (m *AudioMixer) sampleMixedSynthsLocked() (float32, float32) {
 	if m.xgm != nil {
 		m.xgm.stepPCMSampleLocked()
@@ -1304,7 +1393,17 @@ func (m *AudioMixer) sampleMixedSynthsLocked() (float32, float32) {
 		l, r := m.ym.stepStereoF32Locked()
 		ymL, ymR = float64(l), float64(r)
 	}
-	return softLimitAudio(psgVal + ymL), softLimitAudio(psgVal + ymR)
+	var cddaL, cddaR float64
+	if m.cdda != nil {
+		l, r := m.cdda.stepStereoF32Locked()
+		cddaL, cddaR = float64(l), float64(r)
+	}
+	var rfL, rfR float64
+	if m.rf5c164 != nil {
+		l, r := m.rf5c164.stepStereoF32Locked()
+		rfL, rfR = float64(l), float64(r)
+	}
+	return softLimitAudio(psgVal + ymL + cddaL + rfL), softLimitAudio(psgVal + ymR + cddaR + rfR)
 }
 
 func (m *AudioMixer) renderSliceLocked(dstF32 []float32, dstI16 []int16, start, count int) {

@@ -277,6 +277,9 @@ func (fb *funcBuilder) lowerAggregatePtr(expr ast.Expr) (*Value, *Type, error) {
 			}
 			return fb.lowerAggregatePtr(ex.Args[0])
 		}
+		if val, handled, err := fb.tryLowerRegIntrinsic(ex); handled {
+			return val, irT, err
+		}
 		vals, _, err := fb.lowerCallValues(ex)
 		if err != nil {
 			return nil, nil, err
@@ -1524,6 +1527,24 @@ func (fb *funcBuilder) tryLowerRegIntrinsic(call *ast.CallExpr) (*Value, bool, e
 		}
 		ptr := fb.loadStructField(addr, aggT, 0)
 		return fb.convertIfNeeded(ptr, U32Type), true, nil
+
+	case "MakeString":
+		if len(call.Args) != 2 {
+			return nil, true, fmt.Errorf("ir: reg.MakeString expects 2 arguments, got %d", len(call.Args))
+		}
+		ptrVal, err := fb.lowerExpr(call.Args[0])
+		if err != nil {
+			return nil, true, err
+		}
+		lenVal, err := fb.lowerExpr(call.Args[1])
+		if err != nil {
+			return nil, true, err
+		}
+		strT := fb.l.goTypeToIR(types.Typ[types.String])
+		_, strAddr := fb.allocTemp("__mkstr", strT)
+		fb.storeStructField(strAddr, strT, 0, fb.convertIfNeeded(ptrVal, strT.Fields[0].Type))
+		fb.storeStructField(strAddr, strT, 1, fb.convertIfNeeded(lenVal, strT.Fields[1].Type))
+		return strAddr, true, nil
 
 	case "EmitM68k":
 		if call.Ellipsis.IsValid() {

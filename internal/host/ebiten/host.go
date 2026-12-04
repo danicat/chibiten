@@ -15,6 +15,7 @@
 package ebiten
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -62,6 +63,11 @@ type XGMDriver interface {
 	SyncXGM(xgm *XGMPlayer)
 }
 
+// RF5C164Driver is an optional Driver extension for syncing Sega CD RF5C164 8-channel PCM state.
+type RF5C164Driver interface {
+	SyncRF5C164(rf *RF5C164Synth)
+}
+
 // VDPAttachDriver is an optional Driver extension invoked before the first Update
 // so single-pass FrameGame drivers can flush VDP commands during Update.
 type VDPAttachDriver interface {
@@ -105,11 +111,14 @@ func Run(d Driver) error {
 	xgm := NewXGMPlayer(psg, ym)
 	mixer := NewAudioMixer(psg, ym)
 	mixer.SetXGM(xgm)
+	SetActiveAudioMixer(mixer)
+	defer SetActiveAudioMixer(nil)
 	audioCtx := audio.NewContext(psgDefaultSR)
 	player, err := audioCtx.NewPlayerF32(mixer.StreamF32())
 	if err != nil {
-		return err
+		return fmt.Errorf("ebiten host: create audio player: %w", err)
 	}
+	defer player.PauseAndStopReading()
 	mixer.Prewarm(3)
 	player.SetBufferSize(80 * time.Millisecond)
 	player.Play()
@@ -257,6 +266,9 @@ func (h *hostGame) Update() error {
 	}
 	if xgmd, ok := h.driver.(XGMDriver); ok {
 		xgmd.SyncXGM(h.xgm)
+	}
+	if rfd, ok := h.driver.(RF5C164Driver); ok {
+		rfd.SyncRF5C164(h.mixer.RF5C164())
 	}
 	h.mixer.StepFrame()
 	return nil

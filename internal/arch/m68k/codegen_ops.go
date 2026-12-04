@@ -503,6 +503,9 @@ func (fc *funcCompiler) emitInstr(v *ir.Value) error {
 		return fc.em.MoveToSR(Imm(0x2000))
 
 	case ir.OpWaitVBlank:
+		if fc.cg.unit != nil && fc.cg.unit.Arch == ir.ArchSub68k {
+			return fmt.Errorf("m68k: OpWaitVBlank is not supported on Sega CD Sub-CPU (%s): 0x%08X is the RF5C164 PCM register base, not Mega Drive VBlank counter", fc.cg.unit.Arch, vblankCountAddr)
+		}
 		waitLbl := fc.em.NewLabel()
 		_ = fc.em.Move(SizeL, AbsL(vblankCountAddr), Dn(D0))
 		_ = fc.em.Bind(waitLbl)
@@ -1019,7 +1022,7 @@ func (fc *funcCompiler) canInlineMul32(v *ir.Value) bool {
 		}
 		if int32(u) < 0 {
 			neg := uint32(-int32(u))
-			if (neg&(neg-1)) == 0 {
+			if (neg & (neg - 1)) == 0 {
 				return true
 			}
 			if _, _, ok := nafMulPlan(neg, SizeL, 3); ok {

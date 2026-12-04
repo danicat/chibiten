@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package reg
 
@@ -105,4 +105,15 @@ func StringDataAddr(s string) uint32 {
 		return 0
 	}
 	return uint32(uintptr(unsafe.Pointer(unsafe.StringData(s))))
+}
+
+// MakeString constructs a string header {ptr: addr, len: length} on 68000 console
+// targets. On desktop/host builds, non-empty calls fail fast because raw 32-bit
+// hardware addresses are not valid Go pointers.
+func MakeString(addr, length uint32) string {
+	if length == 0 {
+		return ""
+	}
+	_ = addr
+	panic("internal/hal/reg: MakeString called without chibiten_md target")
 }

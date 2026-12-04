@@ -1,0 +1,180 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build !chibiten_md
+
+package audio_test
+
+import (
+	"encoding/binary"
+	"errors"
+	"testing"
+
+	"github.com/danicat/chibiten/audio"
+	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
+)
+
+func TestDesktopTrackLifecycleAndValidation(t *testing.T) {
+	audio.ResetTracks()
+	t.Cleanup(audio.ResetTracks)
+
+	if audio.CurrentTrack() != 0 || audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackStopped {
+		t.Fatalf("unexpected initial track state")
+	}
+
+	// Track 0, 1 (data track), and 100 are invalid unless explicitly registered.
+	for _, bad := range []uint16{0, 1, 100} {
+		if err := audio.PlayTrack(bad, false); !errors.Is(err, audio.ErrInvalidTrack) {
+			t.Fatalf("PlayTrack(%d) got %v, want ErrInvalidTrack", bad, err)
+		}
+	}
+
+	// Play track 2 with looping.
+	if err := audio.PlayTrack(2, true); err != nil {
+		t.Fatalf("PlayTrack(2, true) error: %v", err)
+	}
+	if audio.CurrentTrack() != 2 || !audio.IsTrackPlaying() || !audio.IsTrackLooping() {
+		t.Fatalf("expected track 2 playing+looping")
+	}
+
+	// Pause -> Resume -> Stop.
+	if err := audio.PauseTrack(); err != nil {
+		t.Fatalf("PauseTrack error: %v", err)
+	}
+	if audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackPaused || audio.CurrentTrack() != 2 {
+		t.Fatalf("expected track 2 paused")
+	}
+
+	if err := audio.ResumeTrack(); err != nil {
+		t.Fatalf("ResumeTrack error: %v", err)
+	}
+	if !audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackPlaying {
+		t.Fatalf("expected track 2 resumed")
+	}
+
+	if err := audio.StopTrack(); err != nil {
+		t.Fatalf("StopTrack error: %v", err)
+	}
+	if audio.CurrentTrack() != 0 || audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackStopped {
+		t.Fatalf("expected track stopped")
+	}
+}
+
+func TestDesktopRegisterTrackFile(t *testing.T) {
+	audio.ResetTracks()
+	t.Cleanup(audio.ResetTracks)
+
+	audio.RegisterTrackFile(3, "assets/bgm_stage1.wav")
+	path, ok := audio.RegisteredTrackFile(3)
+	if !ok || path != "assets/bgm_stage1.wav" {
+		t.Fatalf("RegisteredTrackFile(3) = (%q, %v)", path, ok)
+	}
+	if err := audio.PlayTrack(3, false); err != nil {
+		t.Fatalf("PlayTrack(3, false) error: %v", err)
+	}
+	if audio.CurrentTrack() != 3 || audio.IsTrackLooping() {
+		t.Fatalf("expected track 3 playing non-looping")
+	}
+
+	// Clearing registration removes entry.
+	audio.RegisterTrackFile(3, "")
+	if _, ok := audio.RegisteredTrackFile(3); ok {
+		t.Fatalf("expected track 3 registration cleared")
+	}
+}
+
+func makeConstantStereoWAV(sampleRate, frames int, val int16) []byte {
+	dataBytes := uint32(frames * 4)
+	buf := make([]byte, 44+dataBytes)
+	copy(buf[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(buf[4:8], 36+dataBytes)
+	copy(buf[8:12], "WAVE")
+	copy(buf[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(buf[16:20], 16)
+	binary.LittleEndian.PutUint16(buf[20:22], 1)
+	binary.LittleEndian.PutUint16(buf[22:24], 2)
+	binary.LittleEndian.PutUint32(buf[24:28], uint32(sampleRate))
+	binary.LittleEndian.PutUint32(buf[28:32], uint32(sampleRate*4))
+	binary.LittleEndian.PutUint16(buf[32:34], 4)
+	binary.LittleEndian.PutUint16(buf[34:36], 16)
+	copy(buf[36:40], "data")
+	binary.LittleEndian.PutUint32(buf[40:44], dataBytes)
+	for i := 0; i < frames; i++ {
+		off := 44 + i*4
+		binary.LittleEndian.PutUint16(buf[off:off+2], uint16(val))
+		binary.LittleEndian.PutUint16(buf[off+2:off+4], uint16(val))
+	}
+	return buf
+}
+
+func TestDesktopTrackFadeAndSingleLaserPolicy(t *testing.T) {
+	t.Setenv("CHIBITEN_UNRESTRICTED", "")
+	ebitenhost.ResetUnrestrictedDesktop()
+	t.Cleanup(ebitenhost.ResetUnrestrictedDesktop)
+	audio.ResetTracks()
+	t.Cleanup(audio.ResetTracks)
+
+	psg := ebitenhost.NewPSGSynth(44100)
+	ym := ebitenhost.NewYM2612Synth(44100)
+	mixer := ebitenhost.NewAudioMixer(psg, ym)
+	ebitenhost.SetActiveAudioMixer(mixer)
+	t.Cleanup(func() { ebitenhost.SetActiveAudioMixer(nil) })
+
+	audio.RegisterTrackWAV(4, makeConstantStereoWAV(44100, 1024, 16000))
+	if err := audio.PlayTrack(4, true); err != nil {
+		t.Fatalf("PlayTrack(4, true): %v", err)
+	}
+	if !mixer.CDDA().IsPlaying() {
+		t.Fatalf("expected active AudioMixer CDDAPlayer to be playing")
+	}
+
+	// FadeTrack updates mixer volume immediately when rate == 0.
+	if err := audio.FadeTrack(0x0200, 0); err != nil {
+		t.Fatalf("FadeTrack(0x0200, 0): %v", err)
+	}
+	if got := mixer.CDDA().Volume(); got != 0.5 {
+		t.Fatalf("CDDA volume = %f, want 0.5", got)
+	}
+
+	// Pause/Resume propagates to AudioMixer CDDAPlayer.
+	if err := audio.PauseTrack(); err != nil {
+		t.Fatalf("PauseTrack: %v", err)
+	}
+	if !mixer.CDDA().IsPaused() {
+		t.Fatalf("expected mixer CDDAPlayer paused")
+	}
+	if err := audio.ResumeTrack(); err != nil {
+		t.Fatalf("ResumeTrack: %v", err)
+	}
+	if !mixer.CDDA().IsPlaying() {
+		t.Fatalf("expected mixer CDDAPlayer resumed")
+	}
+
+	// Default honest single-laser policy: NotifyDiscAccess stops active CD-DA track.
+	audio.NotifyDiscAccess()
+	if audio.GetTrackState() != audio.TrackStopped || audio.CurrentTrack() != 0 || mixer.CDDA().IsPlaying() {
+		t.Fatalf("expected NotifyDiscAccess to stop CD-DA playback by default")
+	}
+
+	// CHIBITEN_UNRESTRICTED=1 bypasses single-laser CD-DA stop.
+	t.Setenv("CHIBITEN_UNRESTRICTED", "1")
+	ebitenhost.ResetUnrestrictedDesktop()
+	if err := audio.PlayTrack(4, true); err != nil {
+		t.Fatalf("PlayTrack(4, true) unrestricted: %v", err)
+	}
+	audio.NotifyDiscAccess()
+	if !audio.IsTrackPlaying() || audio.CurrentTrack() != 4 || !mixer.CDDA().IsPlaying() {
+		t.Fatalf("expected CHIBITEN_UNRESTRICTED=1 to bypass single-laser CD-DA stop")
+	}
+}

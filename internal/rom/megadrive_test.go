@@ -380,8 +380,8 @@ func TestMegaDriveErrorsAndExpansionStubs(t *testing.T) {
 		t.Fatalf("expected error for invalid SRAM bounds")
 	}
 
-	if _, err := BuildSegaCDISO(SegaCDConfig{Title: "TEST"}); !errors.Is(err, ErrTargetNotImplemented) {
-		t.Fatalf("expected ErrTargetNotImplemented from BuildSegaCDISO, got %v", err)
+	if iso, err := BuildSegaCDISO(SegaCDConfig{Title: "TEST"}); err != nil || len(iso) == 0 || len(iso)%ISOSectorSize != 0 {
+		t.Fatalf("expected valid Sega CD ISO from BuildSegaCDISO, got len=%d err=%v", len(iso), err)
 	}
 	if _, err := Build32XROM(S32XConfig{Title: "TEST"}); !errors.Is(err, ErrTargetNotImplemented) {
 		t.Fatalf("expected ErrTargetNotImplemented from Build32XROM, got %v", err)

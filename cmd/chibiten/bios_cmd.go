@@ -1,0 +1,112 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/danicat/chibiten/internal/compiler"
+	"github.com/danicat/chibiten/internal/rom"
+)
+
+func runBIOS(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("bios", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	outPath := fs.String("o", "chibiten_cd_bios.bin", "output path for the 128 KB clean-room universal Sega CD BIOS ROM")
+	minimal := fs.Bool("minimal", false, "emit minimal headless bootloader without the Chibiten BIOS UI")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	if fs.NArg() != 0 {
+		writeln(stderr, "chibiten bios: unexpected positional arguments (usage: chibiten bios [-o chibiten_cd_bios.bin] [-minimal])")
+		return 1
+	}
+
+	resolved := strings.TrimSpace(*outPath)
+	if resolved == "" {
+		writeln(stderr, "chibiten bios: output path must not be empty")
+		return 1
+	}
+
+	var (
+		bios []byte
+		err  error
+		desc = "clean-room universal Sega CD BIOS"
+	)
+	if !*minimal {
+		repoRoot, ok := findChibitenRepoRoot()
+		if !ok {
+			writeln(stderr, "chibiten bios: could not locate examples/cdbios in the chibiten repository (run from the chibiten repo or pass -minimal for the headless bootloader)")
+			return 1
+		}
+		res, buildErr := compiler.Build(compiler.BuildConfig{
+			Target: compiler.TargetMegaDrive,
+			Dir:    repoRoot,
+		}, "./examples/cdbios")
+		if buildErr != nil {
+			writef(stderr, "chibiten bios: compile examples/cdbios UI: %v\n", buildErr)
+			return 1
+		}
+		bios, err = rom.BuildCleanRoomSegaCDBIOSWithUI(res.CompiledUnit)
+		desc = "clean-room universal Sega CD BIOS with Chibiten UI"
+	} else {
+		bios, err = rom.BuildCleanRoomSegaCDBIOS()
+	}
+	if err != nil {
+		writef(stderr, "chibiten bios: %v\n", err)
+		return 1
+	}
+	if dir := filepath.Dir(resolved); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			writef(stderr, "chibiten bios: mkdir %q: %v\n", dir, err)
+			return 1
+		}
+	}
+	if err := os.WriteFile(resolved, bios, 0o644); err != nil {
+		writef(stderr, "chibiten bios: write %q: %v\n", resolved, err)
+		return 1
+	}
+	writef(stdout, "Wrote %s (%d bytes, %s)\n", resolved, len(bios), desc)
+	return 0
+}
+
+func findChibitenRepoRoot() (string, bool) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", false
+	}
+	for {
+		uiMain := filepath.Join(dir, "examples", "cdbios", "main.go")
+		goMod := filepath.Join(dir, "go.mod")
+		if _, err := os.Stat(uiMain); err == nil {
+			if _, err := os.Stat(goMod); err == nil {
+				return dir, true
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
