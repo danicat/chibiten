@@ -16,6 +16,16 @@
 
 package mcd
 
+import ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
+
+func activeRF5C164() *ebitenhost.RF5C164Synth {
+	m := ebitenhost.ActiveAudioMixer()
+	if m == nil {
+		return nil
+	}
+	return m.RF5C164()
+}
+
 // On host/desktop builds, raw Sega CD MMIO operations fail fast with ErrHardwareRequired
 // rather than silently faking hardware state. Pure-Go encoding/layout helpers live in helpers.go.
 
@@ -126,22 +136,59 @@ func WriteBURAM(offset uint16, wordRAMOffset uint32, src []byte) error {
 	return ErrHardwareRequired
 }
 
-// UploadPCM fails fast on host builds without Sega CD hardware.
+// UploadPCM writes sample bytes into the active desktop RF5C164Synth Wave RAM
+// when an AudioMixer is active, or fails fast with ErrHardwareRequired otherwise.
 func UploadPCM(pcmDestAddr uint16, wordRAMOffset uint32, src []byte) error {
-	_, _, _ = pcmDestAddr, wordRAMOffset, src
-	return ErrHardwareRequired
+	_ = wordRAMOffset
+	rf := activeRF5C164()
+	if rf == nil {
+		return ErrHardwareRequired
+	}
+	n := uint32(len(src))
+	if n == 0 || uint32(pcmDestAddr)+n > PCMWaveRAMTotalSize {
+		return ErrInvalidArg
+	}
+	if err := rf.WriteWaveRAM(pcmDestAddr, src); err != nil {
+		return ErrInvalidArg
+	}
+	return nil
 }
 
-// PlayPCM fails fast on host builds without Sega CD hardware.
+// PlayPCM configures and triggers one RF5C164 PCM channel (0..7) on the active
+// desktop RF5C164Synth, or fails fast with ErrHardwareRequired when inactive.
 func PlayPCM(ch PCMChannel) error {
-	_ = ch
-	return ErrHardwareRequired
+	rf := activeRF5C164()
+	if rf == nil {
+		return ErrHardwareRequired
+	}
+	if ch.Channel >= PCMChannelCount {
+		return ErrInvalidArg
+	}
+	rf.SetEnabled(true)
+	rf.SetChannel(ch.Channel, ebitenhost.RF5C164ChannelConfig{
+		ENV: ch.Env,
+		PAN: ch.Pan,
+		FD:  ch.FreqStep,
+		LS:  ch.LoopAddr,
+		ST:  ch.StartMSB,
+	})
+	rf.KeyOn(ch.Channel)
+	return nil
 }
 
-// StopPCM fails fast on host builds without Sega CD hardware.
+// StopPCM stops RF5C164 PCM channels matching channelMask (bit i = 1 stops ch i)
+// on the active desktop RF5C164Synth, or fails fast with ErrHardwareRequired when inactive.
 func StopPCM(channelMask uint8) error {
-	_ = channelMask
-	return ErrHardwareRequired
+	rf := activeRF5C164()
+	if rf == nil {
+		return ErrHardwareRequired
+	}
+	for i := uint8(0); i < PCMChannelCount; i++ {
+		if (channelMask & (1 << i)) != 0 {
+			rf.KeyOff(i)
+		}
+	}
+	return nil
 }
 
 // LoadPCMFromDisc fails fast on host builds without Sega CD hardware.

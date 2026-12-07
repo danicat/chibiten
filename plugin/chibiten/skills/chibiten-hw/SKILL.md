@@ -24,3 +24,4 @@ Use this skill **only** when a game explicitly requires direct Sega Mega Drive /
 - Never import `hw/md` or `hw/z80` from portable Tier-1 engine packages; `TestTier1BoundaryGuardrail` enforces this boundary.
 - Keep Z80 driver binaries under the 8 KB Z80 RAM stack boundary (`z80.InitialSP`).
 - Prefer Tier-1 `chibiten.Screen` and `chibiten/audio` for normal gameplay code; drop to `hw/md` only when direct register or bus control is needed.
+- For Sega CD hardware (`github.com/danicat/chibiten/hw/mcd`, Sub-CPU Gate Array/ISR rules, RF5C164 PCM, and Graphics ASIC), see the `chibiten-cd` skill.

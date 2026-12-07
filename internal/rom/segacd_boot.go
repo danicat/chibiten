@@ -102,6 +102,10 @@ const (
 	scdSubScratchDirLBA uint32 = 0x00007820 // 4-byte current root dir LBA
 	scdSubScratchDirRem uint32 = 0x00007824 // 2-byte remaining root dir sectors
 	scdSubPCMCDISShadow uint32 = 0x00007826 // 1-byte shadow of write-only RF5C164 CDIS ($FF0011)
+	scdSubDirCacheState uint32 = 0x00007827 // 1-byte ISO root dir cache state (0=cold, 1=dir0 cached, 2=pvd only)
+	scdSubDirCacheLBA   uint32 = 0x00007828 // 4-byte cached root dir start LBA
+	scdSubDirCacheSecs  uint32 = 0x0000782C // 2-byte cached root dir sector count
+	scdSubDirCacheBuf   uint32 = 0x00007840 // 2048-byte cached ISO root dir sector 0 ($7840..$803F)
 
 	// _CDBIOS function codes.
 	cdBIOSMSCStop     = 0x0002
@@ -118,9 +122,9 @@ const (
 	cdBIOSCDCAck      = 0x008D
 
 	// SegaCDSubExtendBase is the Sub-CPU PRG RAM address immediately after the
-	// built-in SP scratch buffers ($007000..$007827) where extendable -cd-sub
-	// Go code is linked.
-	SegaCDSubExtendBase uint32 = 0x00007840
+	// built-in SP scratch and ISO-9660 directory cache buffers ($007000..$00803F)
+	// where extendable -cd-sub Go code is linked.
+	SegaCDSubExtendBase uint32 = 0x00008080
 
 	// _BURAM function codes.
 	buramRead  = 0x0003
@@ -322,6 +326,8 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	// Shadow write-only RF5C164 CDIS register (0xFF = all 8 PCM channels off).
 	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdSubPCMCDISShadow))
 	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdSubPCMCDIS))
+	// Clear ISO-9660 root directory cache state on boot.
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubDirCacheState))
 	if hooks.BSSSize > 0 {
 		bssLoop := e.NewLabel()
 		_ = e.MoveA(m68k.SizeL, m68k.Imm(hooks.BSSBase), m68k.A1)
@@ -575,9 +581,16 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.BraW(lblFinish)
 
 	// 0x0021 FindFile (CMD1..6 = 12-byte NUL- or space-padded uppercase filename).
+	// Caches the PVD root directory metadata and (when root dir fits in 1 sector)
+	// the entire 2 KB root directory sector in Sub-CPU PRG RAM ($7840..$803F) so
+	// subsequent FindFile calls require 0 physical CD seeks.
 	_ = e.Bind(lblCmdFindFile)
 	lblFindNotFound := e.NewLabel()
+	lblFindCold := e.NewLabel()
+	lblFindMultiCached := e.NewLabel()
+	lblFindMultiCold := e.NewLabel()
 	lblFindSecLoop := e.NewLabel()
+	lblFindScanBuf := e.NewLabel()
 	lblFindNextSec := e.NewLabel()
 	lblFindRecLoop := e.NewLabel()
 	lblFindCmpLoop := e.NewLabel()
@@ -589,21 +602,53 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+6), m68k.AbsL(scdSubScratchName+4))
 	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+10), m68k.AbsL(scdSubScratchName+8))
 
-	// Read PVD (LBA 16, 1 sector) into scdSubScratchSector.
+	// Check ISO-9660 root directory cache state (0=cold, 1=single-sector cached, 2=multi-sector PVD cached).
+	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubDirCacheState), m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondEQ, lblFindCold)
+	_ = e.CmpI(m68k.SizeB, 1, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondNE, lblFindMultiCached)
+	// Fast path (0 CD reads): scan cached single-sector root directory at scdSubDirCacheBuf.
+	_ = e.Move(m68k.SizeW, m68k.Imm(1), m68k.AbsL(scdSubScratchDirRem))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubDirCacheBuf), m68k.A3)
+	_ = e.BraW(lblFindScanBuf)
+
+	// Multi-sector PVD-cached path (skips LBA 16 seek).
+	_ = e.Bind(lblFindMultiCached)
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubDirCacheLBA), m68k.AbsL(scdSubScratchDirLBA))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubDirCacheSecs), m68k.AbsL(scdSubScratchDirRem))
+	_ = e.BraS(lblFindSecLoop)
+
+	// Cold path: read PVD (LBA 16, 1 sector) into scdSubScratchSector once.
+	_ = e.Bind(lblFindCold)
 	_ = e.MoveQ(ISOPVDSector, m68k.D1)
 	_ = e.MoveQ(1, m68k.D2)
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A2)
 	_ = e.BsrW(lblReadSub)
 
 	// Extract Root Directory LBA (PVD+162 BE u32) and Root Directory Size (PVD+170 BE u32).
-	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubScratchSector+162), m68k.AbsL(scdSubScratchDirLBA))
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubScratchSector+162), m68k.Dn(m68k.D1))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.AbsL(scdSubDirCacheLBA))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.AbsL(scdSubScratchDirLBA))
 	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubScratchSector+170), m68k.Dn(m68k.D2))
 	_ = e.BccW(m68k.CondEQ, lblFindNotFound)
 	// Root directory sector count = (RootDirSize + 2047) >> 11.
 	_ = e.AddI(m68k.SizeL, ISOSectorSize-1, m68k.Dn(m68k.D2))
 	_ = e.LsrImm(m68k.SizeL, 8, m68k.D2)
 	_ = e.LsrImm(m68k.SizeL, 3, m68k.D2)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubDirCacheSecs))
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubScratchDirRem))
+	_ = e.CmpI(m68k.SizeW, 1, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondNE, lblFindMultiCold)
+	// Single-sector root dir: read into scdSubDirCacheBuf and mark state=1.
+	_ = e.MoveQ(1, m68k.D2)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubDirCacheBuf), m68k.A2)
+	_ = e.BsrW(lblReadSub)
+	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdSubDirCacheState))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubDirCacheBuf), m68k.A3)
+	_ = e.BraS(lblFindScanBuf)
+
+	_ = e.Bind(lblFindMultiCold)
+	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdSubDirCacheState))
 
 	// Scan all root directory sectors one sector at a time.
 	_ = e.Bind(lblFindSecLoop)
@@ -611,11 +656,13 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.MoveQ(1, m68k.D2)
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A2)
 	_ = e.BsrW(lblReadSub)
-
-	// Walk directory records in scdSubScratchSector.
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A3)
+
+	// Walk directory records in buffer pointed to by A3 (end pointer in A6).
+	_ = e.Bind(lblFindScanBuf)
+	_ = e.Lea(m68k.Disp(ISOSectorSize, m68k.A3), m68k.A6)
 	_ = e.Bind(lblFindRecLoop)
-	_ = e.CmpA(m68k.SizeL, m68k.Imm(scdSubScratchSector+ISOSectorSize), m68k.A3)
+	_ = e.CmpA(m68k.SizeL, m68k.An(m68k.A6), m68k.A3)
 	_ = e.BccW(m68k.CondHS, lblFindNextSec)
 	_ = e.MoveQ(0, m68k.D0)
 	_ = e.Move(m68k.SizeB, m68k.Ind(m68k.A3), m68k.Dn(m68k.D0))
@@ -831,9 +878,11 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 
 	// 0x0043 PCMLoadDisc (CMD1..2=LBA, CMD3=pcmDestAddr, CMD4=len):
 	// Streams directly from ISO-9660 -> Sub-CPU scratch sector ($7000) -> RF5C164 Wave RAM
-	// without touching Main-CPU Word RAM.
+	// in a SINGLE continuous ROMREADN stream (0 per-sector re-seeks!) without touching Word RAM.
 	_ = e.Bind(lblCmdPCMLoadDisc)
 	lblPCMDiscLoop := e.NewLabel()
+	lblPCMDiscWaitStat := e.NewLabel()
+	lblPCMDiscWaitRead := e.NewLabel()
 	lblPCMDiscChunkOK := e.NewLabel()
 	lblPCMDiscCopy := e.NewLabel()
 	lblPCMDiscSameBank := e.NewLabel()
@@ -843,12 +892,38 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D4)) // pcmDestAddr
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+8), m68k.Dn(m68k.D5)) // remaining len
 	_ = e.BccW(m68k.CondEQ, lblPCMDiscDone)
+	// Issue ONE continuous ROMREADN for totalSectors = (len + 2047) >> 11.
+	_ = e.MoveQ(0, m68k.D1)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D1))
+	_ = e.AddI(m68k.SizeL, ISOSectorSize-1, m68k.Dn(m68k.D1))
+	_ = e.LsrImm(m68k.SizeL, 8, m68k.D1)
+	_ = e.LsrImm(m68k.SizeL, 3, m68k.D1)
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD3|m68k.MaskD4|m68k.MaskD5, m68k.PreDec(m68k.SP))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D6), m68k.Disp(0, m68k.A0))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Disp(4, m68k.A0))
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSROMReadN), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD3|m68k.MaskD4|m68k.MaskD5)
 	_ = e.MoveQ(-1, m68k.D3) // cached Wave RAM bank = invalid
 	_ = e.Bind(lblPCMDiscLoop)
-	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D6), m68k.Dn(m68k.D1))
-	_ = e.MoveQ(1, m68k.D2)
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A2)
-	_ = e.BsrW(lblReadSub)
+	// Pull next contiguous sector from CDC into scdSubScratchSector without re-seeking.
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD3|m68k.MaskD4|m68k.MaskD5, m68k.PreDec(m68k.SP))
+	_ = e.Bind(lblPCMDiscWaitStat)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCStat), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblPCMDiscWaitStat)
+	_ = e.Bind(lblPCMDiscWaitRead)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblPCMDiscWaitRead)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A0)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchHeader), m68k.A1)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCTrn), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCAck), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD3|m68k.MaskD4|m68k.MaskD5)
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D2))
 	_ = e.CmpI(m68k.SizeW, ISOSectorSize, m68k.Dn(m68k.D2))
 	_ = e.BccS(m68k.CondLS, lblPCMDiscChunkOK)
@@ -876,7 +951,6 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.Ind(m68k.A1))
 	_ = e.AddQ(m68k.SizeW, 1, m68k.Dn(m68k.D4))
 	_ = e.DBcc(m68k.CondRA, m68k.D2, lblPCMDiscCopy)
-	_ = e.AddQ(m68k.SizeL, 1, m68k.Dn(m68k.D6))
 	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D5))
 	_ = e.BccW(m68k.CondNE, lblPCMDiscLoop)
 	_ = e.Bind(lblPCMDiscDone)

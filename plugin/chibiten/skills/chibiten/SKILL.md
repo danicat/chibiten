@@ -28,6 +28,7 @@ Chibiten compiles a single Go codebase two ways:
 | **`chibiten-art`** | Designing characters, generating sprite sheets, quantizing RGB333 palettes, baking 4bpp tiles, parallax backdrops, and multi-sprite VBlank DMA streaming. |
 | **`chibiten-sound`** | Composing YM2612 4-op FM + SN76489 PSG soundtracks, writing FM patches, stereo panning, LFO vibrato, pitch-swept SFX, and `.csb` Z80 sound banks. |
 | **`chibiten-hw`** | Opt-in Tier-2 Mega Drive hardware escape hatches (`github.com/danicat/chibiten/hw/md` and `github.com/danicat/chibiten/hw/z80`). |
+| **`chibiten-cd`** | Building Sega CD (Mega-CD) `.iso`/`.cue` games: 1M/1M vs 2M Word RAM, `disc.Arena` streaming, CD-DA, RF5C164 PCM, Graphics ASIC, `_BURAM`, and custom Sub-CPU Go code. |
 
 ---
 

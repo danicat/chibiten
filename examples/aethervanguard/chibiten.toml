@@ -1,0 +1,13 @@
+title = "AETHER VANGUARD"
+target = "segacd"
+region = "us"
+
+[segacd]
+layout = "2m"
+data_dir = "data"
+audio_tracks = [
+  "tracks/TRACK02.WAV",
+  "tracks/TRACK03.WAV",
+  "tracks/TRACK04.WAV",
+]
+sub_package = "github.com/danicat/chibiten/examples/aethervanguard/sub"

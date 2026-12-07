@@ -40,15 +40,30 @@ chibiten build \
   -o build/mygame.iso \
   .
 
-# Build and launch in the detected emulator (blastem, ares, mednafen, retroarch)
+# Build and launch in the detected emulator (ares recommended on macOS/arm64; BlastEm -D can hang on arm64 Sega CD)
 chibiten run -target segacd .
 
-# Generate a 128 KB clean-room universal Sega CD BIOS for local development
+# Generate a 128 KB clean-room Universal Sega CD BIOS (with BIOS UI, or -minimal for headless bootloader)
 chibiten bios -o build/chibiten_cd_bios.bin
+chibiten bios -minimal -o build/chibiten_cd_bios_min.bin
+
+# Run in BlastEm with auto-configured Universal BIOS (-cd-bios universal auto-configures BlastEm only)
+chibiten run -target segacd -cd-bios universal .
 
 # Run desktop build without console caps (opt-in PC/Steam release mode)
 CHIBITEN_UNRESTRICTED=1 chibiten run .
 ```
+
+### Universal BIOS and emulators
+
+- `chibiten bios` builds the 128 KB clean-room Universal BIOS with the Chibiten BIOS UI (run from the `chibiten` repo). Pass `-minimal` to emit the headless bootloader without the UI.
+- `-cd-bios universal` on `chibiten run` auto-configures **BlastEm only**. For `ares` or other emulators, generate the BIOS with `chibiten bios` and point the emulator at the generated file directly.
+- On macOS/arm64, **`ares` is recommended** for Sega CD testing because BlastEm `-D` can hang on arm64 Sega CD titles.
+
+### CD-DA audio staging (`-cd-audio`)
+
+- `chibiten build` strictly requires **44.1 kHz, 16-bit little-endian stereo PCM `.wav`** files for `-cd-audio` (or `audio` in `chibiten.toml`).
+- The builder strips the RIFF header, pads each track to 2352-byte Red Book frames, and emits companion `.bin` audio tracks referenced by the generated `.cue` sheet.
 
 ### Optional `chibiten.toml`
 
@@ -97,7 +112,7 @@ The opinionated high-performance path for Sega CD games.
 
 ### 2M Word RAM `MAIN.BIN` (`-cd-layout=2m`)
 The default fallback when Main-CPU code + data exceeds the ~63 KB WRAM budget.
-- `MAIN.BIN` links at `$200000` in 2M Word RAM. The linker reserves staging buffers at the top of Word RAM (`$23F800` for 2 KB CD sectors, `$23E000` for 8 KB Backup RAM) and leaves the remaining upper Word RAM available for `disc.Arena`.
+- `MAIN.BIN` links at `$200000` in 2M Word RAM. `disc.DefaultStageArenaCapacity` is **120 KB** (`$20000..$3DFFF` offset, `$220000..$23DFFF` on Main-CPU), keeping the top **8 KB** (`$3E000..$3FFFF` / `$23E000..$23FFFF`) reserved for `_BURAM` and single-sector CD staging (`$23F800`, 2 KB).
 - Handing Word RAM to Sub-CPU unmaps Main-CPU `.text`, so `SendIPCWithWordRAM` executes out of a WRAM trampoline that masks interrupts (`SR=$0700`) and holds Z80 `BUSREQ` until Sub-CPU returns Word RAM.
 - Restrict disc reads, Backup RAM commits, and ASIC renders to scene transitions or loading screens so gameplay never stalls.
 
@@ -138,14 +153,21 @@ Never copy whole tile banks, maps, or sprite sheets into Main WRAM (`64 KB`). St
 5. **Graphics ASIC column-major Dot-to-Cell output**:
    - The ASIC writes rendered pixels into Word RAM in VDP **column-major** 8x8 tile cell order (vertical strips of tiles), not row-major scanline order.
    - Set `VCell` to the output height in tiles and build your VDP nametable in matching column-major order so each ASIC render DMAs cleanly to VRAM. In 1M/1M mode, locate the output bank with `mcd.WordRAM1MCellImageAddr`.
+6. **Sub-CPU ISR and Gate Array concurrency**:
+   - **Mask interrupts (`SR=$0700`) around shared CDD/CDC state**: On Sub-CPU, Level 5 CDC interrupts preempt Level 4 CDD interrupts. Mask interrupts (`SR=$0700`) whenever updating shared CDD/CDC state or patching `$005F34`.
+   - **Clear `DMNA` (bit 1) on Main-CPU `$A12003` RMW**: When doing read-modify-write updates to `$A12003` (such as `mcd.SetPRGBank`), clear bit 1 (`DMNA`) before writing back so you do not trigger an unintended Word RAM handoff.
+   - **`mcd.SubReturnWordRAM()` mode behavior**: In `1M/1M` mode, `SubReturnWordRAM()` toggles `RET` to swap banks; in `2M` mode, it sets `RET=1` to hand Word RAM back to Main-CPU.
+7. **Backup RAM (`_BURAM`) save names and capacity**:
+   - Save names are exact **11-byte keys**. Preserve raw `0x00` padding bytes and never normalize them to spaces (`0x20`), or `_BURAM` lookups will miss existing saves.
+   - Internal Backup RAM holds **10 directory slots** and **125 usable 64-byte blocks**.
 
 ---
 
 ## 6. Custom Sub-CPU Go code, 3-axis build tags, and `target.Has*`
 
-### Custom Sub-CPU packages (`-cd-sub` vs `-cd-sub-raw`)
-- **Extend by default (`-cd-sub ./subpkg`)**: Keeps Chibiten's built-in SP IPC dispatcher alive (`disc`, `audio` CD-DA + fader, `sram`, RF5C164 PCM, Graphics ASIC) and routes custom command IDs (`0x8000+`) plus a Sub-CPU tick hook to your Go package. Use this unless you have a reason to replace the OS layer.
-- **Bare-metal takeover (`-cd-sub-raw ./subpkg`)**: Compiles your Go `package main` as the entire `$006000` System Program. You own the Gate Array `COMM` loop, `_CDBIOS`, `_BURAM`, and RF5C164 directly.
+### Custom Sub-CPU packages (`-cd-sub` and `-cd-sub-raw`)
+- **Extend by default (`-cd-sub ./subpkg`)**: Keeps Chibiten's built-in SP IPC dispatcher alive (`disc`, `audio` CD-DA + fader, `sram`, RF5C164 PCM, Graphics ASIC). Routes custom command IDs (`0x8000+`) to `main.HandleCommand` and idle ticks to `main.Tick`. Both hooks must use the exact `func()` signature (`func HandleCommand()`, `func Tick()`). Use this unless you need to replace the OS layer.
+- **Bare-metal takeover (`-cd-sub ./subpkg -cd-sub-raw`)**: `-cd-sub-raw` is a boolean flag combined with `-cd-sub ./subpkg` (not `-cd-sub-raw ./subpkg`). Compiles your Go `package main` as the entire `$006000` System Program, leaving you in direct control of the Gate Array `COMM` loop, `_CDBIOS`, `_BURAM`, and RF5C164.
 
 ### 3-axis build tags
 Chibiten passes orthogonal 3-axis build tags so shared packages never mix host and coprocessor code:

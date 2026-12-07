@@ -23,10 +23,10 @@ func (e TrackError) Error() string {
 }
 
 // Sentinel errors returned by portable streamed / CD-DA track playback.
-var (
-	ErrTrackNotSupported error = TrackError("audio: streamed/CD-DA tracks are not supported on this target")
-	ErrInvalidTrack      error = TrackError("audio: invalid track number (expected 2..99 or registered desktop track)")
-	ErrTrackFailed       error = TrackError("audio: track playback command failed")
+const (
+	ErrTrackNotSupported TrackError = "audio: streamed/CD-DA tracks are not supported on this target"
+	ErrInvalidTrack      TrackError = "audio: invalid track number (expected 2..99 or registered desktop track)"
+	ErrTrackFailed       TrackError = "audio: track playback command failed"
 )
 
 // TrackState reports the lifecycle state of the active streamed / CD-DA track.

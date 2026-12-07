@@ -177,3 +177,7 @@ sfx "transform" {
 ## 7. Low-level `chibiten/audio` fallback (prototypes only)
 
 Only use direct `audio.SetFMPatch` / `audio.FMNoteOn` / `audio.SetPSGTone` for minimal single-sound recipes (`examples/recipes/audio_sfx`) or procedural experiments. For full games, always use `.cmml` + `audio/csb`.
+
+## 8. Sega CD audio (CD-DA and RF5C164 PCM)
+
+On Sega CD targets, you can pair `.csb` (YM2612 + PSG on Z80) with Red Book CD-DA streaming tracks (`audio.PlayTrack`, staged from 44.1 kHz 16-bit LE stereo `.wav` via `-cd-audio`) and 8-channel RF5C164 PCM (`mcd.LoadPCMFromDisc`). See the `chibiten-cd` skill for single-laser playback rules, RF5C164 sign-magnitude/sentinel quirks, and Z80 `BUSREQ` safety during Word RAM swaps.

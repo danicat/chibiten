@@ -18,7 +18,6 @@ package mdtest
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -26,7 +25,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -106,12 +104,23 @@ func VerifyBlastEmSegaCD(t *testing.T, cuePath string, minVBlanks int) *SegaCDBl
 		_ = cmd.Wait()
 	}()
 
-	rd := bufio.NewReader(stdout)
+	packets := make(chan rspResult, 8)
+	go readRSPLoop(bufio.NewReader(stdout), packets)
 	send := func(pkt string, timeout time.Duration) (string, error) {
 		if _, err := io.WriteString(stdin, rspPacket(pkt)); err != nil {
 			return "", err
 		}
-		return readRSPPacket(rd, timeout)
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case r, ok := <-packets:
+			if !ok {
+				return "", io.EOF
+			}
+			return r.s, r.err
+		case <-timer.C:
+			return "", fmt.Errorf("RSP timeout after %v", timeout)
+		}
 	}
 	readU32 := func(addr uint32) (uint32, error) {
 		rep, err := send(fmt.Sprintf("m%x,4", addr), 5*time.Second)
@@ -241,21 +250,4 @@ func BuildSegaCD(t *testing.T, pkgDir string, dataDir string) *SegaCDBuildResult
 		MainBinSize: res.MainBinSize,
 		WordRAMUsed: res.WordRAMUsed,
 	}
-}
-
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }

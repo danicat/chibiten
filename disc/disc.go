@@ -23,15 +23,15 @@ func (e StaticError) Error() string {
 }
 
 // Sentinel errors returned by portable disc operations.
-var (
-	ErrNotFound       error = StaticError("disc: file not found")
-	ErrBufferTooSmall error = StaticError("disc: destination buffer too small")
-	ErrNotSupported   error = StaticError("disc: disc access is not supported on this target")
-	ErrNotConfigured  error = StaticError("disc: desktop root directory or filesystem not configured")
-	ErrReadFailed     error = StaticError("disc: file read failed")
-	ErrArenaFull      error = StaticError("disc: arena capacity exceeded")
-	ErrInvalidName    error = StaticError("disc: invalid ISO-9660 8.3 root filename")
-	ErrStaleArenaView error = StaticError("disc: arena view invalidated by Reset")
+const (
+	ErrNotFound       StaticError = "disc: file not found"
+	ErrBufferTooSmall StaticError = "disc: destination buffer too small"
+	ErrNotSupported   StaticError = "disc: disc access is not supported on this target"
+	ErrNotConfigured  StaticError = "disc: desktop root directory or filesystem not configured"
+	ErrReadFailed     StaticError = "disc: file read failed"
+	ErrArenaFull      StaticError = "disc: arena capacity exceeded"
+	ErrInvalidName    StaticError = "disc: invalid ISO-9660 8.3 root filename"
+	ErrStaleArenaView StaticError = "disc: arena view invalidated by Reset"
 )
 
 // IsValidISO83Name reports whether name is a valid root-only ISO-9660 8.3

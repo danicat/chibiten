@@ -55,6 +55,24 @@ func EncodeASICTraceIdentity(dst []byte, offset uint32, lines uint16, startX, st
 	return halmcd.EncodeASICTraceIdentity(dst, offset, lines, startX, startY)
 }
 
+// EncodeASICTraceAffine writes lines 8-byte big-endian ASIC trace entries for 2D affine rotation
+// and scaling around (centerX, centerY) using a 256-entry ROM sin/cos LUT.
+func EncodeASICTraceAffine(dst []byte, offset uint32, lines uint16, centerX, centerY int16, scaleX, scaleY uint16, angle uint8) error {
+	return halmcd.EncodeASICTraceAffine(dst, offset, lines, centerX, centerY, scaleX, scaleY, angle)
+}
+
+// EncodeASICTracePerspective writes lines 8-byte big-endian ASIC trace entries for a
+// Silpheed/Mode-7 perspective floor (near-to-far Z scaling per scanline).
+func EncodeASICTracePerspective(dst []byte, offset uint32, lines uint16, camX, camY int16, camZ, scrollY uint16) error {
+	return halmcd.EncodeASICTracePerspective(dst, offset, lines, camX, camY, camZ, scrollY)
+}
+
+// BuildASICColumnNametable populates a row-major VDP nametable slice of cols*rows entries
+// mapping to the Sega CD ASIC's column-major dot-to-cell output order.
+func BuildASICColumnNametable(dst []uint16, cols, rows uint16, baseTile uint16, palette uint8, priority bool) error {
+	return halmcd.BuildASICColumnNametable(dst, cols, rows, baseTile, palette, priority)
+}
+
 // BuildASICIPCCommand packs params into a CmdASICRender IPCCommand packet.
 func BuildASICIPCCommand(params ASICParams) IPCCommand { return halmcd.BuildASICIPCCommand(params) }
 
