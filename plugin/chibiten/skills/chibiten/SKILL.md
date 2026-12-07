@@ -10,7 +10,7 @@ metadata:
   category: game-dev
   tags: "chibiten, megadrive, genesis, go, retro, 68000, vdp, ebitengine"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.1.0"
+  version: "0.1.2"
 ---
 
 # Chibiten: Programming Strict Hardware Go for Desktop and Sega Mega Drive
@@ -96,10 +96,15 @@ Chibiten compiles Go to bare-metal MC68000 with **zero garbage collector and zer
 
 1. **No heap allocations**: Never call `make`, `append`, `new`, or use `map` in game code. Use fixed-size `[N]T` arrays in package-level globals or bounded structs.
 2. **No floating-point math in gameplay**: Use `github.com/danicat/chibiten/fixed` (`Q16_16` / `Q8_8`) or integer subpixels (`x << 4`) instead of `float32`/`float64`.
-3. **ROM-resident data**: Store baked tile banks, maps, strings, and music sequences as `string` constants or `//chibiten:rodata` variables so they stay in ROM instead of burning `64 KB` WRAM.
+3. **ROM-resident data and separate runtime helpers**: Store baked tile banks, maps, strings, DMA offset tables, and music sequences as `string` constants or `//chibiten:rodata` variables so they stay in ROM instead of burning `64 KB` WRAM. Keep runtime draw functions in hand-written files (for example, `art_draw.go`) separate from baker-generated ROM data files, and index animation frames through `//chibiten:rodata` byte-offset tables rather than `frameIdx * frameBytes` to avoid 68000 `MULU.W` instructions and keep `.data` WRAM near zero.
 4. **No goroutines or closures in the frame loop**: Never spawn goroutines or capture closures inside `Update`, `Draw`, or `Step`.
 5. **Pass package-level functions, never method values, as callbacks**: On the 68K backend, passing a bound method value (such as `g.tileAttr`) to a higher-order helper like `physics.ResolveChunkBody` can hang on hardware. Always pass a plain package-level function (`tileAttr`) instead.
-6. **Keep frame-loop state flat and deterministic**: Avoid reflection, `fmt`, `strings`, or dynamic interfaces in runtime code.
+6. **Keep frame-loop state flat and deterministic**: Avoid reflection, `fmt`, `strings`, or dynamic interfaces in runtime code. Go's integer `min` and `max` builtins (`int8`/`uint8`/`int16`/`uint16`/`int32`/`uint32`) lower natively on 68K and are safe in hot loops.
+7. **Design for zero cross-call inlining on 68000**: The 68K compiler does not inline across function calls. Pre-cull off-screen or inactive sprites and enemies *before* calling per-entity helpers with large argument lists, and defer spatial cache rebuilds off `streamed == true` tile-column streaming frames so column writes and entity scans never stack on the same frame.
+8. **Maintain VDP and deferred-DMA invariants**:
+   - When sprite DMA is staggered across even/odd frames or deferred during column streaming, emit hardware SAT dimensions from the **currently resident VRAM cache key** (such as `lastHeroKey`), not the logical gameplay form, so form swaps never render mismatched tiles for a frame.
+   - Cap wide horizontal sprite strips (beams, waves, laser bars) well below the VDP's `20` sprites / `320 px` per-scanline ceiling.
+   - Any menu that expands `scr.DockWindowTop(...)` (such as a Pause menu) must explicitly restore the HUD row height on *every* exit path, including stage restarts.
 
 ---
 
@@ -134,7 +139,7 @@ Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/z80`) whe
 - **Sprites & Tilemaps (`chibiten/sprite`, `chibiten/tilemap`)**: Metasprites, animation clips, scrolling planes, and chunked `32x24` maps.
 - **UI (`chibiten/ui`)**: Bitmap fonts, HUD bars, 9-slice boxes, and dialog text boxes.
 - **Fixed-Point Math (`chibiten/fixed`)**: `Q16_16`, `Q8_8`, and integer sine/cosine lookup tables.
-- **SaveRAM (`chibiten/sram`)**: `SlotStore` for checksummed, versioned battery-backed saves.
+- **SaveRAM (`chibiten/sram`)**: `SlotStore` for checksummed, versioned battery-backed saves. When `BackupBase != 0`, `Load` automatically recovers from the backup slot on primary corruption and self-heals the primary slot.
 - **Compression (`chibiten/compress`)**: Zero-heap `ZX0UnpackString` (LZ77) and `UFTCUnpackString` (4x4 block random access) ROM decompression intrinsics.
 
 ---
@@ -143,15 +148,15 @@ Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/z80`) whe
 
 Verify every game on both desktop and real emulated Mega Drive hardware:
 
-1. **Deterministic headless tests**: Drive the game with `chibiten.NewHeadlessHost(&game)` and `host.Step(p0, p1)` to test gameplay loops, pause, state transitions, and screenshot captures under `go test -v -race`.
-2. **Static compliance check**: Run `chibiten check -profile .` to verify Strict Hardware Go rules and estimate WRAM + stack bytes.
-3. **ROM build & real gameplay BlastEm 60 FPS verification**: Compile with `chibiten build` and test in BlastEm under **real gameplay stress** (as in `examples/chibitenshi/chibitenshi_test.go`): inject real controller inputs (Start, continuous scrolling, jumping, transforming, multiple active DMA actors, Z80 music + SFX), assert actual gameplay progress (`camX`, collectibles, active actors), and inspect VDP `VCounter` (`0xC00008`) to verify VBlank headroom. Never treat a stationary title-screen-only FPS check as proof that gameplay runs smoothly.
+1. **Deterministic headless tests**: Drive the game with `chibiten.NewHeadlessHost(&game)` and `host.Step(p0, p1)` to test gameplay loops, pause, state transitions, and screenshot captures under `go test -v -race`. Assert `host.VDP.ScanlineOverflowCount == 0` during sprite-heavy combat/beams and `host.VDP.WinYCells` on Pause/HUD window transitions.
+2. **Static compliance check**: Run `chibiten check -profile .` to verify Strict Hardware Go rules and estimate WRAM, stack, and ROM `.rodata` (including referenced `const string` assets).
+3. **ROM build & real gameplay BlastEm 60 FPS verification**: Compile with `chibiten build` and test in BlastEm under **real gameplay stress** (as in `examples/chibitenshi/blastem_test.go`): use `mdtest.StartBlastEm` (which isolates `XDG_DATA_HOME`, enforces packet timeouts, returns `mdtest.ErrBlastEmNotFound`, and cleanly kills hung emulators) and `BuildResult.GlobalFieldOffset` (supports nested struct paths such as `"boss.active"`). Inject real controller inputs (Start, continuous scrolling, jumping, transforming, active boss DMA stress, Z80 music + SFX), assert actual gameplay progress (`camX`, collectibles, active actors), and inspect VDP `VCounter` (`0xC00008`) to verify VBlank headroom. Never treat a stationary title-screen-only FPS check as proof that gameplay runs smoothly.
 
 ---
 
 ## 6. Reference examples in this repository
 
-- [`examples/chibitenshi`](../../../examples/chibitenshi): Showcase platformer using multi-hardware-sprite `QueueTileDMA` streaming (`56x56` and `40x32` characters), animated flowing water, per-row parallax, 3-row Window HUD, `scene.Director` CRAM fades, `physics`, and a full 6-FM + 4-PSG soundtrack.
+- [`examples/chibitenshi`](../../../examples/chibitenshi): Showcase 5-stage platformer with 3 bosses, 4 upgrades, `64x64` / `56x48` 6-to-8 frame `QueueTileDMA` streaming, ROM-backed `tilemap.Map` + `Scroller`, animated water, per-row parallax, 3-row Window HUD / 11-row Pause Menu, `scene.Director` CRAM fades, self-healing `sram.SlotStore`, and a multi-track 10-channel Z80 `.cmml`/`.csb` soundtrack.
 - [`examples/starblade`](../../../examples/starblade): Horizontal arcade shoot-'em-up (3-layer parallax, `actor.Pool`, `fixed`, `audio`, `sram`).
 - [`examples/relicrun`](../../../examples/relicrun): Side-scrolling action-platformer (`tilemap`, `physics` slopes & one-way platforms, `ui`, `sprite`, `scene`).
 - [`examples/ebiten_starter`](../../../examples/ebiten_starter): Standard `github.com/hajimehoshi/ebiten/v2` compatibility starter that compiles to a Mega Drive ROM.

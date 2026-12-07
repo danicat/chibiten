@@ -19,8 +19,10 @@ package mdtest
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -30,8 +32,35 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"time"
 )
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type rspResult struct {
+	s   string
+	err error
+}
+
+// ErrBlastEmNotFound is returned when the blastem executable is not on PATH.
+var ErrBlastEmNotFound = errors.New("blastem not found on PATH")
 
 // BlastEmPerf reports steady-state 68000 VBlank timing measured in BlastEm.
 type BlastEmPerf struct {
@@ -39,6 +68,195 @@ type BlastEmPerf struct {
 	VBlanks    uint32
 	SlowFrames int
 	SteadyFPS  float64
+}
+
+// BlastEmSession manages a headless BlastEm GDB-RSP debugging session with
+// timeout protection, isolated SRAM storage, stderr capture, and forced kill fallback.
+type BlastEmSession struct {
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	packets chan rspResult
+	stderr  lockedBuffer
+	tempDir string
+	timeout time.Duration
+	closed  bool
+}
+
+// StartBlastEm launches romPath under BlastEm's headless GDB-RSP debugger (-b maxFrames -D).
+// It isolates XDG_DATA_HOME in a temporary directory so host BlastEm SRAM is never touched.
+func StartBlastEm(ctx context.Context, romPath string, maxFrames int) (*BlastEmSession, error) {
+	blastemPath, err := exec.LookPath("blastem")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBlastEmNotFound, err)
+	}
+	tmpDir, err := os.MkdirTemp("", "chibiten-blastem-*")
+	if err != nil {
+		return nil, fmt.Errorf("create blastem temp dir: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, blastemPath, "-b", strconv.Itoa(maxFrames), "-D", romPath)
+	cmd.Env = append(os.Environ(), "SDL_VIDEODRIVER=dummy", "XDG_DATA_HOME="+tmpDir)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, err
+	}
+	sess := &BlastEmSession{
+		cmd:     cmd,
+		stdin:   stdin,
+		packets: make(chan rspResult, 8),
+		tempDir: tmpDir,
+		timeout: 8 * time.Second,
+	}
+	cmd.Stderr = &sess.stderr
+	if err := cmd.Start(); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, fmt.Errorf("start blastem: %w", err)
+	}
+	go readRSPLoop(bufio.NewReader(stdout), sess.packets)
+	return sess, nil
+}
+
+// Stderr returns captured BlastEm stderr output for diagnostics.
+func (s *BlastEmSession) Stderr() string {
+	return s.stderr.String()
+}
+
+// Close gracefully terminates BlastEm via RSP kill, falling back to Process.Kill on timeout.
+func (s *BlastEmSession) Close() error {
+	if s == nil || s.closed {
+		return nil
+	}
+	s.closed = true
+	_, _ = io.WriteString(s.stdin, rspPacket("k"))
+	_ = s.stdin.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- s.cmd.Wait() }()
+	var waitErr error
+	select {
+	case waitErr = <-done:
+	case <-time.After(2 * time.Second):
+		if s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+		waitErr = <-done
+	}
+	_ = os.RemoveAll(s.tempDir)
+	return waitErr
+}
+
+// Send transmits an RSP packet and waits up to s.timeout for the reply payload.
+func (s *BlastEmSession) Send(pkt string) (string, error) {
+	if _, err := io.WriteString(s.stdin, rspPacket(pkt)); err != nil {
+		return "", fmt.Errorf("send RSP %q: %w (stderr=%s)", pkt, err, s.stderr.String())
+	}
+	timer := time.NewTimer(s.timeout)
+	defer timer.Stop()
+	select {
+	case r, ok := <-s.packets:
+		if !ok {
+			return "", fmt.Errorf("read RSP %q: %w (stderr=%s)", pkt, io.EOF, s.stderr.String())
+		}
+		if r.err != nil {
+			return "", fmt.Errorf("read RSP %q: %w (stderr=%s)", pkt, r.err, s.stderr.String())
+		}
+		return r.s, nil
+	case <-timer.C:
+		return "", fmt.Errorf("read RSP %q: RSP timeout after %v (stderr=%s)", pkt, s.timeout, s.stderr.String())
+	}
+}
+
+// SetBreakpoint installs a 2-byte software breakpoint at pc and asserts "OK".
+func (s *BlastEmSession) SetBreakpoint(pc uint32) error {
+	rep, err := s.Send(fmt.Sprintf("Z0,%x,2", pc))
+	if err != nil {
+		return err
+	}
+	if rep != "OK" {
+		return fmt.Errorf("set breakpoint 0x%x: expected OK, got %q", pc, rep)
+	}
+	return nil
+}
+
+// Continue resumes 68000 execution until the next breakpoint or stop packet.
+func (s *BlastEmSession) Continue() (string, error) {
+	return s.Send("c")
+}
+
+// ReadBytes reads n bytes from 68000 address addr with strict hex-length validation.
+func (s *BlastEmSession) ReadBytes(addr uint32, n int) ([]byte, error) {
+	rep, err := s.Send(fmt.Sprintf("m%x,%x", addr, n))
+	if err != nil {
+		return nil, err
+	}
+	b, err := hex.DecodeString(rep)
+	if err != nil || len(b) != n {
+		return nil, fmt.Errorf("readBytes(0x%x, %d): got %q (err=%v)", addr, n, rep, err)
+	}
+	return b, nil
+}
+
+// ReadU32 reads a big-endian uint32 from addr.
+func (s *BlastEmSession) ReadU32(addr uint32) (uint32, error) {
+	b, err := s.ReadBytes(addr, 4)
+	if err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint32(b), nil
+}
+
+// ReadU16 reads a big-endian uint16 from addr.
+func (s *BlastEmSession) ReadU16(addr uint32) (uint16, error) {
+	b, err := s.ReadBytes(addr, 2)
+	if err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint16(b), nil
+}
+
+// ReadU8 reads a single byte from addr.
+func (s *BlastEmSession) ReadU8(addr uint32) (uint8, error) {
+	b, err := s.ReadBytes(addr, 1)
+	if err != nil {
+		return 0, err
+	}
+	return b[0], nil
+}
+
+// WriteMem writes raw bytes to addr and verifies BlastEm replies "OK".
+func (s *BlastEmSession) WriteMem(addr uint32, data []byte) error {
+	rep, err := s.Send(fmt.Sprintf("M%x,%x:%s", addr, len(data), hex.EncodeToString(data)))
+	if err != nil {
+		return err
+	}
+	if rep != "OK" {
+		return fmt.Errorf("writeMem(0x%x, %d B): expected OK, got %q", addr, len(data), rep)
+	}
+	return nil
+}
+
+// WriteU8 writes one byte to addr.
+func (s *BlastEmSession) WriteU8(addr uint32, v uint8) error {
+	return s.WriteMem(addr, []byte{v})
+}
+
+// WriteU16 writes a big-endian uint16 to addr.
+func (s *BlastEmSession) WriteU16(addr uint32, v uint16) error {
+	var buf [2]byte
+	binary.BigEndian.PutUint16(buf[:], v)
+	return s.WriteMem(addr, buf[:])
+}
+
+// WriteU32 writes a big-endian uint32 to addr.
+func (s *BlastEmSession) WriteU32(addr uint32, v uint32) error {
+	var buf [4]byte
+	binary.BigEndian.PutUint32(buf[:], v)
+	return s.WriteMem(addr, buf[:])
 }
 
 func rspPacket(payload string) string {
@@ -49,44 +267,51 @@ func rspPacket(payload string) string {
 	return fmt.Sprintf("$%s#%02x", payload, sum)
 }
 
-func readRSPPacket(rd *bufio.Reader, timeout time.Duration) (string, error) {
-	type res struct {
-		s   string
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
+func readRSPLoop(rd *bufio.Reader, out chan<- rspResult) {
+	defer close(out)
+	for {
+		b, err := rd.ReadByte()
+		if err != nil {
+			out <- rspResult{"", err}
+			return
+		}
+		if b != '$' {
+			continue
+		}
+		var buf bytes.Buffer
+		var sum byte
 		for {
-			b, err := rd.ReadByte()
+			c, err := rd.ReadByte()
 			if err != nil {
-				ch <- res{"", err}
+				out <- rspResult{"", err}
 				return
 			}
-			if b != '$' {
-				continue
-			}
-			var buf bytes.Buffer
-			for {
-				c, err := rd.ReadByte()
+			if c == '#' {
+				h1, err := rd.ReadByte()
 				if err != nil {
-					ch <- res{"", err}
+					out <- rspResult{"", err}
 					return
 				}
-				if c == '#' {
-					_, _ = rd.ReadByte()
-					_, _ = rd.ReadByte()
-					ch <- res{buf.String(), nil}
+				h2, err := rd.ReadByte()
+				if err != nil {
+					out <- rspResult{"", err}
 					return
 				}
-				buf.WriteByte(c)
+				var got [1]byte
+				if _, err := hex.Decode(got[:], []byte{h1, h2}); err != nil {
+					out <- rspResult{"", fmt.Errorf("invalid RSP checksum %q%q: %w", h1, h2, err)}
+					return
+				}
+				if got[0] != sum {
+					out <- rspResult{"", fmt.Errorf("RSP checksum mismatch: got %02x, want %02x", got[0], sum)}
+					return
+				}
+				out <- rspResult{buf.String(), nil}
+				break
 			}
+			sum += c
+			buf.WriteByte(c)
 		}
-	}()
-	select {
-	case r := <-ch:
-		return r.s, r.err
-	case <-time.After(timeout):
-		return "", fmt.Errorf("RSP timeout after %v", timeout)
 	}
 }
 
@@ -107,67 +332,36 @@ func (r *BuildResult) CodeBase() (uint32, error) {
 // updatePC for warmupFrames + steadyFrames iterations, and verifies the 68000
 // frame loop maintains steady 60 FPS against the VBlank counter at 0xFF0000.
 func VerifyBlastEm60FPS(romPath string, updatePC uint32, warmupFrames, steadyFrames int) (*BlastEmPerf, error) {
-	blastemPath, err := exec.LookPath("blastem")
-	if err != nil {
-		return nil, fmt.Errorf("blastem not found on PATH: %w", err)
-	}
-	cmd := exec.Command(blastemPath, "-b", "400", "-D", romPath)
-	stdin, err := cmd.StdinPipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	sess, err := StartBlastEm(ctx, romPath, 400)
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
+	defer func() { _ = sess.Close() }()
+
+	if err := sess.SetBreakpoint(updatePC); err != nil {
 		return nil, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start blastem: %w", err)
-	}
-	defer func() {
-		_, _ = io.WriteString(stdin, rspPacket("k"))
-		_ = stdin.Close()
-		_ = cmd.Wait()
-	}()
-
-	rd := bufio.NewReader(stdout)
-	send := func(pkt string) (string, error) {
-		if _, err := io.WriteString(stdin, rspPacket(pkt)); err != nil {
-			return "", err
-		}
-		return readRSPPacket(rd, 8*time.Second)
-	}
-	readU32 := func(addr uint32) (uint32, error) {
-		rep, err := send(fmt.Sprintf("m%x,4", addr))
-		if err != nil {
-			return 0, err
-		}
-		b, err := hex.DecodeString(rep)
-		if err != nil || len(b) != 4 {
-			return 0, fmt.Errorf("readU32(0x%x): got %q", addr, rep)
-		}
-		return binary.BigEndian.Uint32(b), nil
-	}
-
-	if rep, err := send(fmt.Sprintf("Z0,%x,2", updatePC)); err != nil || rep != "OK" {
-		return nil, fmt.Errorf("set breakpoint 0x%x: rep=%q err=%v", updatePC, rep, err)
 	}
 
 	total := warmupFrames + steadyFrames
 	var prevVbl, steadyVbl uint32
 	slow := 0
-	for f := 0; f < total; f++ {
-		if _, err := send("c"); err != nil {
-			return nil, fmt.Errorf("continue frame %d: %w (stderr=%s)", f, err, stderr.String())
+	for f := range total {
+		if _, err := sess.Continue(); err != nil {
+			return nil, fmt.Errorf("continue frame %d: %w", f, err)
 		}
-		vbl, err := readU32(0xFF0000)
+		vbl, err := sess.ReadU32(0xFF0000)
 		if err != nil {
 			return nil, err
 		}
 		if f >= warmupFrames {
 			if f > warmupFrames {
 				dv := vbl - prevVbl
+				if dv == 0 {
+					return nil, fmt.Errorf("VBlank counter stalled at frame %d (vbl=%d)", f, vbl)
+				}
 				steadyVbl += dv
 				if dv > 1 {
 					slow++
@@ -177,10 +371,10 @@ func VerifyBlastEm60FPS(romPath string, updatePC uint32, warmupFrames, steadyFra
 		}
 	}
 	measuredFrames := steadyFrames - 1
-	fps := 0.0
-	if steadyVbl > 0 {
-		fps = 60.0 * float64(measuredFrames) / float64(steadyVbl)
+	if steadyVbl == 0 {
+		return nil, fmt.Errorf("VBlank counter did not advance across %d measured frames", measuredFrames)
 	}
+	fps := 60.0 * float64(measuredFrames) / float64(steadyVbl)
 	return &BlastEmPerf{
 		Frames:     measuredFrames,
 		VBlanks:    steadyVbl,

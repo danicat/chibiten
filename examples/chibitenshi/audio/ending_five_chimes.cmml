@@ -1,0 +1,465 @@
+// Chibi Tenshi Ending & Credits Theme: "Five Chimes, Endless Sky"
+// Grand celebratory 32-bar credits medley in D Major (126 BPM, @loop).
+// Opens in starry F Major quoting the Sanctuary Motif (Tenshi's Cloud),
+// lifts via A7 into radiant D Major, builds through a joyful reunion stroll,
+// soars into a triumphant B/C climax quoting Paprika's Motif (Sky Dash) with
+// brass TL swell and twin joy_saw harmony, and closes on the Five-Chime motif
+// with a warm D -> Bb -> C turnaround seamlessly looping back to Bar 1.
+
+import "chibitenshi_instruments.cmml"
+
+song "ending_five_chimes" {
+  tempo = 126
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- FM1: Warm Sanctuary Bass -> Bouncy Celebratory Slap Bass ---
+
+pattern e_bass_intro =
+  F2:4. C2:8 F2:4 C2:4 |
+  D2:4. A2:8 D2:4 A2:4 |
+  Bb1:4. F2:8 Bb2:4 F2:4 |
+  A1:4 E2:4 A2:4 E2:4 |
+
+pattern e_bass_a =
+  D2:4. A2:8 D2:4 A2:4 |
+  A1:4. E2:8 A2:4 E2:4 |
+  B1:4. F#2:8 B2:4 F#2:4 |
+  G1:4 D2:4 A1:4 E2:4 |
+
+pattern e_bass_a2 =
+  D2:8 D3:8 A2:8 D2:8 D2:8 A2:8 D3:8 R:8 |
+  G1:8 G2:8 D2:8 G1:8 A1:8 A2:8 E2:8 A1:8 |
+  B1:8 B2:8 F#2:8 B1:8 G1:8 G2:8 D2:8 G1:8 |
+  A1:8 A2:8 E2:8 A1:8 D2:4 A1:8 D2:8 |
+
+pattern e_bass_b =
+  G1:4 D2:4 G2:4 D2:4 |
+  F#1:4 C#2:4 F#2:4 C#2:4 |
+  E1:4 B1:4 E2:4 B1:4 |
+  A1:8 A2:8 E2:8 A1:8 A1:8 B1:8 C#2:8 E2:8 |
+
+pattern e_bass_c1 =
+  D2:8 D3:8 A2:8 D2:8 D2:8 A2:8 D3:8 A2:8 |
+  A1:8 A2:8 E2:8 A1:8 A1:8 E2:8 A2:8 E2:8 |
+  B1:8 B2:8 F#2:8 B1:8 B1:8 F#2:8 B2:8 F#2:8 |
+  G1:8 G2:8 D2:8 G1:8 A1:8 A2:8 E2:8 A2:8 |
+
+pattern e_bass_c2 =
+  D2:8 D3:8 A2:8 D2:8 B1:8 B2:8 F#2:8 B1:8 |
+  G1:8 G2:8 D2:8 G1:8 A1:8 A2:8 E2:8 A1:8 |
+  F#1:8 F#2:8 C#2:8 F#1:8 B1:8 B2:8 F#2:8 B1:8 |
+  E1:8 E2:8 B1:8 E1:8 A1:8 A2:8 E2:8 A1:8 |
+
+pattern e_bass_credits =
+  D2:4. A2:8 D2:4 A2:4 |
+  B1:4. F#2:8 B2:4 F#2:4 |
+  G1:4. D2:8 G2:4 D2:4 |
+  A1:4. E2:8 A2:4 E2:4 |
+
+pattern e_bass_resolve =
+  G1:2 D2:4 G2:4 |
+  D2:2 A2:4 D3:4 |
+  Bb1:2 F2:4 Bb2:4 |
+  C2:2 G2:4 C3:4 |
+
+// --- FM2: Sanctuary Motif Quote -> Sunlit Flute -> Heroic Paprika Climax ---
+
+pattern e_lead_intro =
+  C5:8 F5:8 A5:4 G5:8 F5:8 C5:4 |
+  F5:8 A5:8 D6:4 C6:8 A5:8 F5:4 |
+  D5:8 F5:8 Bb5:4 A5:8 G5:8 F5:4 |
+  E5:8 G5:8 A5:4 C#6:4 E6:8 A5:8 |
+
+pattern e_lead_a =
+  F#5:4. A5:8 D6:4 A5:4 |
+  E5:4. A5:8 C#6:4 A5:4 |
+  D6:4 B5:8 A5:8 F#5:4 B5:4 |
+  G5:8 B5:8 D6:4 C#6:4 A5:4 |
+
+pattern e_lead_a2 =
+  F#5:8 A5:8 D6:4 C#6:8 B5:8 A5:4 |
+  B5:8 D6:8 G5:4 C#6:8 E6:8 A5:4 |
+  D6:8 B5:8 F#5:4 G5:8 B5:8 D6:4 |
+  C#6:8 B5:8 A5:8 E5:8 D5:4. R:8 |
+
+pattern e_lead_b =
+  B5:4. A5:8 G5:4 D5:4 |
+  A5:4. F#5:8 E5:4 C#5:4 |
+  G5:4 B5:4 D6:4 B5:4 |
+  A5:8 B5:8 C#6:8 E6:8 A5:4. R:8 |
+
+// Triumphant Paprika's Motif quote (ascending D-F#-A-B-A leap from Sky Dash!)
+pattern e_lead_c1 =
+  F#5:8 A5:8 B5:8 A5:8 F#5:8 D5:8 E5:16 F#5:16 R:8 |
+  A5:8 F#5:8 E5:8 C#5:8 E5:4 F#5:16 A5:16 R:8 |
+  B5:8 A5:8 F#5:8 D6:8 C#6:8 B5:8 A5:8 F#5:8 |
+  G5:8 A5:8 B5:8 D6:8 A5:4. R:8 |
+
+pattern e_lead_c2 =
+  D6:8 A5:8 F#5:8 A5:8 B5:8 D6:8 F#6:4~ |
+  :8 E6:8 D6:8 B5:8 C#6:8 A5:8 E5:8 A5:8 |
+  A5:8 C#6:8 E6:8 C#6:8 D6:8 B5:8 F#5:8 B5:8 |
+  G5:8 B5:8 D6:8 B5:8 C#6:4 E6:4 |
+
+pattern e_lead_credits =
+  D6:4. A5:8 F#5:4 A5:4 |
+  B5:4. F#5:8 D5:4 F#5:4 |
+  G5:4 B5:4 D6:4 B5:4 |
+  C#6:4 A5:4 E5:4 A5:4 |
+
+pattern e_lead_resolve =
+  B5:4. G5:8 D5:4 G5:4 |
+  A5:4. F#5:8 D5:4 A5:4 |
+  Bb5:4. F5:8 D5:4 F5:4 |
+  G5:4 A5:4 C6:4 G5:4 |
+
+// --- FM3 Special Mode: Lush 4-Note Chords & Celebratory Stabs ---
+
+pattern e_chords_intro =
+  [F3 A3 C4 F4]:2. R:4 |
+  [D3 F3 A3 C4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [E3 G3 A3 C#4]:2. R:4 |
+
+pattern e_chords_a =
+  [D3 F#3 A3 D4]:2. R:4 |
+  [E3 A3 C#4 E4]:2. R:4 |
+  [D3 F#3 B3 D4]:2. R:4 |
+  [D3 G3 B3 D4]:2 [E3 A3 C#4 E4]:4. R:8 |
+
+pattern e_chords_a2 =
+  [D4 F#4 A4 D5]:8@staccato R:8 [D4 F#4 A4 D5]:8@staccato R:8 [D4 F#4 A4 D5]:4 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:8@staccato R:8 R:4 |
+  [D4 F#4 B4 D5]:8@staccato R:8 R:4 [D4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [E4 A4 C#5 E5]:4 R:4 [D4 F#4 A4 D5]:4. R:8 |
+
+pattern e_chords_b =
+  [G3 B3 D4 G4]:2. R:4 |
+  [F#3 A3 C#4 E4]:2. R:4 |
+  [E3 G3 B3 D4]:2. R:4 |
+  [E4 A4 C#5 E5]:4 R:4 [E4 A4 C#5 G5]:4 R:4 |
+
+pattern e_chords_c1 =
+  [D4 F#4 A4 D5]:8@staccato R:8 R:4 [D4 F#4 A4 D5]:8@staccato R:8 R:4 |
+  [E4 A4 C#5 E5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:8@staccato R:8 R:4 |
+  [D4 F#4 B4 D5]:8@staccato R:8 R:4 [D4 F#4 A4 B4]:8@staccato R:8 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+pattern e_chords_c2 =
+  [D4 F#4 A4 D5]:8@staccato R:8 R:4 [D4 F#4 B4 D5]:8@staccato R:8 R:4 |
+  [D4 G4 B4 D5]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:8@staccato R:8 R:4 |
+  [C#4 F#4 A4 C#5]:8@staccato R:8 R:4 [D4 F#4 B4 D5]:8@staccato R:8 R:4 |
+  [E4 G4 B4 D5]:4 R:4 [E4 A4 C#5 E5]:4. R:8 |
+
+pattern e_chords_credits =
+  [D3 F#3 A3 D4]:2. R:4 |
+  [D3 F#3 B3 D4]:2. R:4 |
+  [D3 G3 B3 D4]:2. R:4 |
+  [E3 A3 C#4 E4]:2. R:4 |
+
+pattern e_chords_resolve =
+  [D3 G3 B3 D4]:2. R:4 |
+  [D3 F#3 A3 D4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [E3 G3 C4 E4]:2 [E3 G3 C4 G4]:4 R:4 |
+
+// --- FM4: Cloud Strings & Soaring Joy-Saw Twin Lead Harmony ---
+
+pattern e_strings_b =
+  B4:2 D5:2 |
+  A4:2 C#5:2 |
+  G4:2 B4:2 |
+  A4:2 C#5:4 E5:4 |
+
+pattern e_twin_c2 =
+  F#5:8 D5:8 A4:8 D5:8 F#5:8 B5:8 D6:4~ |
+  :8 B5:8 G5:8 D5:8 E5:8 C#5:8 A4:8 C#5:8 |
+  F#5:8 A5:8 C#6:8 A5:8 B5:8 F#5:8 D5:8 F#5:8 |
+  E5:8 G5:8 B5:8 G5:8 A5:4 C#6:4 |
+
+pattern e_strings_credits =
+  F#4:2 A4:2 |
+  F#4:2 D4:2 |
+  D4:2 G4:2 |
+  E4:2 A4:2 |
+
+// --- FM5: Flute Answers, Bell Counter-Chimes & Five-Chime Motif ---
+
+pattern e_cnt_intro =
+  R:2 A4:4 C5:4 |
+  R:2 A4:4 F4:4 |
+  R:2 D5:4 F5:4 |
+  R:2 E5:4 A5:4 |
+
+pattern e_cnt_a =
+  R:2 D5:8 F#5:8 A5:4 |
+  R:2 C#5:8 E5:8 A5:4 |
+  R:2 F#5:8 B5:8 D6:4 |
+  R:2 E5:8 A5:8 C#6:4 |
+
+pattern e_cnt_a2 =
+  R:2 F#5:8 A5:8 D6:4 |
+  R:4 G5:8 B5:8 R:4 A5:8 C#6:8 |
+  R:4 F#5:8 B5:8 R:4 G5:8 B5:8 |
+  R:2 F#5:8 A5:8 D6:4 |
+
+pattern e_cnt_b =
+  D5:8 G5:8 B5:4 R:2 |
+  C#5:8 F#5:8 A5:4 R:2 |
+  B4:8 E5:8 G5:4 R:2 |
+  C#5:8 E5:8 A5:4 E5:8 C#5:8 A4:4 |
+
+pattern e_cnt_c2 =
+  R:4 A5:8 D6:8 R:4 B5:8 F#6:8 |
+  R:4 B5:8 D6:8 R:4 C#6:8 E6:8 |
+  R:4 C#6:8 F#6:8 R:4 D6:8 F#6:8 |
+  R:4 B5:8 E6:8 C#6:4 A5:4 |
+
+// Signature Five-Chime motif (5 ascending notes per bar for the Five Star Chimes!)
+pattern e_five_chimes =
+  D5:8 F#5:8 A5:8 B5:8 D6:4 R:4 |
+  F#5:8 A5:8 B5:8 D6:8 F#6:4 R:4 |
+  G5:8 B5:8 D6:8 G6:8 D6:4 R:4 |
+  A5:8 C#6:8 E6:8 A6:8 E6:4 R:4 |
+
+pattern e_cnt_resolve =
+  R:2 B4:4 D5:4 |
+  R:2 A4:4 D5:4 |
+  R:2 Bb4:4 D5:4 |
+  E5:4 G5:4 E5:4 C5:4 |
+
+// --- PSG1 & PSG2: Sparkling Arpeggios & Five-Chime Counter-Sparkles ---
+
+pattern e_arp_intro =
+  (F5 C5 A4 C5):8 R:2 |
+  (F5 D5 A4 D5):8 R:2 |
+  (F5 D5 Bb4 D5):8 R:2 |
+  (E5 C#5 A4 C#5):8 R:2 |
+
+pattern e_arp_a =
+  (D5 A4 F#4 A4):8 R:2 |
+  (E5 C#5 A4 C#5):8 R:2 |
+  (D5 B4 F#4 B4):8 R:2 |
+  (D5 B4 G4 B4):8 (E5 C#5 A4 C#5):8 |
+
+pattern e_arp_a2 =
+  (D5 A4 F#4 A4):8*2 |
+  (D5 B4 G4 B4):8 (E5 C#5 A4 C#5):8 |
+  (D5 B4 F#4 B4):8 (D5 B4 G4 B4):8 |
+  (E5 C#5 A4 C#5):8 (D5 A4 F#4 A4):8 |
+
+pattern e_arp_b =
+  (D5 B4 G4 B4):8 R:2 |
+  (C#5 A4 F#4 A4):8 R:2 |
+  (B4 G4 E4 G4):8 R:2 |
+  (E5 C#5 A4 C#5):8 (G5 E5 C#5 E5):8 |
+
+pattern e_arp_c1 =
+  (D6 A5 F#5 A5):8*2 |
+  (E6 C#6 A5 C#6):8*2 |
+  (D6 B5 F#5 B5):8*2 |
+  (D6 B5 G5 B5):8 (E6 C#6 A5 C#6):8 |
+
+pattern e_arp_c2 =
+  (D6 A5 F#5 A5):8 (D6 B5 F#5 B5):8 |
+  (D6 B5 G5 B5):8 (E6 C#6 A5 C#6):8 |
+  (C#6 A5 F#5 A5):8 (D6 B5 F#5 B5):8 |
+  (E6 B5 G5 B5):8 (E6 C#6 A5 C#6):8 |
+
+pattern e_arp_credits =
+  (D5 A4 F#4 A4):8 R:2 |
+  (D5 B4 F#4 B4):8 R:2 |
+  (D5 B4 G4 B4):8 R:2 |
+  (E5 C#5 A4 C#5):8 R:2 |
+
+pattern e_arp_resolve =
+  (D5 B4 G4 B4):8 R:2 |
+  (D5 A4 F#4 A4):8 R:2 |
+  (F5 D5 Bb4 D5):8 R:2 |
+  (G5 E5 C5 E5):8 R:2 |
+
+pattern e_chime_intro =
+  R:2. F6:8 C6:8 |
+  R:2. D6:8 A5:8 |
+  R:2. Bb5:8 F5:8 |
+  R:2 E6:4 C#6:4 |
+
+pattern e_chime_c1 =
+  R:4 F#6:8 A6:8 R:4 F#6:8 D6:8 |
+  R:4 E6:8 A6:8 R:4 E6:8 C#6:8 |
+  R:4 F#6:8 B5:8 R:4 D6:8 B5:8 |
+  R:4 G6:8 D6:8 E6:4. R:8 |
+
+pattern e_chime_c2 =
+  R:4 F#6:8 D6:8 R:4 D6:8 B5:8 |
+  R:4 G6:8 D6:8 R:4 E6:8 C#6:8 |
+  R:4 F#6:8 C#6:8 R:4 D6:8 B5:8 |
+  R:4 G6:8 E6:8 E6:4 A6:4 |
+
+pattern e_chime_credits =
+  R:2 F#6:8 A6:8 D6:4 |
+  R:2 D6:8 F#6:8 B5:4 |
+  R:2 B5:8 D6:8 G6:4 |
+  R:2 C#6:8 E6:8 A6:4 |
+
+pattern e_chime_resolve =
+  R:2. G6:8 D6:8 |
+  R:2. F#6:8 D6:8 |
+  R:2. F6:8 D6:8 |
+  R:2 G6:4 E6:4 |
+
+// --- FM6 + PSG Noise: Starry Intro -> Celebratory Credits Drum Kit ---
+
+drums e_beat_intro l16 {
+  kick: | o . . .  . . . .  . . . .  . . . . |
+  hat:  | . . o .  . . o .  . . o .  . . o . |
+}
+
+drums e_beat_stroll l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . . |
+  hat:   | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums e_beat_fill_soft l16 {
+  kick:    | x . . .  . . . .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . . x .  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | . . x .  . . x .  . . . .  . . . . |
+}
+
+drums e_beat_joy l16 {
+  kick:  | x . . .  . . x .  x . . .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . . x . |
+  hat:   | . . x .  . . x .  . . x .  . . . . |
+}
+
+drums e_beat_fill_joy l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x . x  x . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+  hat:     | . . x .  . . x .  . . . .  . . . . |
+}
+
+drums e_hats_soft l16 {
+  hat: | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums e_hats_joy l16 {
+  hat: | x . x .  x . x .  x . x .  x . x . |
+}
+
+drums e_hats_climax l16 {
+  open_hat: | . . . .  . . o .  . . . .  . . o . |
+  hat:      | x . x .  x . . .  x . x .  x . . . |
+}
+
+drums e_hats_fill l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . x . |
+  hat:      | x . x .  x . x .  x . x .  . . . . |
+}
+
+// --- Full 10-Channel 32-Bar Credits Medley (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section end_intro (4 bars) {
+    fm1   warm_bass:     e_bass_intro @mp
+    fm2   angel_bell:    e_lead_intro @macro(off) @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:    e_lead_intro @delay=3t @pan=R @vol=-24
+    fm3   cloud_strings: e_chords_intro @mp
+    fm5   sky_flute:     e_cnt_intro @pan=R @mp
+    fm6   e_beat_intro:  e_beat_intro*3 e_beat_fill_soft
+    psg1  psg_sparkle:   e_arp_intro @p
+    psg2  psg_chime:     e_chime_intro @p
+    noise psg_hats:      e_hats_soft*4
+  }
+
+  section end_a (4 bars) {
+    fm1   warm_bass:     e_bass_a @mf
+    fm2   sky_flute:     e_lead_a @pan=L @vib(5t,3t,2) @f
+    fm4   sky_flute:     e_lead_a @delay=3t @pan=R @vol=-24
+    fm3   angel_organ:   e_chords_a @mp
+    fm5   angel_bell:    e_cnt_a @pan=R @mp
+    fm6   e_beat_stroll: e_beat_stroll*3 e_beat_fill_soft
+    psg1  psg_sparkle:   e_arp_a @mp
+    noise psg_hats:      e_hats_soft*3 e_hats_fill
+  }
+
+  section end_a2 (4 bars) {
+    fm1   slap_bass:   e_bass_a2 @f
+    fm2   hero_brass:  e_lead_a2 @pan=L @vib(5t,3t,2) @f
+    fm4   hero_brass:  e_lead_a2 @delay=3t @pan=R @vol=-24
+    fm3   angel_organ: e_chords_a2 @mf
+    fm5   sky_flute:   e_cnt_a2 @pan=R @mf
+    fm6   e_beat_joy:  e_beat_joy*3 e_beat_fill_joy
+    psg1  psg_sparkle: e_arp_a2 @mf
+    noise psg_hats:    e_hats_joy*3 e_hats_fill
+  }
+
+  section end_b (4 bars) {
+    fm1   slap_bass:     e_bass_b @mf
+    fm2   hero_brass:    e_lead_b @pan=L @vib(5t,3t,2) @mf
+    fm3   angel_organ:   e_chords_b @mf
+    fm4   cloud_strings: e_strings_b @pan=R @mf
+    fm5   angel_bell:    e_cnt_b @pan=R @mf
+    fm6   e_beat_stroll: e_beat_stroll*3 e_beat_fill_joy
+    psg1  psg_sparkle:   e_arp_b @mp
+    noise psg_hats:      e_hats_soft*3 e_hats_fill
+  }
+
+  section end_climax1 (4 bars) {
+    fm1   slap_bass:   e_bass_c1 @ff
+    fm2   hero_brass:  e_lead_c1 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:     e_lead_c1 @delay=3t @pan=R @vol=-22
+    fm3   angel_organ: e_chords_c1 @mf
+    fm5   angel_bell:  e_cnt_a @pan=R @f
+    fm6   e_beat_joy:  e_beat_joy*3 e_beat_fill_joy
+    psg1  psg_sparkle: e_arp_c1 @mf
+    psg2  psg_chime:   e_chime_c1 @mp
+    noise psg_hats:    e_hats_climax*3 e_hats_fill
+  }
+
+  section end_climax2 (4 bars) {
+    fm1   slap_bass:   e_bass_c2 @ff
+    fm2   hero_brass:  e_lead_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:     e_twin_c2 @pan=R @vib(5t,3t,2) @f
+    fm3   angel_organ: e_chords_c2 @mf
+    fm5   angel_bell:  e_cnt_c2 @pan=R @f
+    fm6   e_beat_joy:  e_beat_joy*3 e_beat_fill_joy
+    psg1  psg_sparkle: e_arp_c2 @mf
+    psg2  psg_chime:   e_chime_c2 @mp
+    noise psg_hats:    e_hats_climax*3 e_hats_fill
+  }
+
+  section end_credits (4 bars) {
+    fm1   warm_bass:     e_bass_credits @mf
+    fm2   sky_flute:     e_lead_credits @macro(off) @pan=L @vib(5t,3t,2) @f
+    fm3   sky_epiano:    e_chords_credits @mp
+    fm4   cloud_strings: e_strings_credits @pan=R @mp
+    fm5   angel_bell:    e_five_chimes @macro(warm_shimmer) @pan=R @f
+    fm6   e_beat_stroll: e_beat_stroll*3 e_beat_fill_soft
+    psg1  psg_sparkle:   e_arp_credits @mp
+    psg2  psg_chime:     e_chime_credits @mp
+    noise psg_hats:      e_hats_soft*4
+  }
+
+  section end_resolve (4 bars) {
+    fm1   warm_bass:     e_bass_resolve @mp
+    fm2   angel_bell:    e_lead_resolve @macro(warm_shimmer) @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:    e_lead_resolve @delay=3t @pan=R @vol=-24
+    fm3   cloud_strings: e_chords_resolve @mp
+    fm5   sky_flute:     e_cnt_resolve @macro(off) @pan=R @mp
+    fm6   e_beat_intro:  e_beat_intro*3 e_beat_fill_soft
+    psg1  psg_sparkle:   e_arp_resolve @p
+    psg2  psg_chime:     e_chime_resolve @p
+    noise psg_hats:      e_hats_soft*4
+  }
+}

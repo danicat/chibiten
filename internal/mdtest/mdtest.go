@@ -27,6 +27,7 @@ import (
 	"github.com/danicat/chibiten/internal/compiler"
 	"github.com/danicat/chibiten/internal/engine"
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
+	"github.com/danicat/chibiten/internal/ir"
 	"github.com/danicat/chibiten/internal/rom"
 )
 
@@ -135,13 +136,26 @@ func BuildMegaDrive(dir, pattern string) (*BuildResult, error) {
 		}
 	}
 	if res.Program != nil {
+		var indexFields func(prefix string, base uint32, t *ir.Type)
+		indexFields = func(prefix string, base uint32, t *ir.Type) {
+			if t == nil {
+				return
+			}
+			for _, f := range t.Fields {
+				if f.Name == "" || f.Name == "_" {
+					continue
+				}
+				full := prefix + "." + f.Name
+				off := base + f.Offset
+				out.fieldOffsets[full] = off
+				if f.Type != nil && len(f.Type.Fields) > 0 {
+					indexFields(full, off, f.Type)
+				}
+			}
+		}
 		for _, u := range res.Program.Units {
 			for _, gl := range u.Globals {
-				if gl.Type != nil {
-					for _, f := range gl.Type.Fields {
-						out.fieldOffsets[gl.Name+"."+f.Name] = f.Offset
-					}
-				}
+				indexFields(gl.Name, 0, gl.Type)
 			}
 		}
 	}

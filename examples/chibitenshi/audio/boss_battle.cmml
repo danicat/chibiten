@@ -1,0 +1,379 @@
+// Chibi Tenshi Boss Theme: "Grumble & Gears!"
+// Punchy, playful-yet-fierce 16-bit Mega Drive boss battle in D Minor (156 BPM)
+// for King Grumblepuff (Stage 1) and Captain Ticktock (Stage 3).
+// Full 9-channel YM2612 FM + SN76489 PSG arrangement (PSG3 idle for zero-ducking SFX):
+// driving syncopated slap bass, hero brass with brass_stab/bright_swell TL macros,
+// 4-note FM3 organ stabs, aggressive saw-lead echo & twin chorus harmony, clockwork
+// vibraphone off-beat accents, heavy FM drum kit with tom duels, fast minor PSG1 arps,
+// PSG2 high tension pings, and driving 16th-note PSG noise hats.
+
+import "chibitenshi_instruments.cmml"
+
+song "boss_battle" {
+  tempo = 156
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- FM1: Driving Syncopated D Minor Slap Bass ---
+
+pattern b_bass_a =
+  (D2:8 D3:16 R D2:8 A2:16 C3):16 (D2:8 A2:8 F2:8 G2:8) |
+  (Bb1:8 Bb2:16 R Bb1:8 F2:16 G2):16 (Bb1:8 F2:8 D2:8 F2:8) |
+  (G1:8 G2:16 R G1:8 D2:16 F2):16 (G1:8 D2:8 Bb1:8 G1:8) |
+  (A1:8 A2:16 R A1:8 E2:16 G2):16 (A1:8 E2:8 C#2:8 A1:8) |
+
+pattern b_bass_a2 =
+  (D2:8 D2->D3:16 R D2:8 A2:16 D3):16 (D2:8 F2:8 G2:8 A2:8) |
+  (C2:8 C3:16 R C2:8 G2:16 A2):16 (C2:8 G2:8 E2:8 G2:8) |
+  (Bb1:8 Bb2:16 R Bb1:8 F2:8):16 (G1:8 G2:16 R G1:8 D2:8):16 |
+  (A1:8 A2:16 R A1:8 E2:16 G2):16 (A1:8 A2:8 E2:8 R:8) |
+
+pattern b_bass_b =
+  (G1:8 G2:16 R G1:8 Bb1:16 D2):16 (G1:8 D2:8 F2:8 D2:8) |
+  (Eb1:8 Eb2:16 R Eb1:8 G1:16 Bb1):16 (Eb1:8 Bb1:8 C2:8 Bb1:8) |
+  (C#2:8 E2:16 R G2:8 Bb2:16 R):16 (G2:8 E2:8 C#2:8 Bb1:8) |
+  (A1:8 A2:16 A1 E2:8 G2:16 E2):16 (A1:8 C#2:8 E2:8 A2:8) |
+
+pattern b_bass_c =
+  (D2 D2->D3 D3 R D2 A2 D3 R):16 (D2:8 A2:8 C3:8 A2:8) |
+  (C2 C2->C3 C3 R C2 G2 C3 R):16 (C2:8 G2:8 A2:8 G2:8) |
+  (Bb1 Bb1->Bb2 Bb2 R Bb1 F2 Bb2 R):16 (Bb1:8 F2:8 G2:8 F2:8) |
+  (C2 C2 C3 R C2 G2 C3 R):16 (A1 A1 A2 R A1 E2 G2 R):16 |
+
+pattern b_bass_d =
+  (D2:8 D3:16 D2 R D2 A2 D3):16 (D2:8 F2:8 A2:8 D2:8) |
+  (G1:8 G2:16 G1 R G1 D2 G2):16 (G1:8 Bb1:8 D2:8 G1:8) |
+  (Bb1:8 Bb2:16 Bb1 R Bb1 F2 Bb2):16 (C2:8 C3:16 C2 R C2 G2 C3):16 |
+  (A1:8 A2:16 A1 E2:8 G2:16 E2):16 (A1:8 C#2:8 E2:8 R:8) |
+
+pattern b_bass_c2 =
+  (D2 D2->D3 D3 R D2 A2 D3 R):16 (D2:8 F2:8 G2:8 A2:8) |
+  (F1 F1->F2 F2 R F1 C2 F2 R):16 (F1:8 A1:8 C2:8 D2:8) |
+  (G1 G1 G2 R G1 D2 G2 R):16 (Bb1 Bb1 Bb2 R Bb1 F2 Bb2 R):16 |
+  (A1 A1 A2 R A1 E2 G2 R):16 (A2:8 G2:8 E2:8 C#2:8) |
+
+// --- FM2: Aggressive Boss Hero Brass Lead ---
+
+pattern b_lead_a =
+  D5:8 F5:8 A5:8 D6:8 C6:8 A5:8 G5:8 F5:8 |
+  D5:8 F5:8 Bb5:8 G5:8 F5:4 D5:8 R:8 |
+  G5:8 Bb5:8 D6:8 C6:8 Bb5:8 G5:8 R:4 |
+  E5:8 A5:8 G5:8 E5:8 C#5:4. R:8 |
+
+pattern b_lead_a2 =
+  F5:8 A5:8 D6:8 C6:8 A5:8 G5:8 F5:8 A5:8 |
+  G5:8 C6:8 E6:8 D6:8 C6:8 A5:8 G5:8 R:8 |
+  F5:8 Bb5:8 D6:8 Bb5:8 G5:8 Bb5:8 D6:8 R:8 |
+  E6:8 C#6:8 A5:8 G5:8 E5:4. R:8 |
+
+pattern b_lead_b =
+  G5:8 R:16 Bb5:16 D6:8 R:8 C6:8 Bb5:8 G5:8 F5:8 |
+  Eb5:8 R:16 G5:16 Bb5:8 R:8 C6:8 Bb5:8 G5:8 F5:8 |
+  E5:8 G5:8 Bb5:8 C#6:8 Bb5:8 G5:8 E5:8 C#5:8 |
+  E5:8 G5:8 A5:8 C#6:8 E6:4. R:8 |
+
+pattern b_lead_c =
+  D6:4 A5:8 F5:8 A5:8 C6:8 D6:8 F6:8 |
+  E6:4 C6:8 G5:8 C6:8 D6:8 E6:8 G6:8 |
+  F6:4 D6:8 Bb5:8 D6:8 C6:8 Bb5:8 G5:8 |
+  E5:8 G5:8 C6:8 G5:8 A5:8 C#6:8 E6:8 R:8 |
+
+pattern b_lead_d =
+  D5:8 R:8 A5:16 G5:16 F5:8 R:4 D6:8 R:8 |
+  G5:8 R:8 D6:16 C6:16 Bb5:8 R:4 G5:8 F5:8 |
+  Bb5:8 D6:8 F6:8 D6:8 E6:8 C6:8 G5:8 R:8 |
+  C#6:8 A5:8 E6:8 C#6:8 A5:4. R:8 |
+
+pattern b_lead_c2 =
+  F6:4 D6:8 A5:8 D6:8 C6:8 A5:8 F5:8 |
+  A5:4 C6:8 F6:8 D6:8 C6:8 A5:8 G5:8 |
+  Bb5:8 D6:8 G6:8 D6:8 F6:8 D6:8 Bb5:8 F5:8 |
+  A5:8 C#6:8 E6:8 G6:8 E6:4. R:8 |
+
+// --- FM4: Aggressive Saw Harmony (Breakdown & Climactic Twin Lead) ---
+
+pattern b_harm_b =
+  D5:8 R:16 G5:16 Bb5:8 R:8 G5:8 F5:8 D5:8 Bb4:8 |
+  Bb4:8 R:16 Eb5:16 G5:8 R:8 G5:8 F5:8 Eb5:8 C5:8 |
+  C#5:8 E5:8 G5:8 Bb5:8 G5:8 E5:8 C#5:8 Bb4:8 |
+  C#5:8 E5:8 G5:8 A5:8 C#6:4. R:8 |
+
+pattern b_harm_c =
+  A5:4 F5:8 D5:8 F5:8 A5:8 A5:8 D6:8 |
+  C6:4 G5:8 E5:8 G5:8 A5:8 C6:8 E6:8 |
+  D6:4 Bb5:8 F5:8 Bb5:8 G5:8 F5:8 D5:8 |
+  C5:8 E5:8 G5:8 E5:8 E5:8 A5:8 C#6:8 R:8 |
+
+pattern b_harm_c2 =
+  D6:4 A5:8 F5:8 A5:8 G5:8 F5:8 D5:8 |
+  F5:4 A5:8 C6:8 A5:8 G5:8 F5:8 D5:8 |
+  G5:8 Bb5:8 D6:8 Bb5:8 D6:8 Bb5:8 F5:8 D5:8 |
+  E5:8 A5:8 C#6:8 E6:8 C#6:4. R:8 |
+
+// --- FM3 Special Mode: Crunchy 4-Note Organ Rhythmic Stabs ---
+
+pattern b_chords_a =
+  [D4 F4 A4 D5]:8@staccato R:8 R:4 [D4 F4 A4 C5]:8@staccato R:8 R:4 |
+  [D4 F4 Bb4 D5]:8@staccato R:8 R:4 [C4 F4 Bb4 D5]:8@staccato R:8 R:4 |
+  [D4 G4 Bb4 D5]:8@staccato R:8 R:4 [D4 F4 G4 Bb4]:8@staccato R:8 R:4 |
+  [C#4 E4 G4 A4]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+pattern b_chords_a2 =
+  [D4 F4 A4 D5]:8@staccato R:8 [D4 F4 A4 C5]:8@staccato R:8 [D4 F4 A4 D5]:4 R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:4 [D4 G4 C5 E5]:8@staccato R:8 R:4 |
+  [D4 F4 Bb4 D5]:8@staccato R:8 R:4 [D4 G4 Bb4 D5]:8@staccato R:8 R:4 |
+  [C#4 E4 G4 A4]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+pattern b_chords_b =
+  [D4 G4 Bb4 D5]:4@marcato R:4 [D4 F4 G4 Bb4]:8@staccato R:8 R:4 |
+  [Eb4 G4 Bb4 Eb5]:4@marcato R:4 [Eb4 G4 Bb4 C5]:8@staccato R:8 R:4 |
+  [C#4 E4 G4 Bb4]:8@staccato R:8 R:4 [C#4 E4 G4 Bb4]:4@marcato R:4 |
+  [C#4 E4 G4 A4]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+pattern b_chords_c =
+  [D4 F4 A4 D5]:8@staccato R:8 R:8 [D4 F4 A4 D5]:8@staccato R:8 [D4 F4 A4 C5]:8@staccato R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:8 [C4 E4 G4 C5]:8@staccato R:8 [C4 E4 G4 A4]:8@staccato R:4 |
+  [D4 F4 Bb4 D5]:8@staccato R:8 R:8 [D4 F4 Bb4 D5]:8@staccato R:8 [C4 F4 Bb4 D5]:8@staccato R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:4 [C#4 E4 G4 A4]:8@staccato R:8 [E4 A4 C#5 E5]:8@staccato R:8 |
+
+pattern b_chords_d =
+  [D4 F4 A4 D5]:8@staccato R:4. [D4 F4 A4 C5]:8@staccato R:4. |
+  [D4 G4 Bb4 D5]:8@staccato R:4. [D4 F4 G4 Bb4]:8@staccato R:4. |
+  [D4 F4 Bb4 D5]:8@staccato R:8 R:4 [C4 E4 G4 C5]:8@staccato R:8 R:4 |
+  [C#4 E4 G4 A4]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+pattern b_chords_c2 =
+  [D4 F4 A4 D5]:8@staccato R:8 R:8 [D4 F4 A4 D5]:8@staccato R:8 [D4 F4 A4 C5]:8@staccato R:4 |
+  [F4 A4 C5 F5]:8@staccato R:8 R:8 [F4 A4 C5 F5]:8@staccato R:8 [F4 A4 C5 D5]:8@staccato R:4 |
+  [D4 G4 Bb4 D5]:8@staccato R:8 R:4 [D4 F4 Bb4 D5]:8@staccato R:8 R:4 |
+  [C#4 E4 G4 A4]:8@staccato R:8 R:4 [E4 A4 C#5 E5]:4@marcato R:4 |
+
+// --- FM5: Mechanical Clockwork Vibraphone Off-Beat Counter-Accents ---
+
+pattern b_vibe_a =
+  R:4 A5:8 F5:8 R:4 D6:8 A5:8 |
+  R:4 F5:8 D5:8 R:4 Bb5:8 F5:8 |
+  R:4 Bb5:8 G5:8 R:4 D6:8 Bb5:8 |
+  R:4 E5:8 G5:8 A5:8 C#6:8 E6:8 R:8 |
+
+pattern b_vibe_a2 =
+  R:4 D6:8 A5:8 R:4 F5:8 A5:8 |
+  R:4 C6:8 G5:8 R:4 E5:8 G5:8 |
+  R:4 Bb5:8 F5:8 R:4 G5:8 Bb5:8 |
+  R:4 A5:8 C#6:8 E6:8 C#6:8 A5:8 R:8 |
+
+pattern b_vibe_b =
+  R:8 D6:8 R:8 Bb5:8 R:8 G5:8 R:8 Bb5:8 |
+  R:8 Eb6:8 R:8 Bb5:8 R:8 G5:8 R:8 Bb5:8 |
+  R:8 C#6:8 R:8 Bb5:8 R:8 E6:8 R:8 G5:8 |
+  R:8 E6:8 C#6:8 A5:8 G5:8 E5:8 A5:8 R:8 |
+
+pattern b_vibe_c =
+  R:8 F5:8 A5:8 D6:8 R:4 A5:8 F5:8 |
+  R:8 E5:8 G5:8 C6:8 R:4 G5:8 E5:8 |
+  R:8 F5:8 Bb5:8 D6:8 R:4 Bb5:8 F5:8 |
+  R:8 G5:8 E5:8 C5:8 R:8 A5:8 C#6:8 R:8 |
+
+pattern b_vibe_d =
+  (R A5 D6 A5):16 (R F5 A5 F5):16 (R D6 F6 D6):16 (R A5 F5 A5):16 |
+  (R Bb5 D6 Bb5):16 (R G5 Bb5 G5):16 (R D6 G6 D6):16 (R Bb5 G5 Bb5):16 |
+  (R Bb5 F6 D6):16 (R F5 Bb5 F5):16 (R C6 G6 E6):16 (R G5 C6 G5):16 |
+  (R C#6 A5 E5):16 (R G5 C#6 A5):16 (E6:8 C#6:8 A5:8 R:8) |
+
+pattern b_vibe_c2 =
+  R:8 A5:8 D6:8 F6:8 R:4 D6:8 A5:8 |
+  R:8 C6:8 F6:8 A5:8 R:4 C6:8 D6:8 |
+  R:8 G5:8 Bb5:8 D6:8 R:8 F5:8 Bb5:8 D6:8 |
+  R:8 E5:8 A5:8 C#6:8 E6:8 C#6:8 A5:8 R:8 |
+
+// --- PSG1 & PSG2: Fast Minor Arpeggios & High Tension Accent Pings ---
+// Note: psg_sparkle runs hardware arp=[0,7,12], so roots/fifths stay 100% consonant.
+
+pattern b_arp_a =
+  (D5 F4 G4 D5):8*2 |
+  (Bb4 F4 G4 Bb4):8*2 |
+  (G4 Bb4 C5 G4):8*2 |
+  (A4 E5 A4 E5):8*2 |
+
+pattern b_arp_a2 =
+  (D5 F4 G4 D5):8*2 |
+  (C5 G4 D5 C5):8*2 |
+  (Bb4 F4 G4 Bb4):8 (G4 Bb4 C5 G4):8 |
+  (A4 E5 A4 E5):8*2 |
+
+pattern b_arp_b =
+  (G5 Bb4 D5 Bb4):8*2 |
+  (Eb5 G4 Bb4 G4):8*2 |
+  (C#5 E5 G5 Bb5):8*2 |
+  (E5 C#5 A4 C#5):8 (G5 E5 C#5 E5):8 |
+
+pattern b_arp_c =
+  (D5 G5 F5 C5):16*4 |
+  (C5 G5 D5 G5):16*4 |
+  (Bb4 F5 G5 C5):16*4 |
+  (C5 G5 D5 G5):16*2 (A4 E5 A5 E5):16*2 |
+
+pattern b_arp_d =
+  (D5 F5 G5 D5):8*2 |
+  (G4 Bb4 C5 G4):8*2 |
+  (Bb4 F5 G5 Bb4):8 (C5 G5 D5 C5):8 |
+  (A4 E5 A5 E5):16*4 |
+
+pattern b_arp_c2 =
+  (D5 G5 F5 C5):16*4 |
+  (F5 C5 G5 C5):16*4 |
+  (G4 Bb4 C5 F5):16*2 (Bb4 F5 G5 C5):16*2 |
+  (A4 E5 A5 E5):16*4 |
+
+pattern b_ping_b =
+  G6:8 R:4. D6:8 R:4. |
+  Eb6:8 R:4. Bb5:8 R:4. |
+  C#6:8 R:8 G6:8 R:8 E6:8 R:8 Bb5:8 R:8 |
+  A5:8 C#6:8 E6:8 G6:8 A6:4 R:4 |
+
+pattern b_ping_c =
+  D6:8 R:8 F6:8 A6:8 R:4 D6:8 R:8 |
+  C6:8 R:8 E6:8 G6:8 R:4 C6:8 R:8 |
+  Bb5:8 R:8 D6:8 F6:8 R:4 Bb5:8 R:8 |
+  C6:8 E6:8 G6:8 R:8 E6:8 C#6:8 A5:8 R:8 |
+
+pattern b_ping_d =
+  R:4 D6:8 A6:8 R:4 F6:8 D6:8 |
+  R:4 G6:8 D6:8 R:4 Bb5:8 G6:8 |
+  R:4 F6:8 Bb5:8 R:4 G6:8 C6:8 |
+  A5:8 R:8 C#6:8 R:8 E6:8 G6:8 E6:8 R:8 |
+
+pattern b_ping_c2 =
+  F6:8 R:8 D6:8 A6:8 R:4 F6:8 R:8 |
+  F6:8 R:8 C6:8 A6:8 R:4 F6:8 R:8 |
+  G6:8 R:8 D6:8 R:8 F6:8 R:8 D6:8 R:8 |
+  E6:8 C#6:8 A6:8 E6:8 C#6:4 R:4 |
+
+// --- FM6 + PSG Noise: Heavy Boss Drive & Gear-Grinding Tom Duels ---
+
+drums b_beat_heavy l16 {
+  kick:  | x . . x  . . x .  x . x .  . . . . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . . x . |
+}
+
+drums b_beat_fill l16 {
+  kick:    | x . . x  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x x .  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . x  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums b_beat_break l16 {
+  kick:    | x . . .  . . x .  x . . x  . . . . |
+  snare:   | . . . .  x . . .  . . . .  x . x o |
+  tom_hi:  | . . x .  . . . .  . . . .  . . . . |
+  tom_low: | . . . .  . . . x  . . . .  . . . . |
+}
+
+drums b_beat_gear l16 {
+  kick:    | x . . x  . . x .  x . . x  . . . . |
+  snare:   | . . . .  x . . .  . . . .  x . . . |
+  tom_hi:  | . . x .  . . . x  . . . .  . x . . |
+  tom_mid: | . . . .  . x . .  . . x .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums b_beat_gear_fill l16 {
+  kick:    | x . . .  x . . .  x . x .  . . . . |
+  snare:   | . . x .  . . x .  . x . x  o . . . |
+  tom_hi:  | . x . x  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . x . x  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums b_hats_drive l16 {
+  hat:      | x o x x  o x x o  x o x x  o x x o |
+}
+
+drums b_hats_chorus l16 {
+  open_hat: | . . . .  . . x .  . . . .  . . x . |
+  hat:      | x o x x  o x . o  x o x x  o x . o |
+}
+
+drums b_hats_fill l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . x . |
+  hat:      | x o x x  o x x o  x o x .  . . . . |
+}
+
+// --- Full 9-Channel 24-Bar Boss Arrangement (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section boss_a (4 bars) {
+    fm1   slap_bass:    b_bass_a @f
+    fm2   hero_brass:   b_lead_a @macro(brass_stab) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:      b_lead_a @delay=3t @pan=R @vol=-22
+    fm3   angel_organ:  b_chords_a @mf
+    fm5   clock_vibe:   b_vibe_a @macro(off) @pan=R @mf
+    fm6   b_beat_heavy: b_beat_heavy*3 b_beat_fill
+    psg1  psg_sparkle:  b_arp_a @mp
+    noise psg_hats:     b_hats_drive*3 b_hats_fill
+  }
+
+  section boss_a2 (4 bars) {
+    fm1   slap_bass:    b_bass_a2 @f
+    fm2   hero_brass:   b_lead_a2 @macro(brass_stab) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:      b_lead_a2 @delay=3t @pan=R @vol=-22
+    fm3   angel_organ:  b_chords_a2 @mf
+    fm5   clock_vibe:   b_vibe_a2 @pan=R @mf
+    fm6   b_beat_heavy: b_beat_heavy*3 b_beat_fill
+    psg1  psg_sparkle:  b_arp_a2 @mf
+    noise psg_hats:     b_hats_drive*3 b_hats_fill
+  }
+
+  section boss_b (4 bars) {
+    fm1   slap_bass:    b_bass_b @f
+    fm2   hero_brass:   b_lead_b @macro(brass_stab) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:      b_harm_b @pan=R @mf
+    fm3   angel_organ:  b_chords_b @mf
+    fm5   clock_vibe:   b_vibe_b @macro(crystal_shimmer) @pan=R @mf
+    fm6   b_beat_break: b_beat_break*3 b_beat_gear_fill
+    psg1  psg_chime:    b_arp_b @mp
+    psg2  psg_chime:    b_ping_b @mf
+    noise psg_hats:     b_hats_drive*3 b_hats_fill
+  }
+
+  section boss_c (4 bars) {
+    fm1   slap_bass:    b_bass_c @ff
+    fm2   hero_brass:   b_lead_c @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:      b_harm_c @pan=R @f
+    fm3   angel_organ:  b_chords_c @f
+    fm5   clock_vibe:   b_vibe_c @macro(off) @pan=R @mf
+    fm6   b_beat_heavy: b_beat_heavy*3 b_beat_fill
+    psg1  psg_sparkle:  b_arp_c @mf
+    psg2  psg_chime:    b_ping_c @mf
+    noise psg_hats:     b_hats_chorus*3 b_hats_fill
+  }
+
+  section boss_d (4 bars) {
+    fm1   slap_bass:    b_bass_d @f
+    fm2   hero_brass:   b_lead_d @macro(brass_stab) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:      b_lead_d @delay=3t @pan=R @vol=-22
+    fm3   angel_organ:  b_chords_d @mf
+    fm5   clock_vibe:   b_vibe_d @macro(crystal_shimmer) @pan=R @f
+    fm6   b_beat_gear:  b_beat_gear*3 b_beat_gear_fill
+    psg1  psg_sparkle:  b_arp_d @mf
+    psg2  psg_chime:    b_ping_d @mf
+    noise psg_hats:     b_hats_drive*3 b_hats_fill
+  }
+
+  section boss_c2 (4 bars) {
+    fm1   slap_bass:    b_bass_c2 @ff
+    fm2   hero_brass:   b_lead_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:      b_harm_c2 @pan=R @f
+    fm3   angel_organ:  b_chords_c2 @f
+    fm5   clock_vibe:   b_vibe_c2 @macro(off) @pan=R @mf
+    fm6   b_beat_heavy: b_beat_heavy*3 b_beat_gear_fill
+    psg1  psg_sparkle:  b_arp_c2 @mf
+    psg2  psg_chime:    b_ping_c2 @mf
+    noise psg_hats:     b_hats_chorus*3 b_hats_fill
+  }
+}

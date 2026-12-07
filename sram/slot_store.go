@@ -45,12 +45,11 @@ func Checksum16(magic [4]byte, version, length uint16, payload []byte) uint16 {
 }
 
 func (s *SlotStore) slotOffset(base uint32, slotIdx uint8) uint32 {
-	stride := s.SlotStride
 	minStride := SlotHeaderSize + uint32(s.PayloadSize)
-	if stride < minStride {
-		stride = minStride
+	if s.SlotStride < minStride {
+		panic("github.com/danicat/chibiten/sram: SlotStride smaller than SlotHeaderSize + PayloadSize")
 	}
-	return base + uint32(slotIdx)*stride
+	return base + uint32(slotIdx)*s.SlotStride
 }
 
 func (s *SlotStore) writeAt(off uint32, payload []byte) error {
@@ -76,7 +75,7 @@ func (s *SlotStore) writeAt(off uint32, payload []byte) error {
 			return err
 		}
 	}
-	return Commit()
+	return nil
 }
 
 func (s *SlotStore) readAt(off uint32, dst []byte) (uint16, bool, error) {
@@ -123,7 +122,7 @@ func (s *SlotStore) Save(slotIdx uint8, payload []byte) error {
 			return err
 		}
 	}
-	return nil
+	return Commit()
 }
 
 // Load reads and verifies slotIdx into dst. If the primary slot fails magic/version/checksum
@@ -137,7 +136,14 @@ func (s *SlotStore) Load(slotIdx uint8, dst []byte) (n uint16, valid bool, err e
 		return n, valid, err
 	}
 	if s.BackupBase != 0 {
-		return s.readAt(s.slotOffset(s.BackupBase, slotIdx), dst)
+		n, valid, err = s.readAt(s.slotOffset(s.BackupBase, slotIdx), dst)
+		if err == nil && valid {
+			// Self-heal the corrupted primary slot from the verified backup copy.
+			if healErr := s.writeAt(s.slotOffset(s.BaseOffset, slotIdx), dst[:n]); healErr == nil {
+				_ = Commit()
+			}
+		}
+		return n, valid, err
 	}
 	return 0, false, nil
 }

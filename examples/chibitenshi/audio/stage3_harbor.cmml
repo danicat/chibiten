@@ -1,0 +1,372 @@
+// Chibi Tenshi Stage 3 Theme: "Lantern Harbor Nocturne"
+// East-Asian Action harbor nocturne in E Minor / G Major (134 BPM, 24 bars).
+// Full 9-channel YM2612 FM + SN76489 PSG arrangement (PSG3 idle for zero-ducking SFX):
+// driving warm_bass pedal tones & fifth leaps, breathy E-minor pentatonic sky_flute lead
+// (with angel_bell breakdown and hero_brass climax), 4-note FM3 plucked koto-harp stabs
+// and twilight angel_organ bridge pads, Koshiro stereo delay echo & bridge cloud_strings,
+// plucked koto 16th-note ostinato & lantern bell counter-melody, galloping FM6 toms,
+// shimmering PSG1/PSG2 lantern arps & chimes, and crisp 16th-note noise shakers.
+
+import "chibitenshi_instruments.cmml"
+
+song "stage3_harbor" {
+  tempo = 134
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- FM1: Driving Nocturnal Pedal Bass & Leaping Fifths/Octaves ---
+
+pattern h_bass_a =
+  E2:8 E2:8 B2:8 E3:8 B2:8 E2:8 G2:8 B2:8 |
+  D2:8 D2:8 A2:8 D3:8 A2:8 D2:8 E2:8 A2:8 |
+  C2:8 C2:8 G2:8 C3:8 G2:8 C2:8 D2:8 G2:8 |
+  B1:8 B1:8 F#2:8 B2:8 F#2:8 B1:8 D2:8 F#2:8 |
+
+pattern h_bass_a2 =
+  E2:8 E2->E3:8 E3:8 B2:8 E2:8 B2:8 D3:8 B2:8 |
+  G1:8 G1->G2:8 G2:8 D2:8 G1:8 D2:8 E2:8 D2:8 |
+  A1:8 A1->A2:8 A2:8 E2:8 A1:8 E2:8 G2:8 E2:8 |
+  D2:8 D2->D3:8 D3:8 A2:8 D2:8 F#2:8 A2:8 D2:8 |
+
+pattern h_bass_b =
+  G1:4 G2:8 R:8 G1:8 D2:8 G2:4 |
+  D2:4 D3:8 R:8 D2:8 A2:8 D3:4 |
+  E1:4 E2:8 R:8 E1:8 B1:8 E2:4 |
+  C2:8 C3:8 G2:8 C2:8 D2:8 F#2:8 A2:8 D2:8 |
+
+pattern h_bass_c =
+  E2:8 E2->E3:8 B2:8 E3:8 E2:8 B2:8 D3:8 B2:8 |
+  C2:8 C2->C3:8 G2:8 C3:8 C2:8 G2:8 A2:8 G2:8 |
+  G1:8 G1->G2:8 D2:8 G2:8 G1:8 D2:8 E2:8 D2:8 |
+  D2:8 D3:8 A2:8 F#2:8 B1:8 B2:8 F#2:8 B1:8 |
+
+pattern h_bass_d =
+  (E1 E1 E2 R):16 E1:8 B1:8 E2:8 B1:8 G2:8 B2:8 |
+  (E1 E1 E2 R):16 E1:8 B1:8 D2:8 E2:8 G2:8 B2:8 |
+  (C2 C2 C3 R):16 C2:8 G2:8 (D2 D2 D3 R):16 D2:8 A2:8 |
+  (E2 E2 E3 R):16 E2:8 B2:8 B1:8 B2:8 F#2:8 B1:8 |
+
+pattern h_bass_c2 =
+  E2:8 E2->E3:8 B2:8 E3:8 E2:8 B2:8 D3:8 B2:8 |
+  C2:8 C2->C3:8 G2:8 C3:8 C2:8 G2:8 A2:8 G2:8 |
+  G1:8 G1->G2:8 D2:8 G2:8 D2:8 D2->D3:8 A2:8 D3:8 |
+  B1:8 B2:8 F#2:8 B1:8 E2:4 B1:8 E2:8 |
+
+// --- FM2: Expressive E-Minor / G-Major Pentatonic Lead ---
+
+pattern h_lead_a =
+  E5:8 G5:8 A5:8 B5:8 D6:4 B5:8 A5:8 |
+  A5:4. G5:8 E5:8 D5:8 E5:8 G5:8 |
+  G5:8 A5:8 G5:8 E5:8 D5:8 E5:8 G5:8 A5:8 |
+  B5:4 A5:8 F#5:8 E5:4. R:8 |
+
+pattern h_lead_a2 =
+  G5->A5:16 A5:16 B5:8 D6:8 E6:8 D6:8 B5:8 A5:8 G5:8 |
+  B5:8 D6:8 E6:8 D6:8 B5:8 A5:8 G5:8 A5:8 |
+  A5:8 C6:8 D6:8 E6:8 D6:8 C6:8 A5:4 |
+  A5:8 B5:8 A5:8 F#5:8 D5:4. R:8 |
+
+pattern h_lead_b =
+  D6:4. B5:8 A5:8 G5:8 B5:8 D6:8~ |
+  :8 A5:8 F#5:8 A5:8 B5:4 A5:4 |
+  G5:4. A5:8 B5:8 D6:8 B5:8 A5:8 |
+  G5:8 E5:8 G5:8 A5:8 A5:4. R:8 |
+
+pattern h_lead_c =
+  E6:8 D6:8 B5:8 A5:8 G5:8 B5:8 D6:8 E6:8~ |
+  :8 D6:8 C6:8 A5:8 G5:8 A5:8 C6:8 D6:8 |
+  D6:8 B5:8 G5:8 A5:8 B5:8 D6:8 E6:8 D6:8 |
+  A5:8 F#5:8 A5:8 B5:8 B5:4. R:8 |
+
+pattern h_lead_d =
+  E6:8 R:8 B5:8 R:8 D6:8 B5:8 A5:8 G5:8 |
+  A5:8 R:8 G5:8 R:8 B5:8 A5:8 G5:8 E5:8 |
+  G5:8 E5:8 G5:8 A5:8 A5:8 B5:8 D6:8 B5:8 |
+  E6:8 D6:8 B5:8 A5:8 F#5:8 A5:8 B5:8 R:8 |
+
+pattern h_lead_c2 =
+  E6:8 D6:8 B5:8 A5:8 G5:8 B5:8 D6:8 E6:8~ |
+  :8 D6:8 C6:8 A5:8 G5:8 A5:8 C6:8 D6:8 |
+  D6:8 B5:8 G5:8 B5:8 A5:8 F#5:8 A5:8 D6:8 |
+  B5:8 A5:8 F#5:8 B5:8 E6:4. R:8 |
+
+// --- FM3 Special Mode: Plucked Koto-Harp Stabs & Warm Twilight Pads ---
+
+pattern h_chords_a =
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [E4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [D4 E4 A4 D5]:8@staccato R:8 R:4 [D4 E4 A4 D5]:8@staccato R:8 R:4 |
+  [C4 E4 G4 D5]:8@staccato R:8 R:4 [C4 E4 G4 E5]:8@staccato R:8 R:4 |
+  [B3 D4 F#4 A4]:8@staccato R:8 R:4 [B3 D4 F#4 B4]:4@marcato R:4 |
+
+pattern h_chords_a2 =
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [E4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [G4 B4 D5 E5]:8@staccato R:8 R:4 [G4 B4 D5 G5]:8@staccato R:8 R:4 |
+  [A4 C5 E5 G5]:8@staccato R:8 R:4 [A4 C5 E5 A5]:8@staccato R:8 R:4 |
+  [D4 F#4 A4 D5]:4 R:4 [D4 F#4 A4 E5]:4. R:8 |
+
+pattern h_chords_b =
+  [G3 B3 D4 E4]:2. R:4 |
+  [D4 F#4 A4 E5]:2. R:4 |
+  [E3 G3 B3 D4]:2. R:4 |
+  [C4 E4 G4 D5]:4 R:4 [D4 F#4 A4 D5]:4 R:4 |
+
+pattern h_chords_c =
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [E4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [C4 E4 G4 D5]:8@staccato R:8 R:4 [C4 E4 G4 E5]:8@staccato R:8 R:4 |
+  [G4 B4 D5 E5]:8@staccato R:8 R:4 [G4 B4 D5 G5]:8@staccato R:8 R:4 |
+  [D4 F#4 A4 D5]:4 [B3 D4 F#4 A4]:4 [B3 D4 F#4 B4]:4. R:8 |
+
+pattern h_chords_d =
+  [E4 G4 B4 E5]:8@staccato R:8 R:8 [E4 G4 B4 D5]:8@staccato R:2 |
+  [E4 G4 A4 D5]:8@staccato R:8 R:8 [E4 G4 B4 E5]:8@staccato R:2 |
+  [C4 E4 G4 D5]:8@staccato R:8 R:4 [D4 E4 A4 D5]:8@staccato R:8 R:4 |
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [B3 D4 F#4 B4]:4@marcato R:4 |
+
+pattern h_chords_c2 =
+  [E4 G4 B4 E5]:8@staccato R:8 R:4 [E4 G4 B4 D5]:8@staccato R:8 R:4 |
+  [C4 E4 G4 D5]:8@staccato R:8 R:4 [C4 E4 G4 E5]:8@staccato R:8 R:4 |
+  [G4 B4 D5 E5]:8@staccato R:8 R:4 [D4 F#4 A4 D5]:8@staccato R:8 R:4 |
+  [B3 D4 F#4 A4]:4 [B3 D4 F#4 B4]:4 [E4 G4 B4 E5]:4. R:8 |
+
+// --- FM4 Bridge: Legato Twilight Cloud Strings ---
+
+pattern h_strings_b =
+  B4:2 D5:2 |
+  A4:2 F#5:2 |
+  G4:2 B4:4 G4:4 |
+  G4:2 A4:4 F#4:4 |
+
+// --- FM5: Plucked Koto Ostinato & Lantern Bell Counter-Melody ---
+
+pattern h_cnt_a =
+  R:2 B4:8 E5:8 G5:8 R:8 |
+  R:2 A4:8 D5:8 E5:8 R:8 |
+  R:2 E5:8 G5:8 A5:8 R:8 |
+  R:2 F#5:8 A5:8 B5:8 R:8 |
+
+pattern h_cnt_a2 =
+  R:2 B5:8 G5:8 E5:8 R:8 |
+  R:2 D6:8 B5:8 G5:8 R:8 |
+  R:2 C6:8 E6:8 A5:8 R:8 |
+  R:2 F#5:8 A5:8 D6:8 R:8 |
+
+pattern h_cnt_b =
+  G5:8 B5:8 D6:4 R:2 |
+  A5:8 F#5:8 D5:4 R:2 |
+  E5:8 G5:8 B5:4 R:2 |
+  C5:8 E5:8 G5:4 F#5:8 A5:8 D6:4 |
+
+pattern h_cnt_c =
+  G5:8 E5:8 B4:8 E5:8 G5:8 B5:8 D6:4 |
+  E5:8 G5:8 C6:8 G5:8 E5:8 D5:8 C5:4 |
+  G5:8 B5:8 D6:8 B5:8 G5:8 E5:8 D5:4 |
+  F#5:8 A5:8 D6:8 A5:8 F#5:4. R:8 |
+
+pattern h_koto_d =
+  (E5 B4 G4 B4 A4 B4 D5 B4):16*2 |
+  (E5 D5 B4 A4 G4 A4 B4 D5):16*2 |
+  (C5 G4 E4 G4 A4 G4 D5 G4):16 (D5 A4 E4 A4 B4 A4 D5 A4):16 |
+  (E5 B4 G4 B4 D5 B4 A4 B4):16 (F#5 D5 B4 D5 A5 F#5 D5 B4):16 |
+
+pattern h_cnt_c2 =
+  G5:8 E5:8 B4:8 E5:8 G5:8 B5:8 D6:4 |
+  E5:8 G5:8 C6:8 G5:8 E5:8 D5:8 C5:4 |
+  G5:8 B5:8 D6:8 B5:8 A5:8 F#5:8 D5:4 |
+  F#5:8 A5:8 B5:8 F#5:8 E5:4. R:8 |
+
+// --- PSG1 & PSG2: Shimmering Pentatonic Lantern Arps & High Chimes ---
+
+pattern h_arp_a =
+  (E5 B4 G4 B4):8*2 |
+  (D5 A4 E4 A4):8*2 |
+  (E5 C5 G4 C5):8*2 |
+  (F#5 D5 B4 D5):8*2 |
+
+pattern h_arp_a2 =
+  (E5 B4 G4 B4):8*2 |
+  (G5 D5 B4 D5):8*2 |
+  (A5 E5 C5 E5):8*2 |
+  (D5 A4 F#4 A4):8*2 |
+
+pattern h_arp_b =
+  G4:4 D5:4 G5:4 D5:4 |
+  D5:4 A4:4 D5:4 A4:4 |
+  E4:4 G4:4 E5:4 G4:4 |
+  C5:4 G4:4 D5:4 A4:4 |
+
+pattern h_arp_c =
+  E5:8 G5:8 E5:8 G5:8 E5:8 G5:8 E5:8 G5:8 |
+  C5:8 G5:8 C5:8 G5:8 C5:8 G5:8 C5:8 G5:8 |
+  G5:8 D5:8 G5:8 D5:8 G5:8 D5:8 G5:8 D5:8 |
+  D5:8 A5:8 D5:8 A5:8 D5:8 A4:8 D5:8 A4:8 |
+
+pattern h_arp_d =
+  E5:8 B4:8 G4:8 B4:8 E5:8 D5:8 B4:8 G4:8 |
+  E5:8 D5:8 B4:8 A4:8 G4:8 A4:8 B4:8 D5:8 |
+  C5:8 G4:8 E4:8 G4:8 D5:8 A4:8 E4:8 A4:8 |
+  E5:8 B4:8 G4:8 B4:8 F#5:8 D5:8 B4:8 D5:8 |
+
+pattern h_arp_c2 =
+  E5:8 G5:8 E5:8 G5:8 E5:8 G5:8 E5:8 G5:8 |
+  C5:8 G5:8 C5:8 G5:8 C5:8 G5:8 C5:8 G5:8 |
+  G5:8 D5:8 G5:8 D5:8 D5:8 A5:8 D5:8 A5:8 |
+  D5:8 A4:8 D5:8 A4:8 E5:8 G5:8 E5:4 |
+
+pattern h_chime_b =
+  R:2 G6:8 D6:8 B5:4 |
+  R:2 F#6:8 D6:8 A5:4 |
+  R:2 E6:8 B5:8 G5:4 |
+  G6:8 E6:8 R:4 F#6:8 A6:8 R:4 |
+
+pattern h_chime_c =
+  R:4 E6:8 G6:8 R:4 B6:8 G6:8 |
+  R:4 G6:8 E6:8 R:4 D6:8 C6:8 |
+  R:4 G6:8 D6:8 R:4 B6:8 G6:8 |
+  R:4 F#6:8 A6:8 B6:4. R:8 |
+
+pattern h_chime_c2 =
+  R:4 E6:8 G6:8 R:4 B6:8 G6:8 |
+  R:4 G6:8 E6:8 R:4 D6:8 C6:8 |
+  R:4 G6:8 D6:8 R:4 F#6:8 D6:8 |
+  R:4 F#6:8 B6:8 E6:4. R:8 |
+
+// --- FM6 + PSG Noise: East-Asian Galloping Toms & Crisp 16th Shakers ---
+
+drums h_beat_gallop l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . . . .  x . . o |
+  tom_hi:  | . . . .  . . . .  . . x .  . . . . |
+  tom_mid: | . . . x  . . . .  . . . x  . . . . |
+  tom_low: | . . . .  . . . x  . . . .  . . x . |
+}
+
+drums h_beat_fill l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . x . .  . . . . |
+  tom_hi:  | . . . .  . . . .  . . x .  . . . . |
+  tom_mid: | . . . .  . . . .  . . . .  x . . . |
+  tom_low: | . . . .  . . . .  . . . .  . . x x |
+}
+
+drums h_beat_bridge l16 {
+  kick:    | x . . .  . . . .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . . . .  x . . . |
+  tom_low: | . . . .  . . . .  . . . .  . . o . |
+}
+
+drums h_beat_bridge_fill l16 {
+  kick:    | x . . .  x . . .  x . . .  . . . . |
+  snare:   | . . . .  . . x .  . x . o  . . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  x . . . |
+  tom_mid: | . . . .  . . . .  . . . .  . x . . |
+  tom_low: | . . . .  . . . .  . . . .  . . x x |
+}
+
+drums h_beat_tom_drive l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . . . .  x . . . |
+  tom_hi:  | . . x .  . . . x  . . . .  . x . . |
+  tom_mid: | . . . x  . . . .  . . x .  . . x . |
+  tom_low: | . . . .  . o . .  . . . x  . . . x |
+}
+
+drums h_beat_tom_fill l16 {
+  kick:    | x . . .  x . . .  x . . .  . . . . |
+  snare:   | . . . .  . . . .  . x . .  . . . . |
+  tom_hi:  | . . x .  . . . .  . . x x  . . . . |
+  tom_mid: | . . . .  . . x .  . . . .  x x . . |
+  tom_low: | . . . .  . . . .  . . . .  . . x x |
+}
+
+drums h_hats_shaker l16 {
+  hat:      | x . x o  x . x o  x . x o  x . x o |
+}
+
+drums h_hats_chorus l16 {
+  open_hat: | . . . .  . . o .  . . . .  . . o . |
+  hat:      | x . x o  x . . o  x . x o  x . . o |
+}
+
+drums h_hats_bridge l16 {
+  hat:      | . . x .  . . x .  . . x .  . . x . |
+}
+
+drums h_hats_fill l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . x . |
+  hat:      | x . x o  x . x o  x . x .  . . . . |
+}
+
+// --- Full 9-Channel 24-Bar Arrangement (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section harbor_a (4 bars) {
+    fm1   warm_bass:     h_bass_a @f
+    fm2   sky_flute:     h_lead_a @macro(off) @pan=L @vib(5t,3t,2) @f
+    fm4   sky_flute:     h_lead_a @delay=3t @pan=R @vol=-24
+    fm3   sky_epiano:    h_chords_a @mp
+    fm5   sky_epiano:    h_cnt_a @pan=R @mf
+    fm6   h_beat_gallop: h_beat_gallop*3 h_beat_fill
+    psg1  psg_chime:     h_arp_a @mp
+    noise psg_hats:      h_hats_shaker*3 h_hats_fill
+  }
+
+  section harbor_a2 (4 bars) {
+    fm1   warm_bass:     h_bass_a2 @f
+    fm2   sky_flute:     h_lead_a2 @pan=L @vib(5t,3t,2) @f
+    fm4   sky_flute:     h_lead_a2 @delay=3t @pan=R @vol=-24
+    fm3   sky_epiano:    h_chords_a2 @mf
+    fm5   angel_bell:    h_cnt_a2 @pan=R @mf
+    fm6   h_beat_gallop: h_beat_gallop*3 h_beat_fill
+    psg1  psg_chime:     h_arp_a2 @mf
+    noise psg_hats:      h_hats_shaker*3 h_hats_fill
+  }
+
+  section harbor_b (4 bars) {
+    fm1   warm_bass:     h_bass_b @mp
+    fm2   sky_flute:     h_lead_b @macro(warm_shimmer) @pan=L @vib(5t,3t,2) @mf
+    fm3   angel_organ:   h_chords_b @mp
+    fm4   cloud_strings: h_strings_b @pan=R @mp
+    fm5   angel_bell:    h_cnt_b @pan=R @mp
+    fm6   h_beat_bridge: h_beat_bridge*3 h_beat_bridge_fill
+    psg1  psg_sparkle:   h_arp_b @p
+    psg2  psg_chime:     h_chime_b @p
+    noise psg_hats:      h_hats_bridge*3 h_hats_fill
+  }
+
+  section harbor_c (4 bars) {
+    fm1   warm_bass:     h_bass_c @ff
+    fm2   sky_flute:     h_lead_c @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   sky_flute:     h_lead_c @delay=3t @pan=R @vol=-22
+    fm3   sky_epiano:    h_chords_c @mf
+    fm5   angel_bell:    h_cnt_c @pan=R @f
+    fm6   h_beat_gallop: h_beat_gallop*3 h_beat_fill
+    psg1  psg_sparkle:   h_arp_c @mf
+    psg2  psg_chime:     h_chime_c @mp
+    noise psg_hats:      h_hats_chorus*3 h_hats_fill
+  }
+
+  section harbor_d (4 bars) {
+    fm1   warm_bass:        h_bass_d @ff
+    fm2   angel_bell:       h_lead_d @macro(off) @pan=L @vib(5t,3t,2) @f
+    fm4   angel_bell:       h_lead_d @delay=3t @pan=R @vol=-24
+    fm3   sky_epiano:       h_chords_d @mf
+    fm5   sky_epiano:       h_koto_d @pan=R @f
+    fm6   h_beat_tom_drive: h_beat_tom_drive*3 h_beat_tom_fill
+    psg1  psg_chime:        h_arp_d @mp
+    noise psg_hats:         h_hats_shaker*3 h_hats_fill
+  }
+
+  section harbor_c2 (4 bars) {
+    fm1   warm_bass:     h_bass_c2 @ff
+    fm2   hero_brass:    h_lead_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   sky_flute:     h_lead_c2 @delay=3t @pan=R @vol=-20
+    fm3   angel_organ:   h_chords_c2 @mf
+    fm5   angel_bell:    h_cnt_c2 @pan=R @f
+    fm6   h_beat_gallop: h_beat_gallop*3 h_beat_fill
+    psg1  psg_sparkle:   h_arp_c2 @mf
+    psg2  psg_chime:     h_chime_c2 @mp
+    noise psg_hats:      h_hats_chorus*3 h_hats_fill
+  }
+}

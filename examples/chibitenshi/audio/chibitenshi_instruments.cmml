@@ -1,5 +1,14 @@
 // Shared YM2612 FM + SN76489 PSG instrument bank, macros, and atomic SFX
-// for Chibi Tenshi (imported by all three song files so patch/macro/SFX IDs match).
+// for Chibi Tenshi (imported by all 12 song files so patch/macro/SFX IDs match).
+
+// --- FM Drum Patches (fixed indices 0..3) ---
+
+inst fm ym2612_kick  { preset = ym2612_kick }
+inst fm ym2612_snare { preset = ym2612_snare }
+inst fm ym2612_tom   { preset = ym2612_tom }
+inst fm ym2612_hat   { preset = ym2612_hat }
+
+// --- FM Melodic & Harmonic Patches (fixed indices 4..13) ---
 
 inst fm warm_bass {
   preset = ym2612_bass
@@ -54,10 +63,19 @@ inst fm sky_flute {
   pms    = 2
 }
 
-inst fm ym2612_kick  { preset = ym2612_kick }
-inst fm ym2612_snare { preset = ym2612_snare }
-inst fm ym2612_tom   { preset = ym2612_tom }
-inst fm ym2612_hat   { preset = ym2612_hat }
+inst fm clock_vibe {
+  preset = ym2612_bell
+  fb     = 5
+  ams    = 1
+  pms    = 2
+  op1 { dt = 3, mul = 6, tl = 22, d1r = 15, rr = 6 }
+  op3 { dt = 6, mul = 3, tl = 12, d1r = 13, rr = 6 }
+}
+
+// --- SN76489 PSG Patches (fixed indices 0..6) ---
+// Explicitly declares psg_hat and psg_snare alongside the 5 named game patches
+// so resolvePSGDrum never auto-allocates extra patches/macros on songs with or
+// without noise drum hits (e.g. tacet game_over.cmml).
 
 inst psg psg_sparkle {
   preset = psg_arp
@@ -82,6 +100,16 @@ inst psg psg_swoosh {
   preset = psg_laser
 }
 
+inst psg psg_hat {
+  preset = psg_hat
+}
+
+inst psg psg_snare {
+  preset = psg_snare
+}
+
+// --- Live YM2612 Modulator TL Macros (fixed indices 0..3) ---
+
 // Live YM2612 modulator TL filter sweep for radiant chorus brass sheen.
 macro bright_swell {
   target = op1.tl
@@ -95,6 +123,21 @@ macro warm_shimmer {
   target = op1.tl
   steps  = [28, 26, 24, 22, 24, 26]
   rate   = 3t
+  loop   = 0
+}
+
+// Snappy one-shot attack bite on op1.tl for Stage 2 and Boss brass hits.
+macro brass_stab {
+  target = op1.tl
+  steps  = [12, 16, 20, 24, 26]
+  rate   = 1t
+}
+
+// Subtle shimmering tremolo on op1.tl for Stage 4 aurora and clockwork bells.
+macro crystal_shimmer {
+  target = op1.tl
+  steps  = [24, 22, 20, 18, 20, 22, 24, 26]
+  rate   = 2t
   loop   = 0
 }
 
@@ -143,4 +186,97 @@ sfx "start" {
   prio = 10
   fm  angel_bell:  F5:70ms A5:70ms C6:70ms F6:180ms @ff
   psg psg_sparkle: A5:70ms C6:70ms F6:240ms @ff
+}
+
+// --- Campaign, Combat, Gizmo, and UI Atomic SFX (IDs 8..22) ---
+// Key-matched to D Major / A Major / F Major friendly intervals.
+// Every SFX uses at most 1 FM lane + 1 PSG lane (Z80 CSB hardware 2-slot parity),
+// referencing only the declared FM and PSG patches in chibitenshi_instruments.cmml.
+
+sfx "halo_throw" {
+  prio = 7
+  fm  angel_bell:  @vib(1t,2t,5) A5:45ms @ff D6:45ms @ff F#6:75ms @f
+  psg psg_sparkle: A4->A5:55ms @curve=exp @f D6:45ms @f F#6:65ms @mf
+}
+
+sfx "enemy_bonk" {
+  prio = 8
+  fm  ym2612_tom: D3:40ms @ff A2:70ms @f
+  psg psg_swoosh: 180Hz->520Hz:110ms @curve=exp @ff
+}
+
+sfx "enemy_defeat" {
+  prio = 8
+  fm  angel_bell: D5:45ms @ff A5:45ms @ff D6:90ms @ff
+  psg psg_hats:   C5:45ms @ff
+}
+
+sfx "orb_reflect" {
+  prio = 8
+  fm  clock_vibe: A5:60ms @ff E6:70ms @ff
+  psg psg_swoosh: 340Hz->980Hz:130ms @curve=exp @f
+}
+
+sfx "player_hurt" {
+  prio = 10
+  fm  joy_saw:   @vib(0t,2t,5) F4:55ms @ff D4:55ms @ff A3:110ms @ff
+  psg psg_snare: C4:90ms @mf
+}
+
+sfx "bounce_cloud" {
+  prio = 6
+  fm  ym2612_hat: C5:35ms @mp
+  psg psg_swoosh: 160Hz->720Hz:150ms @curve=exp @ff
+}
+
+sfx "bell_switch" {
+  prio = 9
+  fm  angel_bell: A5:280ms @ff
+  psg psg_chime:  E6:260ms @f
+}
+
+sfx "gate_open" {
+  prio = 9
+  fm  warm_bass: @vib(0t,1t,6) D2:45ms @ff C2:45ms @ff A1:50ms @f
+  psg psg_chime: R:140ms D5:55ms @f F#5:55ms @f A5:70ms @ff
+}
+
+sfx "checkpoint" {
+  prio = 9
+  fm  angel_bell:  R:40ms A5:55ms @f B5:55ms @f D6:65ms @ff F#6:85ms @ff
+  psg psg_sparkle: A4->A5:45ms @curve=exp @mp A5:55ms @mf B5:55ms @mf D6:65ms @f F#6:80ms @f
+}
+
+sfx "boss_hit" {
+  prio = 9
+  fm  hero_brass: D3:65ms @fff A2:125ms @ff
+  psg psg_snare:  C4:120ms @ff
+}
+
+sfx "boss_defeat" {
+  prio = 10
+  fm  angel_bell: D3->D2:100ms @curve=exp @ff R:40ms E3->E2:100ms @curve=exp @ff R:40ms A3->A2:90ms @curve=exp @ff D5:50ms @ff F#5:50ms @ff A5:50ms @ff D6:55ms @ff F#6:75ms @ff
+  psg psg_snare:  C4:100ms @ff R:40ms C4:100ms @ff R:40ms C4:110ms @ff
+}
+
+sfx "text_blip" {
+  prio = 3
+  psg psg_chime: A5:35ms @mp
+}
+
+sfx "tunnel_deny" {
+  prio = 5
+  psg psg_swoosh: G4:45ms @mp E4:65ms @mp
+}
+
+sfx "claw_scratch" {
+  prio = 7
+  fm  ym2612_hat: C6:30ms @ff G6:30ms @ff C7:35ms @f
+  psg psg_swoosh: 920Hz->280Hz:95ms @curve=exp @ff
+}
+
+sfx "upgrade_get" {
+  prio = 10
+  fm  hero_brass:  D5:65ms @ff F#5:65ms @ff A5:65ms @ff D6:75ms @fff F#6:150ms @fff
+  psg psg_sparkle: D5:65ms @f  F#5:65ms @f  A5:65ms @f  D6:75ms @ff  F#6:150ms @ff
 }

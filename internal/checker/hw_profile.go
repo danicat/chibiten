@@ -16,6 +16,7 @@ package checker
 
 import (
 	"fmt"
+	"go/constant"
 	"go/token"
 	"go/types"
 
@@ -128,6 +129,7 @@ func (c *checkerState) populateHWProfile(pkgs []*packages.Package) {
 
 	var rodataBytes uint64
 	var nonDirectiveEmbedBytes uint64
+	seenConstStrings := make(map[*types.Const]bool)
 	for _, pkg := range pkgs {
 		if pkg.Types == nil {
 			continue
@@ -151,6 +153,17 @@ func (c *checkerState) populateHWProfile(pkgs []*packages.Package) {
 			}
 			if c.res.RodataVars[v] || (c.staticInitVars[v] && !c.writtenVars[v]) {
 				rodataBytes += uint64(estimateGoTypeSize(v.Type()))
+			}
+		}
+		// Count referenced package-level const string payloads baked into ROM .rodata.
+		if pkg.TypesInfo != nil {
+			for _, obj := range pkg.TypesInfo.Uses {
+				cObj, ok := obj.(*types.Const)
+				if !ok || seenConstStrings[cObj] || cObj.Val() == nil || cObj.Val().Kind() != constant.String {
+					continue
+				}
+				seenConstStrings[cObj] = true
+				rodataBytes += uint64(len(constant.StringVal(cObj.Val())))
 			}
 		}
 	}

@@ -30,10 +30,6 @@ func (l *lowerer) roAnalyzer() *analysis.ROAnalyzer {
 	return l.ro
 }
 
-func (l *lowerer) cachedParents(body *ast.BlockStmt) map[ast.Node]ast.Node {
-	return l.roAnalyzer().CachedParents(body)
-}
-
 func (l *lowerer) isReturnReadOnly(fn *types.Func, resIdx int) bool {
 	return l.roAnalyzer().IsReturnReadOnly(fn, resIdx)
 }

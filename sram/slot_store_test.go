@@ -40,13 +40,20 @@ func TestSlotStoreSaveLoadBackupAndErase(t *testing.T) {
 		t.Fatalf("Load got (%q, %v, %v), want (%q, true, nil)", string(out[:n]), ok, err, string(payload))
 	}
 
-	// Corrupt primary slot and verify automatic backup recovery.
+	// Corrupt primary slot and verify automatic backup recovery + primary self-heal.
 	if err := WriteUint8(store.BaseOffset+64+10, 0xFF); err != nil {
 		t.Fatalf("corrupt write failed: %v", err)
 	}
 	n, ok, err = store.Load(1, out[:])
 	if err != nil || !ok || string(out[:n]) != string(payload) {
 		t.Fatalf("backup recovery Load got (%q, %v, %v), want (%q, true, nil)", string(out[:n]), ok, err, string(payload))
+	}
+	// Verify primary slot was self-healed by reading directly from primary without backup.
+	primaryOnly := store
+	primaryOnly.BackupBase = 0
+	n, ok, err = primaryOnly.Load(1, out[:])
+	if err != nil || !ok || string(out[:n]) != string(payload) {
+		t.Fatalf("primary self-heal check got (%q, %v, %v), want (%q, true, nil)", string(out[:n]), ok, err, string(payload))
 	}
 
 	// Erase invalidates both primary and backup.
@@ -57,4 +64,20 @@ func TestSlotStoreSaveLoadBackupAndErase(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("Load after Erase got (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
+}
+
+func TestSlotStoreRejectsUndersizedStride(t *testing.T) {
+	store := SlotStore{
+		SlotStride:  8, // smaller than SlotHeaderSize (10) + PayloadSize (4)
+		PayloadSize: 4,
+		SlotCount:   1,
+		Version:     1,
+		Magic:       [4]byte{'T', 'E', 'S', 'T'},
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic when SlotStride < SlotHeaderSize + PayloadSize")
+		}
+	}()
+	_ = store.Save(0, []byte("abcd"))
 }

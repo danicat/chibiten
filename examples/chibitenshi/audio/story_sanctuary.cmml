@@ -1,0 +1,237 @@
+// Chibi Tenshi Cutscene Theme: "Whispers of the Sanctuary"
+// Serene, warm storybook sanctuary theme in F Major (98 BPM, 16 bars, @loop).
+// Anchored by the Sanctuary Motif (F-A-C-G celesta phrase from Tenshi's Cloud)
+// with soft 4-note FM3 chords, dreamy stereo bell echo, legato anime flute,
+// light brushed percussion so dialogue breathes, and PSG3 kept idle for SFX.
+
+import "chibitenshi_instruments.cmml"
+
+song "story_sanctuary" {
+  tempo = 98
+  time  = 4/4
+  lfo   = 5.0hz
+}
+
+// --- FM1: Gentle Round Sanctuary Bass ---
+
+pattern s_bass_a =
+  F2:4. C2:8 F2:4 C2:4 |
+  C2:4. G2:8 C2:4 G2:4 |
+  D2:4. A2:8 D2:4 A2:4 |
+  Bb1:4 F2:4 C2:4 G2:4 |
+
+pattern s_bass_a2 =
+  F2:4. C2:8 F2:4 C2:4 |
+  A1:4. E2:8 A2:4 E2:4 |
+  Bb1:4. F2:8 Bb2:4 F2:4 |
+  C2:4 G2:4 F2:4 C2:4 |
+
+pattern s_bass_b =
+  Bb1:2 F2:4 Bb2:4 |
+  A1:2 E2:4 A2:4 |
+  G1:2 D2:4 G2:4 |
+  C2:2 G2:4 C3:4 |
+
+pattern s_bass_c =
+  F2:4. C2:8 F2:4 C2:4 |
+  D2:4. A2:8 D2:4 A2:4 |
+  Bb1:4 F2:4 C2:4 G2:4 |
+  F2:4 C2:4 F2:4. R:8 |
+
+// --- FM2: Delicate Sanctuary Motif Celesta Lead ---
+
+pattern s_lead_a =
+  C5:8 F5:8 A5:4. G5:8 F5:8 C5:8 |
+  E5:8 G5:8 C6:4. A5:8 G5:8 E5:8 |
+  F5:8 A5:8 D6:4. C6:8 A5:8 F5:8 |
+  D5:8 F5:8 Bb5:4 G5:4. R:8 |
+
+pattern s_lead_a2 =
+  C5:8 F5:8 A5:4 C6:4 A5:8 G5:8 |
+  E5:8 G5:8 A5:4 C6:4 G5:4 |
+  D5:8 F5:8 Bb5:4 A5:4 F5:4 |
+  G5:4 E5:4 F5:4. R:8 |
+
+pattern s_lead_b =
+  A5:4. F5:8 D5:4 F5:4 |
+  G5:4. E5:8 C5:4 E5:4 |
+  F5:4. D5:8 Bb4:4 D5:4 |
+  G5:4 A5:4 C6:4 G5:4 |
+
+pattern s_lead_c =
+  C6:4 A5:8 F5:8 A5:4 G5:8 F5:8~ |
+  :4 D5:8 F5:8 A5:4 F5:4 |
+  D5:8 F5:8 Bb5:4 G5:8 A5:8 C6:4~ |
+  :4 A5:8 G5:8 F5:4. R:8 |
+
+// --- FM3 Special Mode: Lush Soft 4-Note Polyphonic Chords ---
+
+pattern s_chords_a =
+  [F3 A3 C4 F4]:2. R:4 |
+  [E3 G3 C4 E4]:2. R:4 |
+  [D3 F3 A3 C4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2 [E3 G3 C4 E4]:4. R:8 |
+
+pattern s_chords_a2 =
+  [F3 A3 C4 F4]:2 [F3 A3 C4 A4]:4 R:4 |
+  [E3 A3 C4 E4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [E3 G3 C4 E4]:2 [F3 A3 C4 F4]:4. R:8 |
+
+pattern s_chords_b =
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [C3 E3 A3 C4]:2. R:4 |
+  [D3 G3 Bb3 D4]:2. R:4 |
+  [E3 G3 C4 E4]:2 [E3 G3 C4 G4]:4 R:4 |
+
+pattern s_chords_c =
+  [F3 A3 C4 F4]:2. R:4 |
+  [D3 F3 A3 C4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2 [E3 G3 C4 E4]:2 |
+  [F3 A3 C4 F4]:2. R:4 |
+
+// --- FM4 Bridge: Legato Cloud Strings Counter-Line ---
+
+pattern s_strings_b =
+  F4:2 D4:2 |
+  E4:2 C4:2 |
+  D4:2 Bb4:4 G4:4 |
+  G4:2 C5:4 R:4 |
+
+// --- FM5: Warm Legato Anime-Flute Counter-Melody ---
+
+pattern s_flute_a =
+  R:2 A4:4 C5:4 |
+  R:2 G4:4 C5:4 |
+  R:2 A4:4 F4:4 |
+  R:2 G4:8 A4:8 C5:4 |
+
+pattern s_flute_a2 =
+  R:2 F5:4 C5:4 |
+  R:2 E5:4 C5:4 |
+  R:2 D5:4 F5:4 |
+  E5:4 C5:4 A4:4. R:8 |
+
+pattern s_flute_b =
+  R:4 D5:4 F5:4 A5:4 |
+  R:4 C5:4 E5:4 G5:4 |
+  R:4 Bb4:4 D5:4 F5:4 |
+  E5:4 G5:4 E5:4 C5:4 |
+
+pattern s_flute_c =
+  A4:4 C5:4 F5:4 C5:4 |
+  A4:4 F4:4 D5:4 A4:4 |
+  Bb4:4 F5:4 E5:4 G5:4 |
+  A5:4 F5:4 C5:4. R:8 |
+
+// --- PSG1 & PSG2: Soft Harp Arpeggios & Sparse Starlight Twinkles ---
+
+pattern s_harp_a =
+  (F5 C5 A4 C5):8 R:2 |
+  (E5 C5 G4 C5):8 R:2 |
+  (F5 D5 A4 D5):8 R:2 |
+  (F5 D5 Bb4 D5):8 G5:8 E5:8 C5:4 |
+
+pattern s_harp_a2 =
+  (F5 C5 A4 C5):8 R:2 |
+  (E5 C5 A4 C5):8 R:2 |
+  (F5 D5 Bb4 D5):8 R:2 |
+  (G5 E5 C5 E5):8 F5:8 C5:8 A4:4 |
+
+pattern s_harp_b =
+  (F5 D5 Bb4 D5):8 R:2 |
+  (E5 C5 A4 C5):8 R:2 |
+  (G5 D5 Bb4 D5):8 R:2 |
+  R:2 (G5 E5 C5 E5):8 |
+
+pattern s_harp_c =
+  (F5 C5 A4 C5):8*2 |
+  (F5 D5 A4 D5):8*2 |
+  (F5 D5 Bb4 D5):8 (G5 E5 C5 E5):8 |
+  (F5 C5 A4 C5):8 F5:4. R:8 |
+
+pattern s_twinkle_a =
+  R:2. C6:8 A5:8 |
+  R:2. G5:8 E5:8 |
+  R:2. A5:8 F5:8 |
+  R:2 G5:4 R:4 |
+
+pattern s_twinkle_c =
+  R:2 C6:8 F6:8 R:4 |
+  R:2 A5:8 D6:8 R:4 |
+  R:4 Bb5:8 D6:8 R:4 C6:8 E6:8 |
+  R:4 F6:8 C6:8 A5:4. R:8 |
+
+// --- FM6 + PSG Noise: Whispered Brushed Percussion (Dialogue-Friendly) ---
+
+drums s_beat_whisper l16 {
+  kick: | o . . .  . . . .  . . . .  . . . . |
+  hat:  | . . o .  . . o .  . . o .  . . o . |
+}
+
+drums s_beat_gentle l16 {
+  kick:  | o . . .  . . . .  o . . .  . . . . |
+  snare: | . . . .  o . . .  . . . .  o . . . |
+  hat:   | . . o .  . . o .  . . o .  . . o . |
+}
+
+drums s_beat_fill l16 {
+  kick: | o . . .  . . . .  o . . .  . . . . |
+  tom:  | . . . .  . . . .  . . . .  . . o . |
+  hat:  | . . o .  . . o .  . . o .  . . . . |
+}
+
+drums s_shaker_soft l16 {
+  hat: | . . o .  . . o .  . . o .  . . o . |
+}
+
+// --- Full 10-Channel Sanctuary Arrangement (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section sanc_a (4 bars) {
+    fm1   warm_bass:      s_bass_a @mp
+    fm2   angel_bell:     s_lead_a @macro(off) @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:     s_lead_a @delay=3t @pan=R @vol=-24
+    fm3   sky_epiano:     s_chords_a @mp
+    fm5   sky_flute:      s_flute_a @pan=R @mp
+    fm6   s_beat_whisper: s_beat_whisper*3 s_beat_fill
+    psg1  psg_chime:      s_harp_a @p
+    psg2  psg_sparkle:    s_twinkle_a @p
+    noise psg_hats:       s_shaker_soft*4
+  }
+
+  section sanc_a2 (4 bars) {
+    fm1   warm_bass:     s_bass_a2 @mf
+    fm2   angel_bell:    s_lead_a2 @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:    s_lead_a2 @delay=3t @pan=R @vol=-24
+    fm3   sky_epiano:    s_chords_a2 @mp
+    fm5   sky_flute:     s_flute_a2 @pan=R @mp
+    fm6   s_beat_gentle: s_beat_gentle*3 s_beat_fill
+    psg1  psg_chime:     s_harp_a2 @p
+    noise psg_hats:      s_shaker_soft*4
+  }
+
+  section sanc_b (4 bars) {
+    fm1   warm_bass:     s_bass_b @mp
+    fm2   angel_bell:    s_lead_b @macro(warm_shimmer) @pan=L @vib(6t,3t,2) @f
+    fm3   angel_organ:   s_chords_b @mp
+    fm4   cloud_strings: s_strings_b @pan=R @mp
+    fm5   sky_flute:     s_flute_b @pan=R @mp
+    fm6   s_beat_gentle: s_beat_gentle*3 s_beat_fill
+    psg1  psg_chime:     s_harp_b @p
+    noise psg_hats:      s_shaker_soft*4
+  }
+
+  section sanc_c (4 bars) {
+    fm1   warm_bass:      s_bass_c @mf
+    fm2   angel_bell:     s_lead_c @macro(warm_shimmer) @pan=L @vib(6t,3t,2) @f
+    fm4   angel_bell:     s_lead_c @delay=3t @pan=R @vol=-24
+    fm3   sky_epiano:     s_chords_c @mp
+    fm5   sky_flute:      s_flute_c @pan=R @mp
+    fm6   s_beat_whisper: s_beat_whisper*3 s_beat_fill
+    psg1  psg_chime:      s_harp_c @mp
+    psg2  psg_sparkle:    s_twinkle_c @p
+    noise psg_hats:       s_shaker_soft*4
+  }
+}

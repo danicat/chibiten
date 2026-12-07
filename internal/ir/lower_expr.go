@@ -1365,6 +1365,52 @@ func (fb *funcBuilder) lowerBuiltin(name string, ex *ast.CallExpr, irT *Type) (*
 		}
 		return fb.cur.ConstInt(VoidType, 0), nil
 
+	case "min", "max":
+		isInt := irT != nil && (irT.Kind == TypeI8 || irT.Kind == TypeU8 || irT.Kind == TypeI16 || irT.Kind == TypeU16 || irT.Kind == TypeI32 || irT.Kind == TypeU32)
+		if len(ex.Args) == 0 || !isInt {
+			return nil, fmt.Errorf("ir: unsupported %s builtin on type %v", name, irT)
+		}
+		acc, err := fb.lowerExpr(ex.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		acc = fb.convertIfNeeded(acc, irT)
+		var cond CondKind
+		if name == "min" {
+			if irT.IsSigned() {
+				cond = CondLT
+			} else {
+				cond = CondULT
+			}
+		} else {
+			if irT.IsSigned() {
+				cond = CondGT
+			} else {
+				cond = CondUGT
+			}
+		}
+		for _, arg := range ex.Args[1:] {
+			rhs, err := fb.lowerExpr(arg)
+			if err != nil {
+				return nil, err
+			}
+			rhs = fb.convertIfNeeded(rhs, irT)
+			cmp := fb.cur.NewValue(OpCmp, BoolType, rhs, acc)
+			cmp.AuxCond = cond
+			takeRHS := fb.fn.NewBlock(name + "_rhs")
+			keepAcc := fb.fn.NewBlock(name + "_acc")
+			merge := fb.fn.NewBlock(name + "_merge")
+			res := merge.NewParam(irT)
+			fb.cur.Term = Terminator{Kind: TermIf, Cond: cmp, Then: takeRHS, Else: keepAcc}
+			fb.cur = takeRHS
+			fb.cur.Term = Terminator{Kind: TermJump, Target: merge, Args: []*Value{rhs}}
+			fb.cur = keepAcc
+			fb.cur.Term = Terminator{Kind: TermJump, Target: merge, Args: []*Value{acc}}
+			fb.cur = merge
+			acc = res
+		}
+		return acc, nil
+
 	case "panic":
 		msg := "panic"
 		if len(ex.Args) == 1 {

@@ -1,11 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="24" fill="#101830"/>
-  <rect x="20" y="24" width="88" height="60" rx="8" fill="#1E2C58" stroke="#48A8FF" stroke-width="4"/>
-  <rect x="30" y="34" width="68" height="40" rx="4" fill="#0B1020"/>
-  <rect x="40" y="46" width="12" height="16" fill="#F0E060"/>
-  <rect x="58" y="42" width="12" height="20" fill="#48D8FF"/>
-  <rect x="76" y="48" width="12" height="14" fill="#FF5870"/>
-  <circle cx="42" cy="102" r="9" fill="#48A8FF"/>
-  <circle cx="68" cy="102" r="6" fill="#F0E060"/>
-  <circle cx="86" cy="102" r="6" fill="#FF5870"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <filter id="cb-sticker-halo" x="-16%" y="-16%" width="132%" height="132%">
+      <feMorphology in="SourceAlpha" operator="dilate" radius="4" result="expanded"/>
+      <feFlood flood-color="#FFFBF5" result="haloColor"/>
+      <feComposite in="haloColor" in2="expanded" operator="in" result="whiteRim"/>
+      <feMerge>
+        <feMergeNode in="whiteRim"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#cb-sticker-halo)">
+    <!-- Left 3-lobe fluffy angel wing -->
+    <g>
+      <path d="M 41 56
+               C 33 43, 23 30, 17 25.5
+               C 12.5 22.5, 9.5 27.5, 11.5 37.5
+               C 13.5 47.5, 18.5 54, 24 57
+               C 15.5 55, 10.5 58.5, 12 64.5
+               C 13.5 69, 19.5 71, 25.5 70.5
+               C 18 70.5, 14 74.5, 16.5 79.5
+               C 19 83.5, 27 84.5, 39 82 Z"
+        fill="#FFFBF5" stroke="#4A355E" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M 24 57 Q 29.5 60.5, 35 64" stroke="#4A355E" stroke-width="4.4" stroke-linecap="round"/>
+      <path d="M 25.5 70.5 Q 30.5 72.5, 35 73.5" stroke="#4A355E" stroke-width="4.4" stroke-linecap="round"/>
+    </g>
+    <!-- Right 3-lobe fluffy angel wing (mirrored) -->
+    <g transform="translate(128, 0) scale(-1, 1)">
+      <path d="M 41 56
+               C 33 43, 23 30, 17 25.5
+               C 12.5 22.5, 9.5 27.5, 11.5 37.5
+               C 13.5 47.5, 18.5 54, 24 57
+               C 15.5 55, 10.5 58.5, 12 64.5
+               C 13.5 69, 19.5 71, 25.5 70.5
+               C 18 70.5, 14 74.5, 16.5 79.5
+               C 19 83.5, 27 84.5, 39 82 Z"
+        fill="#FFFBF5" stroke="#4A355E" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M 24 57 Q 29.5 60.5, 35 64" stroke="#4A355E" stroke-width="4.4" stroke-linecap="round"/>
+      <path d="M 25.5 70.5 Q 30.5 72.5, 35 73.5" stroke="#4A355E" stroke-width="4.4" stroke-linecap="round"/>
+    </g>
+    <!-- Floating golden angel halo -->
+    <ellipse cx="64" cy="29.5" rx="18.5" ry="5.5" fill="none" stroke="#4A355E" stroke-width="8.4"/>
+    <ellipse cx="64" cy="29.5" rx="18.5" ry="5.5" fill="none" stroke="#FEF08A" stroke-width="4.4"/>
+    <!-- Happy =^.^= Cream Cat head -->
+    <path d="M 41.5 63.5 L 39.5 43.5 L 55.5 52.5 C 60.5 51, 67.5 51, 72.5 52.5 L 88.5 43.5 L 86.5 63.5 C 89.5 68, 91 73.5, 91 79.5 C 91 95.5, 79 105.5, 64 105.5 C 49 105.5, 37 95.5, 37 79.5 C 37 73.5, 38.5 68, 41.5 63.5 Z"
+      fill="#FFFBF5" stroke="#4A355E" stroke-width="5.2" stroke-linejoin="round"/>
+    <!-- Pink inner ears -->
+    <path d="M 44 60 L 43 49.5 L 52 54.5 Z" fill="#FDA4AF"/>
+    <path d="M 84 60 L 85 49.5 L 76 54.5 Z" fill="#FDA4AF"/>
+    <!-- Happy curved ^ ^ eyes -->
+    <path d="M 47.5 79 Q 53 69 58.5 79" stroke="#4A355E" stroke-width="4.6" stroke-linecap="round"/>
+    <path d="M 69.5 79 Q 75 69 80.5 79" stroke="#4A355E" stroke-width="4.6" stroke-linecap="round"/>
+    <!-- Rosy cheeks, pink dot nose, happy :3 smile -->
+    <ellipse cx="46.5" cy="87.5" rx="5" ry="3.1" fill="#FDA4AF" opacity="0.92"/>
+    <ellipse cx="81.5" cy="87.5" rx="5" ry="3.1" fill="#FDA4AF" opacity="0.92"/>
+    <circle cx="64" cy="84" r="3.2" fill="#FDA4AF"/>
+    <path d="M 56.5 90.5 Q 60.2 96 64 90.5 Q 67.8 96 71.5 90.5" stroke="#4A355E" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Crisp cream knockout behind = whiskers -->
+    <g stroke="#FFFBF5" stroke-width="8.2" stroke-linecap="round">
+      <line x1="23.5" y1="81.5" x2="40" y2="83.5"/>
+      <line x1="23.5" y1="90.5" x2="40" y2="89.5"/>
+      <line x1="88" y1="83.5" x2="104.5" y2="81.5"/>
+      <line x1="88" y1="89.5" x2="104.5" y2="90.5"/>
+    </g>
+    <!-- Prominent = whiskers -->
+    <g stroke="#4A355E" stroke-width="4.4" stroke-linecap="round">
+      <line x1="23.5" y1="81.5" x2="40" y2="83.5"/>
+      <line x1="23.5" y1="90.5" x2="40" y2="89.5"/>
+      <line x1="88" y1="83.5" x2="104.5" y2="81.5"/>
+      <line x1="88" y1="89.5" x2="104.5" y2="90.5"/>
+    </g>
+  </g>
 </svg>

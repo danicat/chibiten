@@ -1,0 +1,497 @@
+// Chibi Tenshi Final Boss Theme: "Lord of Naptime" (Count Nemu)
+// Theatrical, relentless 16-bit Mega Drive neoclassical overdrive final boss battle
+// in E Minor / E Phrygian (166 BPM, 32 bars @loop).
+// Full 9-channel YM2612 FM + SN76489 PSG arrangement (PSG3 idle for zero-ducking SFX):
+// relentless :16 octave slap bass with Phrygian F shifts, blazing twin saw leads in
+// 3rds/6ths (fm2 L + fm4 R), dramatic 4-note FM3 cathedral organ chords, Count Nemu's
+// signature Alarm-Bell Motif (E5-F5-E5-B4 on fm5 angel_bell + psg2 chime) punctuating
+// every 4th bar (Bars 4, 8, 12, 16, 20, 24, 28, 32) with clean chord-aligned voice
+// leading, clockwork overdrive FM drums, frantic :16 PSG1 arps, and relentless hats.
+
+import "chibitenshi_instruments.cmml"
+
+song "final_boss_nemu" {
+  tempo = 166
+  time  = 4/4
+  lfo   = 5.5hz
+}
+
+// --- FM1: Relentless :16 Octave Slap Bass with Phrygian F Shifts ---
+
+pattern n_bass_intro =
+  (E1 E2 E1 E2):16*4 |
+  (F1 F2 F1 F2):16*4 |
+  (E1 E2 E1 E2):16*2 (D1 D2 D1 D2):16*2 |
+  (E1 E2 E1 E2):16 (F1 F2 F1 F2):16 (E1 E2 E1 E2):16 (B1:8 F#2:8) |
+
+pattern n_bass_a =
+  (E1 E2 E1 E2 B1 E2 G1 E2):16 (E1 E2 E1 E2 D2 B1 G1 E1):16 |
+  (F1 F2 F1 F2 C2 F2 A1 F2):16 (F1 F2 F1 F2 D2 C2 A1 F1):16 |
+  (G1 G2 G1 G2 D2 G2 B1 G2):16 (F1 F2 F1 F2 C2 F2 A1 F2):16 |
+  (D1 D2 D1 D2 A1 D2 F1 D2):16 (E1 E2 F1 F2 E1 E2 B1 F#2):16 |
+
+pattern n_bass_a2 =
+  (E1:8 E2:16 E1 B1:8 E2:16 G1):16 (E1:8 E2:8 D2:8 B1:8) |
+  (A1:8 A2:16 A1 E2:8 A2:16 C2):16 (A1:8 A2:8 G2:8 E2:8) |
+  (G1:8 G2:16 G1 D2:8 G2:16 B1):16 (F1:8 F2:16 F1 C2:8 F2:16 A1):16 |
+  (E1 E2 E1 E2):16 (F1 F2 F1 F2):16 (E1 E2 E1 E2):16 (B1 B2 F#2 B1):16 |
+
+pattern n_bass_b =
+  (A1:8 A2:16 A1 E2:8 A2:16 E2):16 (A1:8 C2:8 D2:8 E2:8) |
+  (F1:8 F2:16 F1 C2:8 F2:16 C2):16 (F1:8 A1:8 C2:8 D2:8) |
+  (D1:8 D2:16 D1 A1:8 D2:16 A1):16 (B1:8 B2:16 B1 F#2:8 D#2:8):16 |
+  (E1 E2 E1 E2):16 (F1 F2 F1 F2):16 (E1 E2 E1 E2):16 (B1 B2 F#2 B1):16 |
+
+pattern n_bass_c =
+  (E1 E2 E1 E2 B1 E2 G1 E2):16 (E1 E2 E1 E2 D2 B1 G1 E1):16 |
+  (C2 C3 C2 C3 G2 C3 E2 C3):16 (C2 C3 C2 C3 A2 G2 E2 C2):16 |
+  (D2 D3 D2 D3 A2 D3 F#2 D3):16 (D2 D3 D2 D3 B2 A2 F#2 D2):16 |
+  (D1 D2 D1 D2 A1 D2 F1 D2):16 (E1 E2 F1 F2 E1 E2 B1 F#2):16 |
+
+pattern n_bass_c2 =
+  (E1 E2 E1 E2 B1 E2 G1 E2):16 (E1 E2 E1 E2 D2 B1 G1 E1):16 |
+  (G1 G2 G1 G2 D2 G2 B1 G2):16 (G1 G2 G1 G2 E2 D2 B1 G1):16 |
+  (A1 A2 A1 A2 E2 A2 C2 A2):16 (F1 F2 F1 F2 C2 F2 A1 F2):16 |
+  (D1 D2 D1 D2 A1 D2 F1 D2):16 (E1 E2 F1 F2 E1 E2 B1 F#2):16 |
+
+pattern n_bass_d =
+  (E1:8 R:8 E2:8 R:8 E1:8 B1:8 E2:8 R:8) |
+  (F1:8 R:8 F2:8 R:8 F1:8 C2:8 F2:8 R:8) |
+  (D1:8 D2:8 A1:8 D2:8 F1:8 F2:8 C2:8 F2:8) |
+  (E1 E2 E1 E2):16 (F1 F2 F1 F2):16 (E1 E2 E1 E2):16 (B1 B2 F#2 B1):16 |
+
+pattern n_bass_finale =
+  (E1 E2 E1 E2 B1 E2 G1 E2):16 (E1 E2 E1 E2 D2 B1 G1 E1):16 |
+  (F1 F2 F1 F2 C2 F2 A1 F2):16 (F1 F2 F1 F2 D2 C2 A1 F1):16 |
+  (G1 G2 G1 G2 D2 G2 B1 G2):16 (A1 A2 A1 A2 E2 A2 C2 A2):16 |
+  (E1 E2 E1 E2):16 (F1 F2 F1 F2):16 (E1 E2 E1 E2):16 (B1 B2 F#2 D#2):16 |
+
+// --- FM2: Blazing Phrygian Twin Lead A (Left Pan) ---
+
+pattern n_leadA_intro =
+  E5:4. G5:8 B5:4 E6:4 |
+  F6:4. C6:8 A5:4 F5:4 |
+  E5:8 G5:8 B5:8 G5:8 A5:8 F5:8 D5:8 F5:8 |
+  G5:4 A5:4 B5:4 F#5:4 |
+
+pattern n_leadA_a =
+  E5:8 G5:8 B5:8 E6:8 D6:8 B5:8 A5:8 G5:8 |
+  F5:8 A5:8 C6:8 F6:8 D6:8 C6:8 A5:8 F5:8 |
+  G5:8 B5:8 D6:8 B5:8 A5:8 C6:8 F6:8 C6:8 |
+  D6:8 A5:8 F5:8 A5:8 G5:8 A5:8 G5:8 F#5:8 |
+
+pattern n_leadA_a2 =
+  B5:8 G5:8 E5:8 G5:8 B5:8 D6:8 E6:8 B5:8 |
+  C6:8 A5:8 E5:8 A5:8 C6:8 D6:8 E6:8 C6:8 |
+  D6:8 B5:8 G5:8 B5:8 C6:8 A5:8 F5:8 A5:8 |
+  B5:4 C6:4 B5:4 F#5:4 |
+
+pattern n_leadA_b =
+  A5:16 C6:16 E6:16 C6:16 A5:8 E5:8 A5:8 C6:8 D6:8 E6:8 |
+  F6:16 C6:16 A5:16 C6:16 F5:8 A5:8 C6:8 D6:8 C6:8 A5:8 |
+  D6:8 A5:8 F5:8 D5:8 F#5:8 B5:8 D#6:8 F#6:8 |
+  G6:4 F6:4 E6:4 D#6:4 |
+
+pattern n_leadA_c =
+  E6:4 B5:8 G5:8 B5:8 D6:8 E6:8 G6:8 |
+  G6:4 E6:8 C6:8 E6:8 D6:8 C6:8 A5:8 |
+  D6:4 A5:8 F#5:8 A5:8 B5:8 D6:8 F#6:8 |
+  F6:8 D6:8 A5:8 F5:8 G5:8 A5:8 B5:8 F#5:8 |
+
+pattern n_leadA_c2 =
+  G6:4 E6:8 B5:8 E6:8 D6:8 B5:8 G5:8 |
+  B5:4 D6:8 G6:8 E6:8 D6:8 B5:8 G5:8 |
+  C6:8 E6:8 A6:8 E6:8 F6:8 C6:8 A5:8 F5:8 |
+  A5:8 D6:8 F6:8 D6:8 G6:8 F6:8 E6:8 D#6:8 |
+
+pattern n_leadA_d =
+  E5:2 R:4 B5:8 G5:8 |
+  F5:2 R:4 C6:8 A5:8 |
+  D5:8 F5:8 A5:8 D6:8 C6:8 A5:8 C6:8 F6:8 |
+  G6:4 F6:4 E6:4 D#6:4 |
+
+pattern n_leadA_finale =
+  E6:8 B5:8 G5:8 B5:8 E6:8 G6:8 E6:8 B5:8 |
+  F6:8 C6:8 A5:8 C6:8 F6:8 D6:8 C6:8 A5:8 |
+  G6:8 D6:8 B5:8 D6:8 E6:8 C6:8 A5:8 E6:8 |
+  G6:4 F6:4 E6:4 D#6:4 |
+
+// --- FM4: Blazing Twin Lead B in 3rds/6ths (Right Pan) ---
+
+pattern n_leadB_intro =
+  B4:4. E5:8 G5:4 B5:4 |
+  C6:4. A5:8 F5:4 C5:4 |
+  B4:8 E5:8 G5:8 E5:8 F5:8 D5:8 A4:8 D5:8 |
+  B4:4 C5:4 G5:4 D#5:4 |
+
+pattern n_leadB_a =
+  B4:8 E5:8 G5:8 B5:8 A5:8 G5:8 E5:8 D5:8 |
+  C5:8 F5:8 A5:8 C6:8 A5:8 G5:8 F5:8 C5:8 |
+  D5:8 G5:8 B5:8 G5:8 F5:8 A5:8 C6:8 A5:8 |
+  A5:8 F5:8 D5:8 F5:8 B4:8 C5:8 B4:8 D#5:8 |
+
+pattern n_leadB_a2 =
+  G5:8 E5:8 B4:8 E5:8 G5:8 A5:8 B5:8 G5:8 |
+  A5:8 E5:8 C5:8 E5:8 A5:8 G5:8 C6:8 A5:8 |
+  B5:8 G5:8 D5:8 G5:8 A5:8 F5:8 C5:8 F5:8 |
+  G5:4 A5:4 G5:4 D#5:4 |
+
+pattern n_leadB_b =
+  E5:16 A5:16 C6:16 A5:16 E5:8 C5:8 E5:8 A5:8 G5:8 C6:8 |
+  C6:16 A5:16 F5:16 A5:16 C5:8 F5:8 A5:8 G5:8 A5:8 F5:8 |
+  A5:8 F5:8 D5:8 A4:8 D#5:8 F#5:8 B5:8 D#6:8 |
+  B5:4 C6:4 B5:4 B5:4 |
+
+pattern n_leadB_c =
+  B5:4 G5:8 E5:8 G5:8 A5:8 B5:8 E6:8 |
+  E6:4 C6:8 G5:8 C6:8 A5:8 G5:8 E5:8 |
+  A5:4 F#5:8 D5:8 F#5:8 A5:8 A5:8 D6:8 |
+  D6:8 A5:8 F5:8 D5:8 B4:8 C5:8 G5:8 D#5:8 |
+
+pattern n_leadB_c2 =
+  E6:4 B5:8 G5:8 B5:8 A5:8 G5:8 E5:8 |
+  G5:4 B5:8 D6:8 B5:8 A5:8 G5:8 D5:8 |
+  A5:8 C6:8 E6:8 C6:8 C6:8 A5:8 F5:8 C5:8 |
+  F5:8 A5:8 D6:8 A5:8 B5:8 C6:8 B5:8 B5:8 |
+
+pattern n_leadB_d =
+  B4:2 R:4 G5:8 E5:8 |
+  C5:2 R:4 A5:8 F5:8 |
+  A4:8 D5:8 F5:8 A5:8 A5:8 F5:8 A5:8 C6:8 |
+  B5:4 C6:4 B5:4 B5:4 |
+
+pattern n_leadB_finale =
+  B5:8 G5:8 E5:8 G5:8 B5:8 E6:8 B5:8 G5:8 |
+  C6:8 A5:8 F5:8 A5:8 C6:8 A5:8 G5:8 F5:8 |
+  D6:8 B5:8 G5:8 B5:8 C6:8 A5:8 E5:8 C6:8 |
+  B5:4 C6:4 B5:4 B5:4 |
+
+// --- FM3 Special Mode: Dramatic 4-Note Cathedral / Phrygian Organ Chords ---
+
+pattern n_chords_intro =
+  [E3 G3 B3 E4]:2. R:4 |
+  [F3 A3 C4 F4]:2. R:4 |
+  [E3 G3 B3 E4]:4@marcato R:4 [D3 F3 A3 D4]:4@marcato R:4 |
+  [E3 G3 B3 E4]:8@staccato R:8 [F3 A3 C4 F4]:8@staccato R:8 [E3 G3 B3 E4]:8@staccato R:8 [B3 D#4 F#4 B4]:8@staccato R:8 |
+
+pattern n_chords_a =
+  [E3 G3 B3 E4]:8@staccato R:8 R:4 [E3 G3 B3 D4]:8@staccato R:8 R:4 |
+  [F3 A3 C4 F4]:8@staccato R:8 R:4 [F3 A3 C4 D4]:8@staccato R:8 R:4 |
+  [G3 B3 D4 G4]:8@staccato R:8 R:4 [F3 A3 C4 F4]:8@staccato R:8 R:4 |
+  [D3 F3 A3 D4]:4@marcato R:4 [E3 G3 B3 E4]:8@staccato [F3 A3 C4 F4]:8@staccato [E3 G3 B3 E4]:8@staccato [B3 D#4 F#4 B4]:8@staccato |
+
+pattern n_chords_a2 =
+  [E3 G3 B3 E4]:8@staccato R:8 R:4 [E3 G3 B3 E4]:8@staccato R:8 R:4 |
+  [A3 C4 E4 A4]:8@staccato R:8 R:4 [A3 C4 E4 G4]:8@staccato R:8 R:4 |
+  [G3 B3 D4 G4]:8@staccato R:8 R:4 [F3 A3 C4 F4]:8@staccato R:8 R:4 |
+  [E3 G3 B3 E4]:8@staccato R:8 [F3 A3 C4 F4]:8@staccato R:8 [E3 G3 B3 E4]:8@staccato R:8 [B3 D#4 F#4 B4]:8@staccato R:8 |
+
+pattern n_chords_b =
+  [A3 C4 E4 A4]:2. R:4 |
+  [F3 A3 C4 F4]:2. R:4 |
+  [D3 F3 A3 D4]:4@marcato R:4 [B3 D#4 F#4 B4]:4@marcato R:4 |
+  [E3 G3 B3 E4]:8@staccato R:8 [F3 A3 C4 F4]:8@staccato R:8 [E3 G3 B3 E4]:8@staccato R:8 [B3 D#4 F#4 B4]:8@staccato R:8 |
+
+pattern n_chords_c =
+  [E3 G3 B3 E4]:8@staccato R:8 R:8 [E3 G3 B3 E4]:8@staccato R:8 [E3 G3 B3 D4]:8@staccato R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:8 [C4 E4 G4 C5]:8@staccato R:8 [C4 E4 G4 A4]:8@staccato R:4 |
+  [D4 F#4 A4 D5]:8@staccato R:8 R:8 [D4 F#4 A4 D5]:8@staccato R:8 [D4 F#4 A4 B4]:8@staccato R:4 |
+  [D3 F3 A3 D4]:4@marcato R:4 [E3 G3 B3 E4]:8@staccato [F3 A3 C4 F4]:8@staccato [E3 G3 B3 E4]:8@staccato [B3 D#4 F#4 B4]:8@staccato |
+
+pattern n_chords_c2 =
+  [E3 G3 B3 E4]:8@staccato R:8 R:8 [E3 G3 B3 E4]:8@staccato R:8 [E3 G3 B3 D4]:8@staccato R:4 |
+  [G3 B3 D4 G4]:8@staccato R:8 R:8 [G3 B3 D4 G4]:8@staccato R:8 [G3 B3 D4 E4]:8@staccato R:4 |
+  [A3 C4 E4 A4]:8@staccato R:8 R:4 [F3 A3 C4 F4]:8@staccato R:8 R:4 |
+  [D3 F3 A3 D4]:4@marcato R:4 [E3 G3 B3 E4]:8@staccato [F3 A3 C4 F4]:8@staccato [E3 G3 B3 E4]:8@staccato [B3 D#4 F#4 B4]:8@staccato |
+
+pattern n_chords_d =
+  [E3 G3 B3 E4]:2. R:4 |
+  [F3 A3 C4 F4]:2. R:4 |
+  [D3 F3 A3 D4]:4@marcato R:4 [F3 A3 C4 F4]:4@marcato R:4 |
+  [E3 G3 B3 E4]:8@staccato R:8 [F3 A3 C4 F4]:8@staccato R:8 [E3 G3 B3 E4]:8@staccato R:8 [B3 D#4 F#4 B4]:8@staccato R:8 |
+
+pattern n_chords_finale =
+  [E3 G3 B3 E4]:8@staccato R:8 R:8 [E3 G3 B3 E4]:8@staccato R:8 [E3 G3 B3 D4]:8@staccato R:4 |
+  [F3 A3 C4 F4]:8@staccato R:8 R:8 [F3 A3 C4 F4]:8@staccato R:8 [F3 A3 C4 D4]:8@staccato R:4 |
+  [G3 B3 D4 G4]:8@staccato R:8 R:4 [A3 C4 E4 A4]:8@staccato R:8 R:4 |
+  [E3 G3 B3 E4]:8@staccato R:8 [F3 A3 C4 F4]:8@staccato R:8 [E3 G3 B3 E4]:8@staccato R:8 [B3 D#4 F#4 B4]:8@staccato R:8 |
+
+// --- FM5: Count Nemu's Alarm-Bell Motif (E5-F5-E5-B4 every 4th bar!) & Bell Counter-Lines ---
+
+pattern n_bell_intro =
+  R:2 B5:4 G5:4 |
+  R:2 C6:4 A5:4 |
+  R:4 B5:8 G5:8 R:4 A5:8 F5:8 |
+  E5:4 F5:4 E5:4 B4:4 |
+
+pattern n_bell_a =
+  R:4 B5:8 G5:8 R:4 E5:8 G5:8 |
+  R:4 C6:8 A5:8 R:4 F5:8 A5:8 |
+  R:4 D6:8 B5:8 R:4 C6:8 A5:8 |
+  R:2 E5:8 F5:8 E5:8 B4:8 |
+
+pattern n_bell_a2 =
+  R:4 E6:8 B5:8 R:4 G5:8 B5:8 |
+  R:4 E6:8 C6:8 R:4 A5:8 C6:8 |
+  R:4 D6:8 B5:8 R:4 C6:8 A5:8 |
+  E5:4 F5:4 E5:4 B4:4 |
+
+pattern n_bell_b =
+  R:2 E6:8 C6:8 A5:8 R:8 |
+  R:2 F6:8 C6:8 A5:8 R:8 |
+  R:4 A5:8 F5:8 R:4 F#5:8 D#5:8 |
+  E5:4 F5:4 E5:4 B4:4 |
+
+pattern n_bell_c =
+  R:4 B5:8 E6:8 R:4 G5:8 B5:8 |
+  R:4 C6:8 E6:8 R:4 G5:8 C6:8 |
+  R:4 A5:8 D6:8 R:4 F#5:8 A5:8 |
+  R:2 E5:8 F5:8 E5:8 B4:8 |
+
+pattern n_bell_c2 =
+  R:4 E6:8 G6:8 R:4 B5:8 E6:8 |
+  R:4 D6:8 G6:8 R:4 B5:8 D6:8 |
+  R:4 C6:8 E6:8 R:4 C6:8 F6:8 |
+  R:2 E5:8 F5:8 E5:8 B4:8 |
+
+pattern n_bell_d =
+  R:8 E5:8 R:8 B5:8 R:8 G5:8 R:8 B5:8 |
+  R:8 F5:8 R:8 C6:8 R:8 A5:8 R:8 C6:8 |
+  R:8 D5:8 A5:8 F5:8 R:8 F5:8 C6:8 A5:8 |
+  E5:4 F5:4 E5:4 B4:4 |
+
+pattern n_bell_finale =
+  R:4 B5:8 E6:8 R:4 G5:8 B5:8 |
+  R:4 C6:8 F6:8 R:4 A5:8 C6:8 |
+  R:4 D6:8 G6:8 R:4 E6:8 A6:8 |
+  E5:4 F5:4 E5:4 B4:4 |
+
+// --- PSG1 & PSG2: Frantic :16 Phrygian Arpeggios & High Alarm Chime Echoes ---
+// Note: psg_sparkle runs hardware arp=[0,7,12], so pitches stay strictly consonant.
+
+pattern n_arp_intro =
+  (E5 G4 D5 E5):8*2 |
+  (F5 C5 G4 F5):8*2 |
+  (E5 G4 D5 E5):8 (D5 F4 G4 D5):8 |
+  (E5 G5 E5 G5):16 (F5 C5 F5 C5):16 (E5 G5 E5 G5):16 (B4 F#5 B4 F#5):16 |
+
+pattern n_arp_a =
+  (E5 G5 A5 D5):16*4 |
+  (F5 C5 G5 C5):16*4 |
+  (G5 D5 A5 D5):16*2 (F5 C5 G5 C5):16*2 |
+  (D5 F5 G5 C5):16*2 (E5 G5 F5 C5 E5 G5 B4 F#5):16 |
+
+pattern n_arp_a2 =
+  (E5 G5 D5 E5):8*2 |
+  (A5 C5 G5 A5):8*2 |
+  (G5 D5 A5 G5):8 (F5 C5 G5 F5):8 |
+  (E5 G5 E5 G5):16 (F5 C5 F5 C5):16 (E5 G5 E5 G5):16 (B4 F#5 B4 F#5):16 |
+
+pattern n_arp_b =
+  (A5 C5 G5 A5):8*2 |
+  (F5 C5 G5 F5):8*2 |
+  (D5 F5 G5 D5):8 (B4 F#5 B4 F#5):8 |
+  (E5 G5 E5 G5):16 (F5 C5 F5 C5):16 (E5 G5 E5 G5):16 (B4 F#5 B4 F#5):16 |
+
+pattern n_arp_c =
+  (E5 G5 A5 D5):16*4 |
+  (C5 G5 D5 G5):16*4 |
+  (D5 A5 E5 A5):16*4 |
+  (D5 F5 G5 C5):16*2 (E5 G5 F5 C5 E5 G5 B4 F#5):16 |
+
+pattern n_arp_c2 =
+  (E5 G5 A5 D5):16*4 |
+  (G5 D5 A5 D5):16*4 |
+  (A5 C5 G5 D5):16*2 (F5 C5 G5 C5):16*2 |
+  (D5 F5 G5 C5):16*2 (E5 G5 F5 C5 E5 G5 B4 F#5):16 |
+
+pattern n_arp_d =
+  (E5 G4 D5 E5):8*2 |
+  (F5 C5 G4 F5):8*2 |
+  (D5 F4 G4 D5):8 (F5 C5 G4 F5):8 |
+  (E5 G5 E5 G5):16 (F5 C5 F5 C5):16 (E5 G5 E5 G5):16 (B4 F#5 B4 F#5):16 |
+
+pattern n_arp_finale =
+  (E5 G5 A5 D5):16*4 |
+  (F5 C5 G5 C5):16*4 |
+  (G5 D5 A5 D5):16*2 (A5 C5 G5 D5):16*2 |
+  (E5 G5 E5 G5):16 (F5 C5 F5 C5):16 (E5 G5 E5 G5):16 (B4 F#5 B4 F#5):16 |
+
+pattern n_chime_grand =
+  R:1 |
+  R:1 |
+  R:1 |
+  E6:8 R:8 F6:8 R:8 E6:8 R:8 B5:8 R:8 |
+
+pattern n_chime_fast =
+  R:1 |
+  R:1 |
+  R:1 |
+  R:2 E6:8 F6:8 E6:8 B5:8 |
+
+pattern n_chime_c =
+  R:2 E6:8 G6:8 R:4 |
+  R:2 C6:8 E6:8 R:4 |
+  R:2 D6:8 F#6:8 R:4 |
+  R:2 E6:8 F6:8 E6:8 B5:8 |
+
+pattern n_chime_finale =
+  R:2 E6:8 G6:8 R:4 |
+  R:2 F6:8 C6:8 R:4 |
+  R:2 G6:8 E6:8 R:4 |
+  E6:8 R:8 F6:8 R:8 E6:8 R:8 B5:8 R:8 |
+
+// --- FM6 + PSG Noise: Clockwork Overdrive Tom/Snare/Kick Kit ---
+
+drums n_beat_overdrive l16 {
+  kick:  | x . x .  . . x .  x . x .  . . x . |
+  snare: | . . . .  x . . o  . . . .  x . . o |
+  tom:   | . . . .  . . . .  . . . .  . x . . |
+}
+
+drums n_beat_fill l16 {
+  kick:    | x . . .  x . . .  x . . .  x . . . |
+  snare:   | . . x .  . . x .  . . x .  . x . . |
+  tom_hi:  | . x . .  . . . .  . x . .  . . . . |
+  tom_mid: | . . . .  . x . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums n_beat_duel l16 {
+  kick:    | x . . x  . . x .  x . . x  . . . . |
+  snare:   | . . . .  x . . .  . . . .  x . x o |
+  tom_hi:  | . . x .  . . . x  . . . .  . . . . |
+  tom_mid: | . . . .  . . . .  . . x .  . . . . |
+}
+
+drums n_beat_clock l16 {
+  kick:    | x . . .  . . . .  x . . .  . . . . |
+  tom_hi:  | . . x .  . . x .  . . x .  . . x . |
+  tom_mid: | . . . .  x . . .  . . . .  x . . . |
+}
+
+drums n_beat_cresc l16 {
+  kick:    | x . x .  x . x .  x . x .  x . . . |
+  snare:   | . . . .  x . . .  . x . x  . x . . |
+  tom_hi:  | . x . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums n_hats_drive l16 {
+  hat:      | x o x x  o x x o  x o x x  o x x o |
+}
+
+drums n_hats_overdrive l16 {
+  open_hat: | . . . .  . . x .  . . . .  . . x . |
+  hat:      | x o x x  o x . o  x o x x  o x . o |
+}
+
+drums n_hats_clock l16 {
+  hat:      | x . x .  x . x .  x . x .  x . x . |
+}
+
+drums n_hats_alarm l16 {
+  open_hat: | x . . .  x . . .  x . . .  x . . . |
+  hat:      | . o x o  . o x o  . o x o  . o x o |
+}
+
+// --- Full 9-Channel 32-Bar Final Boss Arrangement (PSG3 idle for zero-ducking SFX) ---
+
+arrange {
+  @loop
+  section nemu_intro (4 bars) {
+    fm1   slap_bass:        n_bass_intro @f
+    fm2   joy_saw:          n_leadA_intro @macro(off) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:          n_leadB_intro @pan=R @mf
+    fm3   angel_organ:      n_chords_intro @f
+    fm5   angel_bell:       n_bell_intro @macro(crystal_shimmer) @pan=R @ff
+    fm6   n_beat_duel:      n_beat_duel*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_intro @mp
+    psg2  psg_chime:        n_chime_grand @f
+    noise psg_hats:         n_hats_drive*3 n_hats_alarm
+  }
+
+  section nemu_a (4 bars) {
+    fm1   slap_bass:        n_bass_a @ff
+    fm2   joy_saw:          n_leadA_a @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:          n_leadB_a @pan=R @f
+    fm3   angel_organ:      n_chords_a @mf
+    fm5   angel_bell:       n_bell_a @pan=R @f
+    fm6   n_beat_overdrive: n_beat_overdrive*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_a @mf
+    psg2  psg_chime:        n_chime_fast @f
+    noise psg_hats:         n_hats_drive*3 n_hats_alarm
+  }
+
+  section nemu_a2 (4 bars) {
+    fm1   slap_bass:        n_bass_a2 @ff
+    fm2   joy_saw:          n_leadA_a2 @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:          n_leadB_a2 @pan=R @f
+    fm3   angel_organ:      n_chords_a2 @mf
+    fm5   angel_bell:       n_bell_a2 @pan=R @ff
+    fm6   n_beat_overdrive: n_beat_overdrive*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_a2 @mf
+    psg2  psg_chime:        n_chime_grand @f
+    noise psg_hats:         n_hats_drive*3 n_hats_alarm
+  }
+
+  section nemu_b (4 bars) {
+    fm1   slap_bass:        n_bass_b @f
+    fm2   joy_saw:          n_leadA_b @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:          n_leadB_b @pan=R @f
+    fm3   angel_organ:      n_chords_b @ff
+    fm5   angel_bell:       n_bell_b @pan=R @ff
+    fm6   n_beat_duel:      n_beat_duel*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_b @mp
+    psg2  psg_chime:        n_chime_grand @f
+    noise psg_hats:         n_hats_drive*3 n_hats_alarm
+  }
+
+  section nemu_c (4 bars) {
+    fm1   slap_bass:        n_bass_c @ff
+    fm2   joy_saw:          n_leadA_c @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:          n_leadB_c @pan=R @ff
+    fm3   angel_organ:      n_chords_c @f
+    fm5   angel_bell:       n_bell_c @pan=R @f
+    fm6   n_beat_overdrive: n_beat_overdrive*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_c @mf
+    psg2  psg_chime:        n_chime_c @f
+    noise psg_hats:         n_hats_overdrive*3 n_hats_alarm
+  }
+
+  section nemu_c2 (4 bars) {
+    fm1   slap_bass:        n_bass_c2 @ff
+    fm2   joy_saw:          n_leadA_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:          n_leadB_c2 @pan=R @ff
+    fm3   angel_organ:      n_chords_c2 @f
+    fm5   angel_bell:       n_bell_c2 @pan=R @f
+    fm6   n_beat_overdrive: n_beat_overdrive*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_c2 @mf
+    psg2  psg_chime:        n_chime_fast @f
+    noise psg_hats:         n_hats_overdrive*3 n_hats_alarm
+  }
+
+  section nemu_d (4 bars) {
+    fm1   slap_bass:        n_bass_d @mp
+    fm2   joy_saw:          n_leadA_d @macro(off) @pan=L @vib(5t,3t,2) @mf
+    fm4   joy_saw:          n_leadB_d @pan=R @mp
+    fm3   angel_organ:      n_chords_d @f
+    fm5   angel_bell:       n_bell_d @macro(crystal_shimmer) @pan=R @ff
+    fm6   n_beat_clock:     n_beat_clock*2 n_beat_cresc n_beat_fill
+    psg1  psg_sparkle:      n_arp_d @mp
+    psg2  psg_chime:        n_chime_grand @ff
+    noise psg_hats:         n_hats_clock*2 n_hats_drive n_hats_alarm
+  }
+
+  section nemu_finale (4 bars) {
+    fm1   slap_bass:        n_bass_finale @ff
+    fm2   joy_saw:          n_leadA_finale @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   joy_saw:          n_leadB_finale @pan=R @ff
+    fm3   angel_organ:      n_chords_finale @ff
+    fm5   angel_bell:       n_bell_finale @pan=R @ff
+    fm6   n_beat_overdrive: n_beat_overdrive*3 n_beat_fill
+    psg1  psg_sparkle:      n_arp_finale @mf
+    psg2  psg_chime:        n_chime_finale @ff
+    noise psg_hats:         n_hats_overdrive*3 n_hats_alarm
+  }
+}

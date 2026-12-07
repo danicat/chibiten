@@ -1,0 +1,89 @@
+// Chibi Tenshi Game Over: "Sleepy Cloud Sigh"
+// Cozy, gentle sleepy-cat sigh in D Minor (78 BPM, 4 bars, ONE-OFF, no @loop).
+// Tender flute descent over warm min7/maj7 E-piano chords, sympathetic strings,
+// final starlight bell chime, and clean release keeping retry friction low.
+
+import "chibitenshi_instruments.cmml"
+
+song "game_over" {
+  tempo = 78
+  time  = 4/4
+  lfo   = 4.5hz
+}
+
+// --- FM1: Gentle Descending Minor Bass ---
+
+pattern go_bass =
+  D2:2. A2:4 |
+  C2:2. G2:4 |
+  Bb1:2 A1:2 |
+  D2:2. R:4 |
+
+// --- FM2: Tender Sleepy Flute Sigh ---
+
+pattern go_flute =
+  A5:4. G5:8 F5:2 |
+  G5:4. E5:8 C5:2 |
+  F5:4. D5:8 E5:4 C5:4 |
+  D5:2. R:4 |
+
+// --- FM3 Special Mode: Soft 4-Note min7 / maj7 Chords ---
+
+pattern go_chords =
+  [D3 F3 A3 C4]:2. R:4 |
+  [C3 E3 G3 Bb3]:2. R:4 |
+  [Bb2 D3 F3 A3]:2 [A2 C3 E3 G3]:2 |
+  [D3 F3 A3 D4]:2. R:4 |
+
+// --- FM4: Warm Sympathetic Cloud Strings Inner Line ---
+
+pattern go_strings =
+  F4:2 A4:4 R:4 |
+  E4:2 G4:4 R:4 |
+  D4:2 C4:2 |
+  D4:2. R:4 |
+
+// --- FM5: Gentle Final Sleepy Starlight Bell Chime ---
+
+pattern go_bell =
+  R:1 |
+  R:1 |
+  R:2 A5:4 G5:4 |
+  F5:4 A5:4 D6:4 R:4 |
+
+// --- PSG1: Slow Descending Lullaby Sparkle ---
+
+pattern go_lullaby =
+  R:2 A5:4 F5:4 |
+  R:2 G5:4 E5:4 |
+  R:4 F5:4 E5:4 C5:4 |
+  A5:4 F5:4 D5:4 R:4 |
+
+// --- FM6 + PSG Noise: Ultra-Soft Brushed Tick & Clean Tacet ---
+
+drums go_tick l16 {
+  hat: | . . . .  . . . .  o . . .  . . . . |
+}
+
+drums go_tacet l16 {
+  hat: | . . . .  . . . .  . . . .  . . . . |
+}
+
+drums go_hats_rest l16 {
+  hat: | . . . .  . . . .  . . . .  . . . . |
+}
+
+// --- One-Off 4-Bar Arrangement (NO @loop, PSG3 idle) ---
+
+arrange {
+  section sleepy_sigh (4 bars) {
+    fm1   warm_bass:     go_bass @mp
+    fm2   sky_flute:     go_flute @macro(off) @pan=L @vib(6t,3t,2) @mf
+    fm3   sky_epiano:    go_chords @mp
+    fm4   cloud_strings: go_strings @pan=R @mp
+    fm5   angel_bell:    go_bell @pan=R @mp
+    fm6   go_tick:       go_tick*3 go_tacet
+    psg1  psg_chime:     go_lullaby @p
+    noise psg_hats:      go_hats_rest*4
+  }
+}
