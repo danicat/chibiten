@@ -399,8 +399,7 @@ func (l *lowerer) isExprUseReadOnly(pkg *packages.Package, body *ast.BlockStmt, 
 		if resIdx < 0 {
 			return false
 		}
-		l.ensureROIndex()
-		return l.isReturnReadOnly(l.bodyToFunc[body], resIdx)
+		return l.isReturnReadOnly(l.roAnalyzer().BodyFunc(body), resIdx)
 
 	case *ast.KeyValueExpr:
 		if p.Value != cur {

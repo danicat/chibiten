@@ -27,12 +27,8 @@ func (s *Screen) spriteYWord(y int16) uint16 {
 func (s *Screen) SetSprite(slot uint8, x, y int16, tileIdx uint16, wTiles, hTiles, pal uint8, hFlip, vFlip, prio bool) {
 	wt := wTiles - 1
 	ht := hTiles - 1
-	maxSpr := uint8(md.MaxSprites)
-	if s.h32Mode {
-		maxSpr = 64
-	}
-	if slot >= maxSpr {
-		panic("chibiten: sprite slot must be 0..79")
+	if slot >= s.activeMaxSprites() {
+		panic("chibiten: sprite slot out of active mode range")
 	}
 	if (wt | ht | pal) >= 4 {
 		panic("chibiten: sprite dimensions or palette out of range")
@@ -81,12 +77,8 @@ func (s *Screen) SetSpriteCell(slot uint8, x, y int16, wTiles, hTiles uint8, cel
 
 // SetSpriteRaw writes one pre-packed hardware SAT entry directly (sizeBits = ((w-1)<<2)|(h-1), attr = packed cell word).
 func (s *Screen) SetSpriteRaw(slot uint8, x, y int16, sizeBits uint8, attr uint16) {
-	maxSpr := uint8(md.MaxSprites)
-	if s.h32Mode {
-		maxSpr = 64
-	}
-	if slot >= maxSpr {
-		panic("chibiten: sprite slot must be 0..79")
+	if slot >= s.activeMaxSprites() {
+		panic("chibiten: sprite slot out of active mode range")
 	}
 	if sizeBits >= 16 {
 		panic("chibiten: sprite dimensions out of range")
@@ -116,7 +108,7 @@ func (s *Screen) SetSpriteRaw(slot uint8, x, y int16, sizeBits uint8, attr uint1
 func (s *Screen) SetSpriteMask(slot uint8, y int16, hTiles uint8) {
 	ht := hTiles - 1
 	if slot >= s.activeMaxSprites() {
-		panic("chibiten: sprite slot must be 0..79")
+		panic("chibiten: sprite slot out of active mode range")
 	}
 	if ht >= 4 {
 		panic("chibiten: sprite mask height must be 1..4 tiles")
@@ -343,6 +335,9 @@ func (s *Screen) buildSATLinks() uint8 {
 	}
 	spriteResubmitted = false
 
+	// Mega Drive VDP hardware always starts SAT traversal at entry 0.
+	// Swap the highest-priority head into slot 0 in place so we avoid a
+	// second 640-byte shadow SAT buffer in WRAM.
 	head := spriteOrderBuf[0]
 	if head != 0 {
 		s.sat[0], s.sat[head] = s.sat[head], s.sat[0]

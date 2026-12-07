@@ -680,10 +680,12 @@ func drawPlane(s *chibiten.Screen, plane chibiten.Plane, st *planeState, desc *A
 		return
 	}
 
-	if st.hStripDirty {
+	if st.hStripDirty || st.hLineDirty {
 		s.ClearHScrollStrips(plane)
 		st.hStripDirty = false
 		st.hStripNeedFlush = false
+		st.hLineDirty = false
+		st.hLineNeedFlush = false
 	}
 
 	vOff := -drawY + img.SubY
@@ -1108,24 +1110,46 @@ func PlayAudio(assetID uint16) {
 	}
 }
 
-// PauseAudio stops playback of assetID if currently active.
+// PauseAudio stops playback of assetID if currently active without silencing unrelated channels.
 func PauseAudio(assetID uint16) {
 	if assetID == 0 {
 		return
 	}
+	stoppedMusic := false
 	if rtMusicAssetID == assetID && rtMusicPlayer.Playing() {
 		rtMusicPlayer.Stop()
-		audio.SilenceAll()
+		stoppedMusic = true
 	}
+	stoppedSFX := false
 	for i := 0; i < sfxPlayerCount; i++ {
 		if rtSFXAssetIDs[i] == assetID && rtSFXPlayers[i].Playing() {
 			rtSFXPlayers[i].Stop()
-			audio.SilencePSG()
+			stoppedSFX = true
 		}
 	}
 	if rtPCMState.active && rtPCMState.assetID == assetID {
 		rtPCMState.active = false
 		audio.SetPSGTone(psgSFXChannel, 0, 0)
+	}
+	anySFX := rtPCMState.active
+	for i := 0; i < sfxPlayerCount; i++ {
+		if rtSFXPlayers[i].Playing() {
+			anySFX = true
+			break
+		}
+	}
+	if stoppedMusic {
+		if !anySFX {
+			audio.SilenceAll()
+		} else {
+			audio.SilenceFM()
+		}
+	} else if stoppedSFX {
+		if !rtMusicPlayer.Playing() && !anySFX {
+			audio.SilencePSG()
+		} else if !anySFX {
+			audio.SetPSGTone(psgSFXChannel, 0, 0)
+		}
 	}
 }
 

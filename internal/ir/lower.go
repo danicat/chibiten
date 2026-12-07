@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/danicat/chibiten/internal/analysis"
 	"github.com/danicat/chibiten/internal/bake"
 )
 
@@ -207,12 +208,6 @@ func lowerSingleUnit(arch Arch, unitName string, pkgs []*packages.Package, ebite
 		writtenVars:            make(map[*types.Var]bool),
 		paramReadOnlyMemo:      make(map[paramReadOnlyKey]bool),
 		paramReadOnlyVisiting:  make(map[paramReadOnlyKey]bool),
-		returnReadOnlyMemo:     make(map[paramReadOnlyKey]bool),
-		returnReadOnlyVisiting: make(map[paramReadOnlyKey]bool),
-		fieldReadOnlyMemo:      make(map[*types.Var]bool),
-		fieldReadOnlyVisiting:  make(map[*types.Var]bool),
-		bodyParents:            make(map[*ast.BlockStmt]map[ast.Node]ast.Node),
-		bodyToFunc:             make(map[*ast.BlockStmt]*types.Func),
 		globals:                make(map[*types.Var]*Global),
 		embedPayloads:          make(map[*types.Var]embedPayload),
 		roStrings:              make(map[string]*Global),
@@ -347,17 +342,7 @@ type lowerer struct {
 	writtenVars            map[*types.Var]bool
 	paramReadOnlyMemo      map[paramReadOnlyKey]bool
 	paramReadOnlyVisiting  map[paramReadOnlyKey]bool
-	returnReadOnlyMemo     map[paramReadOnlyKey]bool
-	returnReadOnlyVisiting map[paramReadOnlyKey]bool
-	fieldReadOnlyMemo      map[*types.Var]bool
-	fieldReadOnlyVisiting  map[*types.Var]bool
-	bodyParents            map[*ast.BlockStmt]map[ast.Node]ast.Node
-	bodyToFunc             map[*ast.BlockStmt]*types.Func
-	roIndexBuilt           bool
-	funcCallSites          map[*types.Func][]roASTSite
-	funcEscaped            map[*types.Func]bool
-	fieldReadSites         map[*types.Var][]roASTSite
-	fieldEscaped           map[*types.Var]bool
+	ro                     *analysis.ROAnalyzer
 	globals                map[*types.Var]*Global
 	embedPayloads          map[*types.Var]embedPayload
 	roStrings              map[string]*Global

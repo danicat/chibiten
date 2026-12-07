@@ -106,7 +106,7 @@ func Z80WriteRAM(offset uint16, val uint8) {
 	if uint32(offset) >= Z80RAMSize {
 		panic("internal/hal/md: Z80 RAM offset out of range")
 	}
-	acquireZ80Bus()
+	Z80BusRequest()
 	reg.Write8(Z80RAMBase+uint32(offset), val)
 	Z80BusRelease()
 }
@@ -116,7 +116,7 @@ func Z80ReadRAM(offset uint16) uint8 {
 	if uint32(offset) >= Z80RAMSize {
 		panic("internal/hal/md: Z80 RAM offset out of range")
 	}
-	acquireZ80Bus()
+	Z80BusRequest()
 	v := reg.Read8(Z80RAMBase + uint32(offset))
 	Z80BusRelease()
 	return v

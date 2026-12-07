@@ -18,10 +18,6 @@ package ebitenrt
 
 import "github.com/danicat/chibiten"
 
-const targetIsMD = false
-
-var _ = targetIsMD
-
 // NewHeadlessAdapter wraps update, draw, and layout callbacks in a chibiten.Game for headless desktop tests.
 func NewHeadlessAdapter(update func() error, draw func(screen ImageHandle), layout func(w, h int) (int, int)) chibiten.Game {
 	return &rtGame{

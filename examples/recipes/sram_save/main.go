@@ -31,6 +31,7 @@ const (
 )
 
 type saveGame struct {
+	storeInited bool
 	initialized bool
 	store       sram.SlotStore
 	strip       ui.TileStrip
@@ -40,7 +41,7 @@ type saveGame struct {
 	statusTimer uint8
 }
 
-func (g *saveGame) initStore() {
+func (g *saveGame) initStore() error {
 	g.store = sram.SlotStore{
 		BaseOffset:  0,
 		SlotStride:  32,
@@ -53,27 +54,37 @@ func (g *saveGame) initStore() {
 	g.strip.Init(4, 1) // 32x8 px bar displaying saved score
 	g.lastScore = 0xFFFF
 	var buf [4]byte
-	if n, ok, err := g.store.Load(0, buf[:]); err == nil && ok && n == 2 {
+	n, ok, err := g.store.Load(0, buf[:])
+	if err != nil {
+		return err
+	}
+	if ok && n == 2 {
 		g.score = (uint16(buf[0]) << 8) | uint16(buf[1])
 		if g.score > maxScore {
 			g.score = maxScore
 		}
 		g.loadedOK = true
 	}
+	return nil
 }
 
-func (g *saveGame) saveScore() {
+func (g *saveGame) saveScore() error {
 	var buf [2]byte
 	buf[0] = uint8(g.score >> 8)
 	buf[1] = uint8(g.score)
-	if err := g.store.Save(0, buf[:]); err == nil {
-		g.statusTimer = 45
+	if err := g.store.Save(0, buf[:]); err != nil {
+		return err
 	}
+	g.statusTimer = 45
+	return nil
 }
 
 func (g *saveGame) Update() error {
-	if !g.initialized {
-		g.initStore()
+	if !g.storeInited {
+		g.storeInited = true
+		if err := g.initStore(); err != nil {
+			return err
+		}
 	}
 	if (input.JustPressed(0, input.BtnA) || input.JustPressed(0, input.BtnRight)) && g.score < maxScore {
 		g.score++
@@ -82,7 +93,9 @@ func (g *saveGame) Update() error {
 		g.score--
 	}
 	if input.JustPressed(0, input.BtnStart) || input.JustPressed(0, input.BtnC) {
-		g.saveScore()
+		if err := g.saveScore(); err != nil {
+			return err
+		}
 	}
 	if g.statusTimer > 0 {
 		g.statusTimer--

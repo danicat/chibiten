@@ -20,8 +20,8 @@ package fixed
 // Under chibiten_md builds, calls with constant expressions fold at compile time in chibitenc.
 func FromFloat(v float64) Q16_16 {
 	scaled := v * 65536.0
-	if scaled > 2147483647.0 || scaled < -2147483648.0 {
-		panic("fixed: Q16_16 overflow in FromFloat")
+	if !(scaled >= -2147483648.0 && scaled <= 2147483647.0) {
+		panic("fixed: Q16_16 overflow or NaN in FromFloat")
 	}
 	if scaled >= 0 {
 		return Q16_16(scaled + 0.5)
@@ -33,8 +33,8 @@ func FromFloat(v float64) Q16_16 {
 // Under chibiten_md builds, calls with constant expressions fold at compile time in chibitenc.
 func FromFloat16(v float64) Q8_8 {
 	scaled := v * 256.0
-	if scaled > 32767.0 || scaled < -32768.0 {
-		panic("fixed: Q8_8 overflow in FromFloat16")
+	if !(scaled >= -32768.0 && scaled <= 32767.0) {
+		panic("fixed: Q8_8 overflow or NaN in FromFloat16")
 	}
 	if scaled >= 0 {
 		return Q8_8(scaled + 0.5)

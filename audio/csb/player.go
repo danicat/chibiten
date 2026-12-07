@@ -82,15 +82,11 @@ type trackState struct {
 	note         uint8
 	baseHz       float64
 	curHz        float64
-	sweepActive  bool
-	sweepRegMode bool
-	sweepReg     uint16
-	sweepStep    int16
-	sweepStartHz float64
-	sweepEndHz   float64
-	sweepTick    int
-	sweepDur     int
-	sweepCurve   uint8
+	sweepActive bool
+	sweepReg    uint16
+	sweepStep   int16
+	sweepTick   int
+	sweepDur    int
 	vibDelay     uint8
 	vibDelayC    uint8
 	vibRate      uint8
@@ -1123,26 +1119,19 @@ func (p *Player) stepTrack(ch uint8, tr *trackState, isSFX bool) {
 			}
 
 		case op == OpSlide:
+			// Match Z80 driver_z80.go: jump directly to target note without float64 curve interpolation.
 			if tr.pc+2 < len(tr.data) {
 				target := tr.data[tr.pc]
 				dur := int(tr.data[tr.pc+1])
-				curve := tr.data[tr.pc+2]
+				_ = tr.data[tr.pc+2]
 				tr.pc += 3
 				if dur == 0 {
 					dur = 1
 				}
-				startHz := tr.curHz
-				if startHz <= 0 {
-					startHz = p.noteFreqHz(int(tr.note) + int(tr.transpose))
-				}
-				endHz := p.noteFreqHz(int(target) + int(tr.transpose))
-				tr.sweepActive = true
-				tr.sweepStartHz = startHz
-				tr.sweepEndHz = endHz
-				tr.sweepTick = 0
-				tr.sweepDur = dur
-				tr.sweepCurve = curve
 				tr.note = target
+				tr.baseHz = p.noteFreqHz(int(target) + int(tr.transpose))
+				tr.curHz = tr.baseHz
+				p.writeTrackFreq(ch, tr, tr.baseHz, isSFX)
 				tr.waitTicks = dur
 				tr.gateTicks = 0
 				return
@@ -1153,21 +1142,23 @@ func (p *Player) stepTrack(ch uint8, tr *trackState, isSFX bool) {
 				startReg := binary.LittleEndian.Uint16(tr.data[tr.pc : tr.pc+2])
 				step := int16(binary.LittleEndian.Uint16(tr.data[tr.pc+2 : tr.pc+4]))
 				dur := int(tr.data[tr.pc+4])
-				curve := tr.data[tr.pc+5]
+				swFlags := tr.data[tr.pc+5]
 				tr.pc += 6
 				if dur == 0 {
 					dur = 1
 				}
 				tr.sweepActive = true
-				tr.sweepRegMode = true
 				tr.sweepReg = startReg
 				tr.sweepStep = step
 				tr.sweepTick = 0
 				tr.sweepDur = dur
-				tr.sweepCurve = curve
-				p.resetTrackMacros(tr)
-				p.writeTrackRawReg(ch, tr, startReg, isSFX)
-				p.keyOnTrack(ch, tr, isSFX)
+				if (swFlags & SweepContFlag) == 0 {
+					p.resetTrackMacros(tr)
+					p.writeTrackRawReg(ch, tr, startReg, isSFX)
+					p.keyOnTrack(ch, tr, isSFX)
+				} else {
+					p.writeTrackRawReg(ch, tr, startReg, isSFX)
+				}
 				tr.waitTicks = dur
 				tr.gateTicks = 0
 				return
@@ -1434,7 +1425,6 @@ func (p *Player) triggerNote(ch uint8, tr *trackState, note uint8, dur int, isSF
 	}
 	tr.note = note
 	tr.sweepActive = false
-	tr.sweepRegMode = false
 	effNote := int(note) + int(tr.transpose)
 	if effNote < 0 {
 		effNote = 0
@@ -1605,41 +1595,13 @@ func (p *Player) stepTrackModulation(ch uint8, tr *trackState, isSFX bool) {
 	}
 	freqChanged := false
 
-	// 1. Pitch sweep / portamento
+	// 1. Pitch sweep (hardware-authentic linear register stepping matching driver_z80.go)
 	if tr.sweepActive && tr.sweepDur > 0 {
 		tr.sweepTick++
-		if tr.sweepRegMode {
-			tr.sweepReg += uint16(tr.sweepStep)
-			p.writeTrackRawReg(ch, tr, tr.sweepReg, isSFX)
-			if tr.sweepTick >= tr.sweepDur {
-				tr.sweepActive = false
-				tr.sweepRegMode = false
-			}
-		} else {
-			t := float64(tr.sweepTick) / float64(tr.sweepDur)
-			if t > 1.0 {
-				t = 1.0
-			}
-			var hz float64
-			switch tr.sweepCurve {
-			case CurveExp:
-				if tr.sweepStartHz > 0 && tr.sweepEndHz > 0 {
-					hz = tr.sweepStartHz * math.Pow(tr.sweepEndHz/tr.sweepStartHz, t)
-				} else {
-					hz = tr.sweepStartHz + (tr.sweepEndHz-tr.sweepStartHz)*t
-				}
-			case CurveHyper:
-				k := 1.0 - (1.0-t)*(1.0-t)*(1.0-t)
-				hz = tr.sweepStartHz + (tr.sweepEndHz-tr.sweepStartHz)*k
-			default:
-				hz = tr.sweepStartHz + (tr.sweepEndHz-tr.sweepStartHz)*t
-			}
-			tr.baseHz = hz
-			tr.curHz = hz
-			freqChanged = true
-			if tr.sweepTick >= tr.sweepDur {
-				tr.sweepActive = false
-			}
+		tr.sweepReg += uint16(tr.sweepStep)
+		p.writeTrackRawReg(ch, tr, tr.sweepReg, isSFX)
+		if tr.sweepTick >= tr.sweepDur {
+			tr.sweepActive = false
 		}
 	}
 

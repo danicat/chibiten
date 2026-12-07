@@ -87,17 +87,11 @@ var (
 )
 
 func pauseZ80Bus() {
-	reg.Write16(Z80BusReq, 0x0100)
-	for i := uint16(0); i < z80BusWaitLimit; i++ {
-		if (reg.Read16(Z80BusReq) & 0x0100) == 0 {
-			return
-		}
-	}
-	panic("internal/hal/md: XGM Z80 bus request timeout")
+	Z80BusRequest()
 }
 
 func resumeZ80Bus() {
-	reg.Write16(Z80BusReq, 0x0000)
+	Z80BusRelease()
 }
 
 func waitZ80BusReleased() {

@@ -42,6 +42,7 @@ var playerTile = [32]byte{
 
 type hudGame struct {
 	initialized bool
+	stateInited bool
 	strip       ui.TileStrip
 	jumpBuf     input.Buffer
 	coyote      input.Coyote
@@ -54,7 +55,8 @@ type hudGame struct {
 }
 
 func (g *hudGame) Update() error {
-	if !g.initialized {
+	if !g.stateInited {
+		g.stateInited = true
 		g.hp = 60
 		g.lastHP = 0xFFFF
 		g.px = 148

@@ -38,8 +38,8 @@ jobs:
 
       - name: Check Apache-2.0 license headers
         run: |
-          go install github.com/google/addlicense@latest
-          addlicense -check .
+          go install github.com/google/addlicense@v1.1.1
+          addlicense -check -c "Daniela Petruzalek" -l apache .
 
       - name: Vet
         run: go vet ./...
@@ -53,7 +53,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@v7
         with:
-          version: latest
+          version: v2.1.6
 
       - name: Check and build example ROMs
         run: |

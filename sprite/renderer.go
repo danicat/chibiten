@@ -162,6 +162,9 @@ func (r *Renderer) AllocTile(scr *chibiten.Screen, tileID uint16) (uint16, bool)
 			if sp.Prio {
 				attr |= 1 << 15
 			}
+			if sp.WTiles == 0 || sp.HTiles == 0 || sp.WTiles > 4 || sp.HTiles > 4 {
+				panic("sprite: TileDef dimensions must be 1..4 tiles")
+			}
 			r.slotLoaded[idx] = int16(tileID)
 			if int(tileID) < MaxCachedSprites {
 				r.sprAttr[tileID] = attr
@@ -207,6 +210,9 @@ func (r *Renderer) tileGeom(tid uint16) (uint8, int16, int16) {
 		return r.sprSize[tid], r.sprWidthPx[tid], r.sprHeightPx[tid]
 	}
 	sp := &r.sheet.Tiles[tid]
+	if sp.WTiles == 0 || sp.HTiles == 0 || sp.WTiles > 4 || sp.HTiles > 4 {
+		panic("sprite: TileDef dimensions must be 1..4 tiles")
+	}
 	return ((sp.WTiles - 1) << 2) | (sp.HTiles - 1), int16(sp.WTiles) << 3, int16(sp.HTiles) << 3
 }
 
@@ -223,7 +229,8 @@ func (r *Renderer) Draw(scr *chibiten.Screen, frameID uint16, x, y int16, hFlip 
 	maxSAT := r.maxSAT
 	if !hFlip {
 		for pi := start; pi < end; pi++ {
-			if r.satCursor >= maxSAT {
+			if scr.SpriteCount() >= maxSAT {
+				r.satCursor = scr.SpriteCount()
 				return
 			}
 			pt := &parts[pi]
@@ -329,7 +336,8 @@ func (r *Renderer) DrawFlip(scr *chibiten.Screen, frameID uint16, x, y int16, hF
 	mh := int16(m.HeightPx)
 	maxSAT := r.maxSAT
 	for pi := start; pi < end; pi++ {
-		if r.satCursor >= maxSAT {
+		if scr.SpriteCount() >= maxSAT {
+			r.satCursor = scr.SpriteCount()
 			return
 		}
 		pt := &parts[pi]

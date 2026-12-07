@@ -104,11 +104,17 @@ func BuildMegaDriveROM(cfg MegaDriveConfig) ([]byte, error) {
 	}
 
 	if len(linked.Data) > 0 {
+		if len(linked.Data)%2 != 0 {
+			return nil, fmt.Errorf("rom: linked .data size %d is not 16-bit aligned", len(linked.Data))
+		}
 		binary.BigEndian.PutUint32(stub.bytes[stub.romDataOff:stub.romDataOff+4], linked.ROMDataBase)
 		binary.BigEndian.PutUint32(stub.bytes[stub.wramDataOff:stub.wramDataOff+4], linked.WRAMDataBase)
 		binary.BigEndian.PutUint16(stub.bytes[stub.dataCountOff:stub.dataCountOff+2], uint16(len(linked.Data)/2-1))
 	}
 	if linked.BSSSize > 0 {
+		if linked.BSSSize%2 != 0 {
+			return nil, fmt.Errorf("rom: linked .bss size %d is not 16-bit aligned", linked.BSSSize)
+		}
 		binary.BigEndian.PutUint32(stub.bytes[stub.wramBSSOff:stub.wramBSSOff+4], linked.WRAMBSSBase)
 		binary.BigEndian.PutUint16(stub.bytes[stub.bssCountOff:stub.bssCountOff+2], uint16(linked.BSSSize/2-1))
 	}
@@ -237,106 +243,115 @@ type bootStub struct {
 func emitBootStubHeader(hasData, hasBSS, hasHBlank bool) (*bootStub, error) {
 	e := m68k.NewEmitter()
 	s := &bootStub{}
+	var firstErr error
+	emit := func(err error) {
+		if firstErr == nil && err != nil {
+			firstErr = err
+		}
+	}
 
 	// 1. Supervisor mode, all IRQs masked, reset SP cleanly.
-	_ = e.MoveToSR(m68k.Imm(0x2700))
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(MDInitialSSP), m68k.SP)
+	emit(e.MoveToSR(m68k.Imm(0x2700)))
+	emit(e.MoveA(m68k.SizeL, m68k.Imm(MDInitialSSP), m68k.SP))
 
 	// 2. TMSS check & unlock: write "SEGA" to 0xA14000 when version bits 3..0 != 0.
 	skipTMSS := e.NewLabel()
-	_ = e.Move(m68k.SizeB, m68k.AbsL(0x00A10001), m68k.Dn(m68k.D0))
-	_ = e.AndI(m68k.SizeB, 0x0F, m68k.Dn(m68k.D0))
-	_ = e.BccS(m68k.CondEQ, skipTMSS)
-	_ = e.Move(m68k.SizeL, m68k.Imm(0x53454741), m68k.AbsL(0x00A14000))
-	_ = e.Bind(skipTMSS)
+	emit(e.Move(m68k.SizeB, m68k.AbsL(0x00A10001), m68k.Dn(m68k.D0)))
+	emit(e.AndI(m68k.SizeB, 0x0F, m68k.Dn(m68k.D0)))
+	emit(e.BccS(m68k.CondEQ, skipTMSS))
+	emit(e.Move(m68k.SizeL, m68k.Imm(0x53454741), m68k.AbsL(0x00A14000)))
+	emit(e.Bind(skipTMSS))
 
 	// 3. Silence SN76489 PSG channels 0..3.
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(0x00C00011), m68k.A0)
-	_ = e.Move(m68k.SizeB, m68k.Imm(0x9F), m68k.Ind(m68k.A0))
-	_ = e.Move(m68k.SizeB, m68k.Imm(0xBF), m68k.Ind(m68k.A0))
-	_ = e.Move(m68k.SizeB, m68k.Imm(0xDF), m68k.Ind(m68k.A0))
-	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.Ind(m68k.A0))
+	emit(e.MoveA(m68k.SizeL, m68k.Imm(0x00C00011), m68k.A0))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0x9F), m68k.Ind(m68k.A0)))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0xBF), m68k.Ind(m68k.A0)))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0xDF), m68k.Ind(m68k.A0)))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.Ind(m68k.A0)))
 
 	// 4. Request Z80 bus, release reset to receive bus grant, install safe idle
 	// loop (DI; JR -2) in Z80 RAM, hold Z80/YM2612 reset pulse, and release Z80 bus.
 	waitZ80 := e.NewLabel()
 	resetWait := e.NewLabel()
-	_ = e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11100))
-	_ = e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11200))
-	_ = e.Bind(waitZ80)
-	_ = e.BtstImm(0, m68k.AbsL(0x00A11100))
-	_ = e.BccS(m68k.CondNE, waitZ80)
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(0x00A00000), m68k.A0)
-	_ = e.Move(m68k.SizeB, m68k.Imm(0xF3), m68k.PostInc(m68k.A0))
-	_ = e.Move(m68k.SizeB, m68k.Imm(0x18), m68k.PostInc(m68k.A0))
-	_ = e.Move(m68k.SizeB, m68k.Imm(0xFE), m68k.PostInc(m68k.A0))
-	_ = e.Move(m68k.SizeW, m68k.Imm(0x0000), m68k.AbsL(0x00A11200))
-	_ = e.MoveQ(30, m68k.D0)
-	_ = e.Bind(resetWait)
-	_ = e.DBcc(m68k.CondRA, m68k.D0, resetWait)
-	_ = e.Move(m68k.SizeW, m68k.Imm(0x0000), m68k.AbsL(0x00A11100))
-	_ = e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11200))
+	emit(e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11100)))
+	emit(e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11200)))
+	emit(e.Bind(waitZ80))
+	emit(e.BtstImm(0, m68k.AbsL(0x00A11100)))
+	emit(e.BccS(m68k.CondNE, waitZ80))
+	emit(e.MoveA(m68k.SizeL, m68k.Imm(0x00A00000), m68k.A0))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0xF3), m68k.PostInc(m68k.A0)))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0x18), m68k.PostInc(m68k.A0)))
+	emit(e.Move(m68k.SizeB, m68k.Imm(0xFE), m68k.PostInc(m68k.A0)))
+	emit(e.Move(m68k.SizeW, m68k.Imm(0x0000), m68k.AbsL(0x00A11200)))
+	emit(e.MoveQ(30, m68k.D0))
+	emit(e.Bind(resetWait))
+	emit(e.DBcc(m68k.CondRA, m68k.D0, resetWait))
+	emit(e.Move(m68k.SizeW, m68k.Imm(0x0000), m68k.AbsL(0x00A11100)))
+	emit(e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11200)))
 
 	// 5. Clear vblank_count at 0x00FF0000 before copying .data or zeroing .bss.
-	_ = e.Clr(m68k.SizeL, m68k.AbsL(MDVBlankCountAddr))
+	emit(e.Clr(m68k.SizeL, m68k.AbsL(MDVBlankCountAddr)))
 
 	// 6. Copy .data from ROM to WRAM at 0x00FF0004+.
 	if hasData {
 		copyLoop := e.NewLabel()
 		s.romDataOff = e.PC() + 2
-		_ = e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A0)
+		emit(e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A0))
 		s.wramDataOff = e.PC() + 2
-		_ = e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A1)
+		emit(e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A1))
 		s.dataCountOff = e.PC() + 2
-		_ = e.Move(m68k.SizeW, m68k.Imm(0), m68k.Dn(m68k.D0))
-		_ = e.Bind(copyLoop)
-		_ = e.Move(m68k.SizeW, m68k.PostInc(m68k.A0), m68k.PostInc(m68k.A1))
-		_ = e.DBcc(m68k.CondRA, m68k.D0, copyLoop)
+		emit(e.Move(m68k.SizeW, m68k.Imm(0), m68k.Dn(m68k.D0)))
+		emit(e.Bind(copyLoop))
+		emit(e.Move(m68k.SizeW, m68k.PostInc(m68k.A0), m68k.PostInc(m68k.A1)))
+		emit(e.DBcc(m68k.CondRA, m68k.D0, copyLoop))
 	}
 
 	// 7. Zero .bss in WRAM immediately after .data.
 	if hasBSS {
 		bssLoop := e.NewLabel()
 		s.wramBSSOff = e.PC() + 2
-		_ = e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A1)
+		emit(e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A1))
 		s.bssCountOff = e.PC() + 2
-		_ = e.Move(m68k.SizeW, m68k.Imm(0), m68k.Dn(m68k.D0))
-		_ = e.Bind(bssLoop)
-		_ = e.Clr(m68k.SizeW, m68k.PostInc(m68k.A1))
-		_ = e.DBcc(m68k.CondRA, m68k.D0, bssLoop)
+		emit(e.Move(m68k.SizeW, m68k.Imm(0), m68k.Dn(m68k.D0)))
+		emit(e.Bind(bssLoop))
+		emit(e.Clr(m68k.SizeW, m68k.PostInc(m68k.A1)))
+		emit(e.DBcc(m68k.CondRA, m68k.D0, bssLoop))
 	}
 
 	// 8. Enable Level 6 VBlank IRQ in SR and jump to compiled entry point.
-	_ = e.MoveToSR(m68k.Imm(0x2000))
+	emit(e.MoveToSR(m68k.Imm(0x2000)))
 	s.entryOff = e.PC() + 2
-	_ = e.Jsr(m68k.AbsL(0))
+	emit(e.Jsr(m68k.AbsL(0)))
 
 	// 9. Safe halt loop if entry ever returns.
 	haltLoop := e.NewLabel()
-	_ = e.Bind(haltLoop)
-	_ = e.MoveToSR(m68k.Imm(0x2700))
-	_ = e.Stop(0x2700)
-	_ = e.BraS(haltLoop)
+	emit(e.Bind(haltLoop))
+	emit(e.MoveToSR(m68k.Imm(0x2700)))
+	emit(e.Stop(0x2700))
+	emit(e.BraS(haltLoop))
 
 	// 10. Level 6 VBlank ISR: atomically increment 32-bit vblank_count at 0x00FF0000.
 	s.vblankISROff = e.PC()
-	_ = e.AddQ(m68k.SizeL, 1, m68k.AbsL(MDVBlankCountAddr))
-	_ = e.Rte()
+	emit(e.AddQ(m68k.SizeL, 1, m68k.AbsL(MDVBlankCountAddr)))
+	emit(e.Rte())
 
 	// 11. Level 4 HBlank ISR trampoline (only emitted when HBlankSymbol is set).
 	if hasHBlank {
 		s.hblankISROff = e.PC()
-		_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD0|m68k.MaskD1|m68k.MaskA0|m68k.MaskA1, m68k.PreDec(m68k.SP))
+		emit(e.MoveMToMem(m68k.SizeL, m68k.MaskD0|m68k.MaskD1|m68k.MaskA0|m68k.MaskA1, m68k.PreDec(m68k.SP)))
 		s.hblankCallOff = e.PC() + 2
-		_ = e.Jsr(m68k.AbsL(0))
-		_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD0|m68k.MaskD1|m68k.MaskA0|m68k.MaskA1)
-		_ = e.Rte()
+		emit(e.Jsr(m68k.AbsL(0)))
+		emit(e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD0|m68k.MaskD1|m68k.MaskA0|m68k.MaskA1))
+		emit(e.Rte())
 	}
 
 	// 12. Shared safe RTE handler for Level 4 HBlank (when unused) and other exceptions.
 	s.rteOff = e.PC()
-	_ = e.Rte()
+	emit(e.Rte())
 
+	if firstErr != nil {
+		return nil, fmt.Errorf("rom: boot stub emit error: %w", firstErr)
+	}
 	code, err := e.Bytes()
 	if err != nil {
 		return nil, fmt.Errorf("rom: boot stub encode error: %w", err)

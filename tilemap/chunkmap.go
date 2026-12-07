@@ -672,8 +672,10 @@ func (s *Scroller2D) SyncCenterChunk(scr *chibiten.Screen, cm *ChunkMap, centerT
 	s.LastTX = centerTX
 	s.LastTY = centerTY
 
-	dCol = int8(centerTX - oldTX)
-	dRow = int8(centerTY - oldTY)
+	dx := int32(centerTX) - int32(oldTX)
+	dy := int32(centerTY) - int32(oldTY)
+	dCol = clampInt8(dx)
+	dRow = clampInt8(dy)
 	if scr == nil || cm == nil {
 		return dCol, dRow
 	}
@@ -686,23 +688,23 @@ func (s *Scroller2D) SyncCenterChunk(scr *chibiten.Screen, cm *ChunkMap, centerT
 		rowLead = 15
 	}
 
-	if dCol > 0 {
+	if dx > 0 {
 		y := centerTY - 16
 		for tx := oldTX + 1; tx <= centerTX; tx++ {
 			s.StreamChunkColumn(scr, cm, tx+colLead, y)
 		}
-	} else if dCol < 0 {
+	} else if dx < 0 {
 		y := centerTY - 16
 		for tx := oldTX - 1; tx >= centerTX; tx-- {
 			s.StreamChunkColumn(scr, cm, tx-colLead, y)
 		}
 	}
-	if dRow > 0 {
+	if dy > 0 {
 		x := centerTX - 32
 		for ty := oldTY + 1; ty <= centerTY; ty++ {
 			s.StreamChunkRow(scr, cm, x, ty+rowLead)
 		}
-	} else if dRow < 0 {
+	} else if dy < 0 {
 		x := centerTX - 32
 		for ty := oldTY - 1; ty >= centerTY; ty-- {
 			s.StreamChunkRow(scr, cm, x, ty-rowLead)

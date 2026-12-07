@@ -232,7 +232,10 @@ func (tb *TextBox) DrawChar(scr *chibiten.Screen, c byte) {
 	} else {
 		tb.SpaceCounter = 0
 	}
-	colIdx := tb.Col - tb.SpaceOffset
+	var colIdx uint8
+	if tb.Col >= tb.SpaceOffset {
+		colIdx = tb.Col - tb.SpaceOffset
+	}
 	if tb.Row < TextBoxRows && colIdx < TextBoxCols {
 		tb.Lines[tb.Row][colIdx] = c
 	}

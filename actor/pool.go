@@ -101,8 +101,8 @@ func (p *Pool) SyncSpawns(spawns []SpawnPoint, camX, viewW, lookahead int16) {
 	if len(spawns) == 0 {
 		return
 	}
-	minX := camX - lookahead
-	maxX := camX + viewW + lookahead
+	minX := int32(camX) - int32(lookahead)
+	maxX := int32(camX) + int32(viewW) + int32(lookahead)
 	limit := len(spawns)
 	if limit > int(MaxSpawns) {
 		limit = int(MaxSpawns)
@@ -112,7 +112,7 @@ func (p *Pool) SyncSpawns(spawns []SpawnPoint, camX, viewW, lookahead int16) {
 			continue
 		}
 		sp := &spawns[i]
-		if sp.WorldX < minX || sp.WorldX > maxX {
+		if int32(sp.WorldX) < minX || int32(sp.WorldX) > maxX {
 			continue
 		}
 		slot := p.Spawn(sp.TypeID, sp.WorldX, sp.WorldY, sp.Flags)
@@ -139,10 +139,10 @@ func (p *Pool) Update(handlers []HandlerFunc, camX, camY, viewW, viewH int16) {
 	if margin <= 0 {
 		margin = 64
 	}
-	minX := camX - margin
-	maxX := camX + viewW + margin
-	minY := camY - margin
-	maxY := camY + viewH + margin
+	minX := int32(camX) - int32(margin)
+	maxX := int32(camX) + int32(viewW) + int32(margin)
+	minY := int32(camY) - int32(margin)
+	maxY := int32(camY) + int32(viewH) + int32(margin)
 
 	limit := p.HighWater
 	for i := uint8(0); i < limit; i++ {
@@ -168,8 +168,8 @@ func (p *Pool) Update(handlers []HandlerFunc, camX, camY, viewW, viewH int16) {
 			continue
 		}
 		if (a.Flags & FlagPersistent) == 0 {
-			wx := int16(a.X.Int())
-			wy := int16(a.Y.Int())
+			wx := a.X.Int()
+			wy := a.Y.Int()
 			if wx < minX || wx > maxX || wy < minY || wy > maxY {
 				p.Despawn(i)
 			}

@@ -42,7 +42,7 @@ const (
 	FMChanCount  = 6
 	PSGChanCount = 4
 
-	MaxCallDepth = 4
+	MaxCallDepth = 2
 	MaxPatterns  = 255
 
 	// MinBPM and MaxBPM define the supported musical tempo range across desktop and Mega Drive hardware.
@@ -95,11 +95,12 @@ const (
 	OpEnd         uint8 = 0xFF // end of track
 )
 
-// Sweep curve modes.
+// Sweep curve modes and continuation flag.
 const (
-	CurveLinear uint8 = 0
-	CurveExp    uint8 = 1
-	CurveHyper  uint8 = 2
+	CurveLinear   uint8 = 0
+	CurveExp      uint8 = 1
+	CurveHyper    uint8 = 2
+	SweepContFlag uint8 = 0x80 // bit 7 of OpSweepHz flags: continue sweep without re-keying on
 )
 
 // Macro target types.

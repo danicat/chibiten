@@ -1410,33 +1410,72 @@ func (c *compiler) emitPatItem(out *[]byte, chIdx int, st *emitState, it PatItem
 			isPSG := chIdx >= csb.FMChanCount
 			pA, okA := ParsePitch(it.SweepA)
 			pB, okB := ParsePitch(it.SweepB)
+			var startHz, endHz float64
 			if okA && okB {
-				startHz := csb.NoteToFreqHz(clampInt(pA+st.transpose, 0, 95))
-				endHz := csb.NoteToFreqHz(clampInt(pB+st.transpose, 0, 95))
-				startReg, step := csb.EncodeSweepReg(isPSG, startHz, endHz, uint8(durTicks))
-				stepU16 := uint16(step)
-				*out = append(*out, csb.OpSweepHz,
-					byte(startReg), byte(startReg>>8),
-					byte(stepU16), byte(stepU16>>8),
-					uint8(durTicks), curve)
+				startHz = csb.NoteToFreqHz(clampInt(pA+st.transpose, 0, 95))
+				endHz = csb.NoteToFreqHz(clampInt(pB+st.transpose, 0, 95))
 			} else {
 				hzA, errA := parseHzOrPitch(it.SweepA)
 				hzB, errB := parseHzOrPitch(it.SweepB)
 				if errA != nil || errB != nil {
 					return fmt.Errorf("%s: invalid sweep endpoints %q -> %q", it.Pos, it.SweepA, it.SweepB)
 				}
-				sHz := float64(clampInt(int(math.Round(hzA)), 20, 20000))
-				eHz := float64(clampInt(int(math.Round(hzB)), 20, 20000))
-				startReg, step := csb.EncodeSweepReg(isPSG, sHz, eHz, uint8(durTicks))
-				stepU16 := uint16(step)
-				*out = append(*out, csb.OpSweepHz,
-					byte(startReg), byte(startReg>>8),
-					byte(stepU16), byte(stepU16>>8),
-					uint8(durTicks), curve)
+				startHz = float64(clampInt(int(math.Round(hzA)), 20, 20000))
+				endHz = float64(clampInt(int(math.Round(hzB)), 20, 20000))
 			}
+			emitCurvedSweep(out, isPSG, startHz, endHz, durTicks, curve)
 		}
 	}
 	return nil
+}
+
+// emitCurvedSweep compiles @curve=lin/exp/hyper sweeps into hardware-authentic
+// OpSweepHz linear register segments so the Z80 executes only reg += step with
+// zero FPU math while preserving curved pitch envelopes on real Mega Drive hardware.
+func emitCurvedSweep(out *[]byte, isPSG bool, startHz, endHz float64, durTicks int, curve uint8) {
+	segs := 1
+	if curve != csb.CurveLinear && durTicks >= 4 {
+		segs = 4
+		if durTicks < 8 {
+			segs = 2
+		}
+	}
+	evalCurve := func(t float64) float64 {
+		switch curve {
+		case csb.CurveExp:
+			if startHz > 0 && endHz > 0 {
+				return startHz * math.Pow(endHz/startHz, t)
+			}
+		case csb.CurveHyper:
+			k := 1.0 - (1.0-t)*(1.0-t)*(1.0-t)
+			return startHz + (endHz-startHz)*k
+		}
+		return startHz + (endHz-startHz)*t
+	}
+	baseDur := durTicks / segs
+	remDur := durTicks % segs
+	tickAcc := 0
+	for s := 0; s < segs; s++ {
+		segDur := baseDur
+		if s < remDur {
+			segDur++
+		}
+		t0 := float64(tickAcc) / float64(durTicks)
+		tickAcc += segDur
+		t1 := float64(tickAcc) / float64(durTicks)
+		hz0 := evalCurve(t0)
+		hz1 := evalCurve(t1)
+		startReg, step := csb.EncodeSweepReg(isPSG, hz0, hz1, uint8(segDur))
+		stepU16 := uint16(step)
+		flags := curve
+		if s > 0 {
+			flags |= csb.SweepContFlag
+		}
+		*out = append(*out, csb.OpSweepHz,
+			byte(startReg), byte(startReg>>8),
+			byte(stepU16), byte(stepU16>>8),
+			uint8(segDur), flags)
+	}
 }
 
 func (c *compiler) emitDrums(out *[]byte, chIdx int, st *emitState, dr DrumsDecl) error {

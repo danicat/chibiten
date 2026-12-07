@@ -76,7 +76,7 @@ func (a Q16_16) Abs() Q16_16 {
 	return a
 }
 
-// Int returns the truncated signed integer part of a.
+// Int returns the floored signed integer part of a (arithmetic right shift).
 func (a Q16_16) Int() int32 {
 	return int32(a >> Shift16)
 }
@@ -159,7 +159,7 @@ func (a Q8_8) Abs() Q8_8 {
 	return a
 }
 
-// Int returns the truncated signed integer part of a.
+// Int returns the floored signed integer part of a (arithmetic right shift).
 func (a Q8_8) Int() int16 {
 	return int16(a >> Shift8)
 }

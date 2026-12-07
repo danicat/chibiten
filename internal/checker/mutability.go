@@ -447,8 +447,7 @@ func (c *checkerState) isExprUseReadOnly(pkg *packages.Package, body *ast.BlockS
 		if resIdx < 0 {
 			return false
 		}
-		c.ensureROIndex()
-		return c.isReturnReadOnly(c.bodyToFunc[body], resIdx)
+		return c.isReturnReadOnly(c.roAnalyzer().BodyFunc(body), resIdx)
 
 	case *ast.KeyValueExpr:
 		if p.Value != cur {

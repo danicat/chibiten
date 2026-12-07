@@ -26,7 +26,10 @@ func (b *Body) MoveAndCollide(m *tilemap.Map, subShift uint8, checkOneWay bool) 
 
 	nextX := b.X + int32(b.VX)
 	topPx := int16((b.Y >> subShift) - int32(b.HitBox.Top) + 1)
-	botPx := int16((b.Y >> subShift) + int32(b.HitBox.Bottom))
+	botPx := int16((b.Y >> subShift) + int32(b.HitBox.Bottom) - 1)
+	if botPx < topPx {
+		botPx = topPx
+	}
 	if b.VX > 0 {
 		rightPx := int16((nextX >> subShift) + int32(b.HitBox.Right))
 		if m.ProbeWall(rightPx, topPx, botPx) {
@@ -67,6 +70,13 @@ func (b *Body) MoveAndCollide(m *tilemap.Map, subShift uint8, checkOneWay bool) 
 			b.VY = 0
 			b.Grounded = true
 			hitY = true
+		} else if rightEdge-leftEdge >= 16 {
+			if fy, _, ok := m.ProbeFloor((leftEdge+rightEdge)>>1, curFeet, dist, checkOneWay); ok && fy <= newFeet {
+				nextY = int32(fy-int16(b.HitBox.Bottom)) << subShift
+				b.VY = 0
+				b.Grounded = true
+				hitY = true
+			}
 		}
 	} else {
 		headPx := int16((nextY >> subShift) - int32(b.HitBox.Top))

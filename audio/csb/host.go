@@ -25,10 +25,17 @@ import "github.com/danicat/chibiten/hw/z80"
 func sendCmd(cmd, arg0, arg1, arg2 uint8) {
 	head := z80.GetByte(MBHead) & 7
 	next := (head + 1) & 7
+	ready := false
 	for w := uint16(0); w < 4096; w++ {
 		if next != (z80.GetByte(MBTail) & 7) {
+			ready = true
 			break
 		}
+	}
+	if !ready {
+		// Drop the new command rather than wrapping MBHead == MBTail and discarding
+		// all 7 queued commands while overwriting an unread slot.
+		return
 	}
 	slot := MBQueueBase + (head << 2)
 	z80.PutByte(slot+0, cmd)

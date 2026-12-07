@@ -45,6 +45,7 @@ var (
 )
 
 type audioRecipeGame struct {
+	stateInited bool
 	initialized bool
 	frame       uint16
 	stepIdx     uint8
@@ -53,7 +54,8 @@ type audioRecipeGame struct {
 }
 
 func (g *audioRecipeGame) Update() error {
-	if !g.initialized {
+	if !g.stateInited {
+		g.stateInited = true
 		audio.SilenceAll()
 		audio.SetFMPatch(0, leadPatch)
 		audio.SetFMPan(0, 3)

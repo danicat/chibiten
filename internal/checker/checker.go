@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/danicat/chibiten/internal/analysis"
 	"github.com/danicat/chibiten/internal/bake"
 )
 
@@ -263,12 +264,6 @@ func CheckPackages(cfg Config, roots []*packages.Package) (*Result, error) {
 		funcASTs:               make(map[*types.Func]funcASTEntry),
 		paramReadOnlyMemo:      make(map[paramKey]bool),
 		paramReadOnlyVisiting:  make(map[paramKey]bool),
-		returnReadOnlyMemo:     make(map[paramKey]bool),
-		returnReadOnlyVisiting: make(map[paramKey]bool),
-		fieldReadOnlyMemo:      make(map[*types.Var]bool),
-		fieldReadOnlyVisiting:  make(map[*types.Var]bool),
-		bodyParents:            make(map[*ast.BlockStmt]map[ast.Node]ast.Node),
-		bodyToFunc:             make(map[*ast.BlockStmt]*types.Func),
 		directCallFunNodes:     make(map[ast.Expr]bool),
 		referencedFuncs:        make(map[*types.Func][]types.Type),
 		roMapVars:              make(map[*types.Var]bool),
@@ -415,17 +410,7 @@ type checkerState struct {
 	funcASTs               map[*types.Func]funcASTEntry
 	paramReadOnlyMemo      map[paramKey]bool
 	paramReadOnlyVisiting  map[paramKey]bool
-	returnReadOnlyMemo     map[paramKey]bool
-	returnReadOnlyVisiting map[paramKey]bool
-	fieldReadOnlyMemo      map[*types.Var]bool
-	fieldReadOnlyVisiting  map[*types.Var]bool
-	bodyParents            map[*ast.BlockStmt]map[ast.Node]ast.Node
-	bodyToFunc             map[*ast.BlockStmt]*types.Func
-	roIndexBuilt           bool
-	funcCallSites          map[*types.Func][]roASTSite
-	funcEscaped            map[*types.Func]bool
-	fieldReadSites         map[*types.Var][]roASTSite
-	fieldEscaped           map[*types.Var]bool
+	ro                     *analysis.ROAnalyzer
 	directCallFunNodes     map[ast.Expr]bool
 	referencedFuncs        map[*types.Func][]types.Type
 	pendingIndirectCalls   []pendingIndirectCall

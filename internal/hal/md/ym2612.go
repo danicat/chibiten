@@ -61,17 +61,12 @@ type FMPatch struct {
 
 func acquireZ80Bus() {
 	reg.Write16(Z80BusReq, 0x0100)
-	reg.Write16(Z80Reset, 0x0100)
-	for i := uint16(0); i < z80BusWaitLimit; i++ {
-		if (reg.Read16(Z80BusReq) & 0x0100) == 0 {
-			return
-		}
-	}
-	panic("internal/hal/md: Z80 bus request timeout")
+	Z80ResetRelease()
+	waitZ80BusGrant()
 }
 
 func releaseZ80Bus() {
-	reg.Write16(Z80BusReq, 0x0000)
+	Z80BusRelease()
 }
 
 // YM2612LockBus acquires the Z80 bus once for a batch of YM2612 writes,

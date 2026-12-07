@@ -168,7 +168,7 @@ func inlineCandidateCost(fn *Func, caller *Func, protected map[*Func]bool, callC
 			return 0, false
 		}
 	}
-	if hasCFGCycle(fn) {
+	if hasCFGCycle(fn) || !calleeValuesClosed(fn) {
 		return 0, false
 	}
 	hotCost := 0
@@ -431,6 +431,70 @@ func cloneTerm(t Terminator, blkMap map[*BasicBlock]*BasicBlock, valMap map[*Val
 		}
 	}
 	return out
+}
+
+func calleeValuesClosed(fn *Func) bool {
+	defined := make(map[*Value]bool)
+	for _, b := range fn.Blocks {
+		for _, p := range b.Params {
+			defined[p] = true
+		}
+		for _, v := range b.Instrs {
+			defined[v] = true
+		}
+	}
+	checkVal := func(v *Value) bool {
+		return v == nil || defined[v]
+	}
+	for _, b := range fn.Blocks {
+		for _, v := range b.Instrs {
+			if v.Op == OpParam || v.Op == OpAddrLocal {
+				continue
+			}
+			for _, a := range v.Args {
+				if !checkVal(a) {
+					return false
+				}
+			}
+		}
+		t := b.Term
+		if !checkVal(t.Cond) || !checkVal(t.Tag) {
+			return false
+		}
+		for _, a := range t.Args {
+			if !checkVal(a) {
+				return false
+			}
+		}
+		for _, a := range t.ThenArgs {
+			if !checkVal(a) {
+				return false
+			}
+		}
+		for _, a := range t.ElseArgs {
+			if !checkVal(a) {
+				return false
+			}
+		}
+		for _, a := range t.DefaultArgs {
+			if !checkVal(a) {
+				return false
+			}
+		}
+		for _, c := range t.Cases {
+			for _, a := range c.Args {
+				if !checkVal(a) {
+					return false
+				}
+			}
+		}
+		for _, r := range t.Results {
+			if !checkVal(r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func mapVal(valMap map[*Value]*Value, v *Value) *Value {

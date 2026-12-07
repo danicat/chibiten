@@ -112,28 +112,18 @@ func commitHardwareFrameMD(prevHBlankMask uint8) uint8 {
 	if mdScreen.scrollDirty || (prevHBlankMask&(1<<5)) != 0 {
 		mdScreen.prepareScrollTablesMD()
 	}
-	if mdScreen.blankedFlushed && !mdScreen.displayBlanked {
-		if engine.HBlankUsed() {
-			mdScreen.markHBlankRestoreMask(prevHBlankMask)
-		}
-		if mdScreen.hasDirty() {
-			flushScreenWithSAT(&mdScreen, satCount)
-		}
+	reg.WaitVBlank()
+	if engine.HBlankUsed() {
+		mdScreen.markHBlankRestoreMask(prevHBlankMask)
+	}
+	if !mdScreen.committed || mdScreen.hasDirty() {
+		flushScreenWithSAT(&mdScreen, satCount)
 		mdScreen.committed = true
-	} else {
-		reg.WaitVBlank()
-		if engine.HBlankUsed() {
-			mdScreen.markHBlankRestoreMask(prevHBlankMask)
-		}
-		if !mdScreen.committed || mdScreen.hasDirty() {
-			flushScreenWithSAT(&mdScreen, satCount)
-			mdScreen.committed = true
-		}
-		endLine := md.ReadVCounter()
-		mdScreen.lastVBlankEndScanline = endLine
-		if !mdScreen.displayBlanked && !md.VDPInVBlank() {
-			mdScreen.vblankSpillCount++
-		}
+	}
+	endLine := md.ReadVCounter()
+	mdScreen.lastVBlankEndScanline = endLine
+	if !mdScreen.displayBlanked && !md.VDPInVBlank() {
+		mdScreen.vblankSpillCount++
 	}
 	nextMask := engine.FinishHBlankFrameMD(prevHBlankMask)
 	if extVBlankUsed {

@@ -846,11 +846,16 @@ func execOp(op uint8) {
 		ch.freq = nextROM16()
 		ch.bend = int16(nextROM16())
 		curDur = fetchDur()
-		_ = nextROM8()
+		swFlags := nextROM8()
 		ch.flags |= flagSweeping
-		setMod(2)
-		resetMac()
-		fireFreq()
+		if (swFlags & SweepContFlag) != 0 {
+			writeFreq()
+			freqDirty = false
+		} else {
+			setMod(2)
+			resetMac()
+			fireFreq()
+		}
 	case OpGateTicks:
 		g := nextROM8()
 		ch.flags &^= flagGateTicks

@@ -149,32 +149,51 @@ func (d *DMAScheduler) compactJobs(n, consumed int) int {
 	return remCount
 }
 
-// DrainFrame flushes prioritized DMA transfers via fn within the active VBlank byte budget
-// and retains any remaining transfers in priority order for subsequent frames.
-func (d *DMAScheduler) DrainFrame(fn func(src []byte, dstVRAM uint16)) (bytesFlushed uint32, deferred int) {
-	if fn == nil {
-		panic("chibiten: DMAScheduler DrainFrame callback must not be nil")
-	}
+// drain executes the shared priority-sort, alignment check, budget-capped drain,
+// partial-split, and compaction loop without closure allocations in the Screen path.
+func (d *DMAScheduler) drain(tileAligned bool, fn func(src []byte, dst uint16), scr *Screen) (bytesFlushed uint32, deferred int) {
 	n := d.sortJobs()
 	if n == 0 {
 		return 0, 0
 	}
 
 	budget := d.frameBudget()
+	alignMask := uint32(1)
+	minChunk := uint32(2)
+	if tileAligned {
+		alignMask = uint32(md.TileBytes) - 1
+		minChunk = uint32(md.TileBytes)
+	}
+
 	consumed := 0
 	for i := 0; i < n; i++ {
 		job := &d.jobs[i]
 		size := uint32(len(job.src))
+		if tileAligned && ((job.dstVRAM&(md.TileBytes-1)) != 0 || (size%uint32(md.TileBytes)) != 0) {
+			panic("chibiten: DMAScheduler requires 32-byte tile-aligned jobs")
+		}
+		dst := job.dstVRAM
+		if tileAligned {
+			dst /= md.TileBytes
+		}
 		if bytesFlushed+size <= budget {
-			fn(job.src, job.dstVRAM)
+			if scr != nil {
+				scr.QueueTileBytesDMA(dst, job.src)
+			} else {
+				fn(job.src, dst)
+			}
 			bytesFlushed += size
 			consumed++
 			continue
 		}
 		if size > budget && bytesFlushed < budget {
-			rem := (budget - bytesFlushed) &^ 1
-			if rem >= 2 {
-				fn(job.src[:rem], job.dstVRAM)
+			rem := (budget - bytesFlushed) &^ alignMask
+			if rem >= minChunk {
+				if scr != nil {
+					scr.QueueTileBytesDMA(dst, job.src[:rem])
+				} else {
+					fn(job.src[:rem], dst)
+				}
 				job.src = job.src[rem:]
 				job.dstVRAM += uint16(rem)
 				bytesFlushed += rem
@@ -184,6 +203,15 @@ func (d *DMAScheduler) DrainFrame(fn func(src []byte, dstVRAM uint16)) (bytesFlu
 	}
 
 	return bytesFlushed, d.compactJobs(n, consumed)
+}
+
+// DrainFrame flushes prioritized DMA transfers via fn within the active VBlank byte budget
+// and retains any remaining transfers in priority order for subsequent frames.
+func (d *DMAScheduler) DrainFrame(fn func(src []byte, dstVRAM uint16)) (bytesFlushed uint32, deferred int) {
+	if fn == nil {
+		panic("chibiten: DMAScheduler DrainFrame callback must not be nil")
+	}
+	return d.drain(false, fn, nil)
 }
 
 // DrainFrameTiles flushes prioritized tile-aligned DMA transfers via fn using tile slot indices
@@ -192,38 +220,7 @@ func (d *DMAScheduler) DrainFrameTiles(fn func(src []byte, dstTile uint16)) (byt
 	if fn == nil {
 		panic("chibiten: DMAScheduler DrainFrameTiles callback must not be nil")
 	}
-	n := d.sortJobs()
-	if n == 0 {
-		return 0, 0
-	}
-
-	budget := d.frameBudget()
-	consumed := 0
-	for i := 0; i < n; i++ {
-		job := &d.jobs[i]
-		size := uint32(len(job.src))
-		if (job.dstVRAM&(md.TileBytes-1)) != 0 || (size%uint32(md.TileBytes)) != 0 {
-			panic("chibiten: DMAScheduler DrainFrameTiles requires 32-byte tile-aligned jobs")
-		}
-		if bytesFlushed+size <= budget {
-			fn(job.src, job.dstVRAM/md.TileBytes)
-			bytesFlushed += size
-			consumed++
-			continue
-		}
-		if size > budget && bytesFlushed < budget {
-			rem := (budget - bytesFlushed) &^ (uint32(md.TileBytes) - 1)
-			if rem >= uint32(md.TileBytes) {
-				fn(job.src[:rem], job.dstVRAM/md.TileBytes)
-				job.src = job.src[rem:]
-				job.dstVRAM += uint16(rem)
-				bytesFlushed += rem
-			}
-		}
-		break
-	}
-
-	return bytesFlushed, d.compactJobs(n, consumed)
+	return d.drain(true, fn, nil)
 }
 
 // DrainToScreen flushes prioritized tile-aligned DMA transfers directly into s.QueueTileBytesDMA
@@ -232,36 +229,5 @@ func (d *DMAScheduler) DrainToScreen(s *Screen) (bytesFlushed uint32, deferred i
 	if s == nil {
 		panic("chibiten: DMAScheduler DrainToScreen screen must not be nil")
 	}
-	n := d.sortJobs()
-	if n == 0 {
-		return 0, 0
-	}
-
-	budget := d.frameBudget()
-	consumed := 0
-	for i := 0; i < n; i++ {
-		job := &d.jobs[i]
-		size := uint32(len(job.src))
-		if (job.dstVRAM&(md.TileBytes-1)) != 0 || (size%uint32(md.TileBytes)) != 0 {
-			panic("chibiten: DMAScheduler DrainToScreen requires 32-byte tile-aligned jobs")
-		}
-		if bytesFlushed+size <= budget {
-			s.QueueTileBytesDMA(job.dstVRAM/md.TileBytes, job.src)
-			bytesFlushed += size
-			consumed++
-			continue
-		}
-		if size > budget && bytesFlushed < budget {
-			rem := (budget - bytesFlushed) &^ (uint32(md.TileBytes) - 1)
-			if rem >= uint32(md.TileBytes) {
-				s.QueueTileBytesDMA(job.dstVRAM/md.TileBytes, job.src[:rem])
-				job.src = job.src[rem:]
-				job.dstVRAM += uint16(rem)
-				bytesFlushed += rem
-			}
-		}
-		break
-	}
-
-	return bytesFlushed, d.compactJobs(n, consumed)
+	return d.drain(true, nil, s)
 }
