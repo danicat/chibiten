@@ -14,13 +14,14 @@
 
 package main
 
-import "github.com/danicat/chibiten"
+import (
+	"github.com/danicat/chibiten"
+	"github.com/danicat/chibiten/x/palette"
+)
 
 const (
 	tileStarDim    uint16 = 1
 	tileStarBright uint16 = 2
-	tileHorizon1   uint16 = 3
-	tileHorizon2   uint16 = 4
 	tileRuleH      uint16 = 5
 	tileBarEmpty   uint16 = 6
 	tileBarFull    uint16 = 7
@@ -31,6 +32,9 @@ const (
 	tileFontCyan  uint16 = 112 // 48 glyphs (112..159)
 
 	tileLogoBase uint16 = 160 // 218 unique tiles (160..377)
+
+	tileSHHighlight uint16 = 378 // 4 tiles (378..381): Palette 3 Highlight operator (index 14)
+	tileSHShadow    uint16 = 382 // 4 tiles (382..385): Palette 3 Shadow operator (index 15)
 
 	fontGlyphCount = 48
 )
@@ -53,6 +57,14 @@ const (
 	uiColCloud     uint8 = 14
 	uiColShadow    uint8 = 15
 )
+
+// Palette 3 RGB333 entries (48 B .rodata) for BIOS UI chrome, font, cursor, and bars.
+var uiPalette3 = [16][3]uint8{
+	{0, 1, 3}, {0, 1, 2}, {2, 3, 5}, {7, 7, 7},
+	{7, 6, 1}, {2, 6, 7}, {5, 5, 7}, {1, 6, 3},
+	{7, 5, 1}, {7, 2, 2}, {3, 4, 6}, {6, 7, 7},
+	{1, 2, 4}, {1, 3, 5}, {4, 5, 6}, {0, 0, 1},
+}
 
 // 5x7 bitmap font rows (bits 4..0) for:
 // 0..9 (0..9), A..Z (10..35), ':' (36), '-' (37), '/' (38), '.' (39),
@@ -111,6 +123,8 @@ var biosFontGlyphs = [fontGlyphCount][7]uint8{
 	{0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00}, // * (47)
 }
 
+const fontPunct = ":-/.>?![]_+*"
+
 func glyphIndex(ch byte) int {
 	if ch >= 'a' && ch <= 'z' {
 		ch -= 'a' - 'A'
@@ -121,58 +135,31 @@ func glyphIndex(ch byte) int {
 	if ch >= 'A' && ch <= 'Z' {
 		return 10 + int(ch-'A')
 	}
-	switch ch {
-	case ':':
-		return 36
-	case '-':
-		return 37
-	case '/':
-		return 38
-	case '.':
-		return 39
-	case '>':
-		return 40
-	case '?':
-		return 41
-	case '!':
-		return 42
-	case '[':
-		return 43
-	case ']':
-		return 44
-	case '_':
-		return 45
-	case '+':
-		return 46
-	case '*':
-		return 47
-	default:
-		return -1
+	for i := 0; i < len(fontPunct); i++ {
+		if ch == fontPunct[i] {
+			return 36 + i
+		}
 	}
+	return -1
+}
+
+//go:noinline
+func putTile(screen *chibiten.Screen, idx uint16, tile *[32]byte) {
+	screen.LoadTile(idx, *tile)
 }
 
 func loadUIAndFontTiles(screen *chibiten.Screen) {
 	// Star tiles (dim and bright twinkle).
 	var tile [32]byte
 	tile[3*4+2] = uiColStarDim << 4
-	screen.LoadTile(tileStarDim, tile)
+	putTile(screen, tileStarDim, &tile)
 
 	clearTile(&tile)
 	tile[2*4+2] = uiColStarDim << 4
 	tile[3*4+1] = uiColStarDim
 	tile[3*4+2] = (uiColStarHi << 4) | uiColStarDim
 	tile[4*4+2] = uiColStarDim << 4
-	screen.LoadTile(tileStarBright, tile)
-
-	// Horizon sky bands.
-	fillTileSolid(&tile, uiColSkyLow)
-	screen.LoadTile(tileHorizon1, tile)
-
-	fillTileSolid(&tile, uiColSkyMid)
-	for x := 0; x < 4; x++ {
-		tile[x] = (uiColSkyLow << 4) | uiColSkyLow
-	}
-	screen.LoadTile(tileHorizon2, tile)
+	putTile(screen, tileStarBright, &tile)
 
 	// Horizontal divider rule.
 	clearTile(&tile)
@@ -180,61 +167,64 @@ func loadUIAndFontTiles(screen *chibiten.Screen) {
 		tile[3*4+x] = (uiColBorder << 4) | uiColBorder
 		tile[4*4+x] = (uiColShadow << 4) | uiColShadow
 	}
-	screen.LoadTile(tileRuleH, tile)
+	putTile(screen, tileRuleH, &tile)
 
-	// Usage bar empty / full tiles.
-	clearTile(&tile)
-	for row := 1; row < 7; row++ {
+	// Usage bar empty (tileBarEmpty) & full (tileBarFull) tiles.
+	for full := uint16(0); full < 2; full++ {
+		clearTile(&tile)
+		for row := 1; row < 7; row++ {
+			col := uiColDarkPanel
+			if full != 0 {
+				col = uiColCyan
+				if row == 1 {
+					col = uiColWhite
+				}
+			}
+			v := (col << 4) | col
+			for x := 0; x < 4; x++ {
+				tile[row*4+x] = v
+			}
+		}
+		border := (uiColBorder << 4) | uiColBorder
 		for x := 0; x < 4; x++ {
-			tile[row*4+x] = (uiColDarkPanel << 4) | uiColDarkPanel
+			tile[x] = border
+			tile[7*4+x] = border
 		}
+		putTile(screen, tileBarEmpty+full, &tile)
 	}
-	for x := 0; x < 4; x++ {
-		tile[x] = (uiColBorder << 4) | uiColBorder
-		tile[7*4+x] = (uiColBorder << 4) | uiColBorder
-	}
-	screen.LoadTile(tileBarEmpty, tile)
-
-	clearTile(&tile)
-	for row := 1; row < 7; row++ {
-		col := uiColCyan
-		if row == 1 {
-			col = uiColWhite
-		}
-		for x := 0; x < 4; x++ {
-			tile[row*4+x] = (col << 4) | col
-		}
-	}
-	for x := 0; x < 4; x++ {
-		tile[x] = (uiColBorder << 4) | uiColBorder
-		tile[7*4+x] = (uiColBorder << 4) | uiColBorder
-	}
-	screen.LoadTile(tileBarFull, tile)
 
 	// Equalizer bar tiles: levels 1..8 (colored green -> amber -> red).
 	for lvl := uint16(0); lvl < 8; lvl++ {
 		clearTile(&tile)
-		startRow := int(7 - lvl)
-		for row := startRow; row < 8; row++ {
+		for row := int(7 - lvl); row < 8; row++ {
 			col := uiColGreen
 			if row <= 1 {
 				col = uiColRed
 			} else if row <= 3 {
 				col = uiColAmber
 			}
-			// Leave 1px margin on left and right for crisp bar separation.
 			tile[row*4+0] = col
 			tile[row*4+1] = (col << 4) | col
 			tile[row*4+2] = (col << 4) | col
 			tile[row*4+3] = col << 4
 		}
-		screen.LoadTile(tileEqBase+lvl, tile)
+		putTile(screen, tileEqBase+lvl, &tile)
 	}
 
 	// Load 3 color variants of the 5x7 font (white, gold, cyan) with drop shadow.
-	loadFontBank(screen, tileFontWhite, uiColWhite)
-	loadFontBank(screen, tileFontGold, uiColGold)
-	loadFontBank(screen, tileFontCyan, uiColCyan)
+	fontCols := [3]uint8{uiColWhite, uiColGold, uiColCyan}
+	for f := uint16(0); f < 3; f++ {
+		loadFontBank(screen, tileFontWhite+f*fontGlyphCount, fontCols[f])
+	}
+
+	// Load 4-tile strips for Palette 3 Shadow/Highlight sprite operators (1x1..4x1 strips).
+	opCols := [2]uint8{palette.SpriteHighlightIndex, palette.SpriteShadowIndex}
+	for k := uint16(0); k < 2; k++ {
+		fillTileSolid(&tile, opCols[k])
+		for i := uint16(0); i < 4; i++ {
+			putTile(screen, tileSHHighlight+k*4+i, &tile)
+		}
+	}
 }
 
 func loadFontBank(screen *chibiten.Screen, baseTile uint16, fgCol uint8) {
@@ -257,7 +247,7 @@ func loadFontBank(screen *chibiten.Screen, baseTile uint16, fgCol uint8) {
 				}
 			}
 		}
-		screen.LoadTile(baseTile+uint16(g), tile)
+		putTile(screen, baseTile+uint16(g), &tile)
 	}
 }
 
@@ -286,39 +276,63 @@ func fillTileSolid(tile *[32]byte, col uint8) {
 	}
 }
 
+type uiLabel struct {
+	x    uint8
+	y    uint8
+	font uint16
+	text string
+}
+
+//go:noinline
+func drawLabelsOn(screen *chibiten.Screen, plane chibiten.Plane, labels []uiLabel) {
+	for i := 0; i < len(labels); i++ {
+		l := labels[i]
+		drawTextOn(screen, plane, l.x, l.y, l.text, l.font)
+	}
+}
+
 func drawText(screen *chibiten.Screen, x, y uint8, text string, fontBase uint16) {
 	drawTextOn(screen, chibiten.PlaneA, x, y, text, fontBase)
 }
 
+//go:noinline
+func setUITile(screen *chibiten.Screen, plane chibiten.Plane, x, y uint8, tile uint16) {
+	screen.SetTile(plane, x, y, tile, 3, false, false, true)
+}
+
+//go:noinline
+func drawGlyphAt(screen *chibiten.Screen, plane chibiten.Plane, x, y uint8, ch byte, fontBase uint16) {
+	idx := glyphIndex(ch)
+	var tile uint16
+	if idx >= 0 {
+		tile = fontBase + uint16(idx)
+	}
+	setUITile(screen, plane, x, y, tile)
+}
+
+//go:noinline
 func drawTextOn(screen *chibiten.Screen, plane chibiten.Plane, x, y uint8, text string, fontBase uint16) {
 	for i := 0; i < len(text); i++ {
-		idx := glyphIndex(text[i])
-		var tile uint16
-		if idx >= 0 {
-			tile = fontBase + uint16(idx)
-		}
-		screen.SetTile(plane, x+uint8(i), y, tile, 3, false, false, true)
+		drawGlyphAt(screen, plane, x+uint8(i), y, text[i], fontBase)
 	}
 }
 
 func drawTextBytes(screen *chibiten.Screen, x, y uint8, text []byte, fontBase uint16) {
 	for i := 0; i < len(text); i++ {
-		idx := glyphIndex(text[i])
-		var tile uint16
-		if idx >= 0 {
-			tile = fontBase + uint16(idx)
-		}
-		screen.SetTile(chibiten.PlaneA, x+uint8(i), y, tile, 3, false, false, true)
+		drawGlyphAt(screen, chibiten.PlaneA, x+uint8(i), y, text[i], fontBase)
 	}
 }
 
-func drawRule(screen *chibiten.Screen, x, y, width uint8) {
-	drawRuleOn(screen, chibiten.PlaneA, x, y, width)
+func drawRules(screen *chibiten.Screen, x, width uint8, rows []uint8) {
+	for i := 0; i < len(rows); i++ {
+		drawRuleOn(screen, chibiten.PlaneA, x, rows[i], width)
+	}
 }
 
+//go:noinline
 func drawRuleOn(screen *chibiten.Screen, plane chibiten.Plane, x, y, width uint8) {
 	for i := uint8(0); i < width; i++ {
-		screen.SetTile(plane, x+i, y, tileRuleH, 3, false, false, true)
+		setUITile(screen, plane, x+i, y, tileRuleH)
 	}
 }
 
@@ -326,35 +340,39 @@ func clearRow(screen *chibiten.Screen, x, y, width uint8) {
 	clearRowOn(screen, chibiten.PlaneA, x, y, width)
 }
 
+//go:noinline
 func clearRowOn(screen *chibiten.Screen, plane chibiten.Plane, x, y, width uint8) {
 	for i := uint8(0); i < width; i++ {
-		screen.SetTile(plane, x+i, y, 0, 3, false, false, false)
+		setUITile(screen, plane, x+i, y, 0)
 	}
 }
 
-func drawUint2(screen *chibiten.Screen, x, y uint8, v uint16, fontBase uint16) {
-	var buf [2]byte
-	if v > 99 {
+// drawUint renders an unsigned integer as 2 or 3 decimal digits with zero hardware division.
+//
+//go:noinline
+func drawUint(screen *chibiten.Screen, x, y uint8, v uint16, digits uint8, fontBase uint16) {
+	var buf [3]byte
+	pos := uint8(0)
+	if digits >= 3 {
+		if v > 999 {
+			v = 999
+		}
+		var h byte
+		for v >= 100 {
+			v -= 100
+			h++
+		}
+		buf[pos] = '0' + h
+		pos++
+	} else if v > 99 {
 		v = 99
 	}
-	tens := v / 10
-	ones := v - tens*10
-	buf[0] = byte('0' + tens)
-	buf[1] = byte('0' + ones)
-	drawTextBytes(screen, x, y, buf[:], fontBase)
-}
-
-func drawUint3(screen *chibiten.Screen, x, y uint8, v uint16, fontBase uint16) {
-	var buf [3]byte
-	if v > 999 {
-		v = 999
+	var t byte
+	for v >= 10 {
+		v -= 10
+		t++
 	}
-	h := v / 100
-	rem := v - h*100
-	t := rem / 10
-	o := rem - t*10
-	buf[0] = byte('0' + h)
-	buf[1] = byte('0' + t)
-	buf[2] = byte('0' + o)
-	drawTextBytes(screen, x, y, buf[:], fontBase)
+	buf[pos] = '0' + t
+	buf[pos+1] = byte('0' + v)
+	drawTextBytes(screen, x, y, buf[:pos+2], fontBase)
 }

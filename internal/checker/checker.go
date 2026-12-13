@@ -253,31 +253,31 @@ func CheckPackages(cfg Config, roots []*packages.Package) (*Result, error) {
 	}, nil)
 
 	chk := &checkerState{
-		mainModPath:            mainModPath,
-		wramBudget:             budget,
-		errorType:              types.Universe.Lookup("error").Type(),
-		embedVars:              make(map[*types.Var]bool),
-		embedFileSizes:         make(map[*types.Var]uint64),
-		writtenVars:            make(map[*types.Var]bool),
-		directWrittenVars:      make(map[*types.Var]bool),
-		directWritePos:         make(map[*types.Var]token.Position),
-		addrTakenVars:          make(map[*types.Var]bool),
-		addrTakenPos:           make(map[*types.Var]token.Position),
-		addrTakenOnlyVars:      make(map[*types.Var]bool),
-		unsafeAddrPos:          make(map[*types.Var]token.Position),
-		staticInitVars:         make(map[*types.Var]bool),
-		hasInitExprVars:        make(map[*types.Var]bool),
-		nonZeroInitVars:        make(map[*types.Var]bool),
-		varInitExprs:           make(map[*types.Var]varInitEntry),
-		overlayExemptFuncs:     make(map[*types.Func]bool),
-		funcASTs:               make(map[*types.Func]funcASTEntry),
-		paramReadOnlyMemo:      make(map[paramKey]bool),
-		paramReadOnlyVisiting:  make(map[paramKey]bool),
-		directCallFunNodes:     make(map[ast.Expr]bool),
-		referencedFuncs:        make(map[*types.Func][]types.Type),
-		roMapVars:              make(map[*types.Var]bool),
-		foldedInitLoops:        make(map[ast.Node]bool),
-		foldedInitVars:         make(map[*types.Var]bool),
+		mainModPath:           mainModPath,
+		wramBudget:            budget,
+		errorType:             types.Universe.Lookup("error").Type(),
+		embedVars:             make(map[*types.Var]bool),
+		embedFileSizes:        make(map[*types.Var]uint64),
+		writtenVars:           make(map[*types.Var]bool),
+		directWrittenVars:     make(map[*types.Var]bool),
+		directWritePos:        make(map[*types.Var]token.Position),
+		addrTakenVars:         make(map[*types.Var]bool),
+		addrTakenPos:          make(map[*types.Var]token.Position),
+		addrTakenOnlyVars:     make(map[*types.Var]bool),
+		unsafeAddrPos:         make(map[*types.Var]token.Position),
+		staticInitVars:        make(map[*types.Var]bool),
+		hasInitExprVars:       make(map[*types.Var]bool),
+		nonZeroInitVars:       make(map[*types.Var]bool),
+		varInitExprs:          make(map[*types.Var]varInitEntry),
+		overlayExemptFuncs:    make(map[*types.Func]bool),
+		funcASTs:              make(map[*types.Func]funcASTEntry),
+		paramReadOnlyMemo:     make(map[paramKey]bool),
+		paramReadOnlyVisiting: make(map[paramKey]bool),
+		directCallFunNodes:    make(map[ast.Expr]bool),
+		referencedFuncs:       make(map[*types.Func][]types.Type),
+		roMapVars:             make(map[*types.Var]bool),
+		foldedInitLoops:       make(map[ast.Node]bool),
+		foldedInitVars:        make(map[*types.Var]bool),
 		res: &Result{
 			Packages:    allPkgs,
 			ImplMap:     make(map[*types.Interface][]ifaceImpl),
@@ -351,6 +351,8 @@ func isHALOrEnginePkg(pkgPath string) bool {
 		strings.HasSuffix(pkgPath, "/chibiten/hw/mcd") ||
 		pkgPath == "github.com/danicat/chibiten/disc" ||
 		pkgPath == "github.com/danicat/chibiten/input" ||
+		pkgPath == "github.com/danicat/chibiten/segacd" ||
+		strings.HasSuffix(pkgPath, "/chibiten/segacd") ||
 		pkgPath == "github.com/danicat/chibiten/sram" ||
 		pkgPath == "github.com/danicat/chibiten/compress" ||
 		pkgPath == "github.com/danicat/chibiten/internal/engine" ||
@@ -403,40 +405,40 @@ type pendingIfaceCall struct {
 }
 
 type checkerState struct {
-	mainModPath            string
-	wramBudget             uint32
-	errorType              types.Type
-	embedVars              map[*types.Var]bool
-	writtenVars            map[*types.Var]bool
-	directWrittenVars      map[*types.Var]bool
-	directWritePos         map[*types.Var]token.Position
-	addrTakenVars          map[*types.Var]bool
-	addrTakenPos           map[*types.Var]token.Position
-	addrTakenOnlyVars      map[*types.Var]bool
-	unsafeAddrPos          map[*types.Var]token.Position
-	staticInitVars         map[*types.Var]bool
-	hasInitExprVars        map[*types.Var]bool
-	nonZeroInitVars        map[*types.Var]bool
-	varInitExprs           map[*types.Var]varInitEntry
-	overlayExemptFuncs     map[*types.Func]bool
-	funcASTs               map[*types.Func]funcASTEntry
-	paramReadOnlyMemo      map[paramKey]bool
-	paramReadOnlyVisiting  map[paramKey]bool
-	ro                     *analysis.ROAnalyzer
-	directCallFunNodes     map[ast.Expr]bool
-	referencedFuncs        map[*types.Func][]types.Type
-	pendingIndirectCalls   []pendingIndirectCall
-	pendingIfaceCalls      []pendingIfaceCall
-	curInitVar             *types.Var
-	containerAllocs        []containerAlloc
-	roMapVars              map[*types.Var]bool
-	foldedInitLoops        map[ast.Node]bool
-	foldedInitVars         map[*types.Var]bool
-	directiveAssets        []directiveAssetEntry
-	embedFileSizes         map[*types.Var]uint64
-	ebitenGameImpls        []types.Type
-	usesEbitenRunGame      bool
-	res                    *Result
+	mainModPath           string
+	wramBudget            uint32
+	errorType             types.Type
+	embedVars             map[*types.Var]bool
+	writtenVars           map[*types.Var]bool
+	directWrittenVars     map[*types.Var]bool
+	directWritePos        map[*types.Var]token.Position
+	addrTakenVars         map[*types.Var]bool
+	addrTakenPos          map[*types.Var]token.Position
+	addrTakenOnlyVars     map[*types.Var]bool
+	unsafeAddrPos         map[*types.Var]token.Position
+	staticInitVars        map[*types.Var]bool
+	hasInitExprVars       map[*types.Var]bool
+	nonZeroInitVars       map[*types.Var]bool
+	varInitExprs          map[*types.Var]varInitEntry
+	overlayExemptFuncs    map[*types.Func]bool
+	funcASTs              map[*types.Func]funcASTEntry
+	paramReadOnlyMemo     map[paramKey]bool
+	paramReadOnlyVisiting map[paramKey]bool
+	ro                    *analysis.ROAnalyzer
+	directCallFunNodes    map[ast.Expr]bool
+	referencedFuncs       map[*types.Func][]types.Type
+	pendingIndirectCalls  []pendingIndirectCall
+	pendingIfaceCalls     []pendingIfaceCall
+	curInitVar            *types.Var
+	containerAllocs       []containerAlloc
+	roMapVars             map[*types.Var]bool
+	foldedInitLoops       map[ast.Node]bool
+	foldedInitVars        map[*types.Var]bool
+	directiveAssets       []directiveAssetEntry
+	embedFileSizes        map[*types.Var]uint64
+	ebitenGameImpls       []types.Type
+	usesEbitenRunGame     bool
+	res                   *Result
 }
 
 func (c *checkerState) addDiag(fset *token.FileSet, pos token.Pos, code Code, msg string) {
@@ -727,9 +729,12 @@ func isIntrinsicBody(pkgPath string, fnDecl *ast.FuncDecl) bool {
 		switch name {
 		case "Read8", "Write8", "Read16", "Write16", "Read32", "Write32",
 			"Nop", "DisableInterrupts", "EnableInterrupts", "WaitVBlank",
-			"StringDataAddr", "MakeString", "Asm", "EmitM68k":
+			"StringDataAddr", "BytesDataAddr", "MakeString", "Asm", "EmitM68k":
 			return true
 		}
+	}
+	if isSegaCDPkgPath(pkgPath) && (name == "Run" || name == "RunMain" || name == "RunSub") {
+		return true
 	}
 	return false
 }
@@ -1191,16 +1196,23 @@ func (c *checkerState) handleCallExpr(pkg *packages.Package, caller *types.Func,
 		if callee.Pkg() != nil && isZ80Pkg(callee.Pkg().Path()) && callee.Name() == "Launch" {
 			c.checkZ80LaunchCall(pkg, call)
 		}
+		isSegaCDRun := callee.Pkg() != nil && isSegaCDPkgPath(callee.Pkg().Path()) &&
+			(callee.Name() == "RunMain" || callee.Name() == "RunSub")
+		if isSegaCDRun {
+			c.checkSegaCDRunCall(pkg, caller, call, callee)
+		}
 		if caller != nil {
 			c.res.CallGraph[caller] = append(c.res.CallGraph[caller], callEdge{
 				Callee: callee,
 				Pos:    pkg.Fset.Position(call.Pos()),
 			})
 		}
-		if sig, ok := callee.Type().(*types.Signature); ok && sig.Params() != nil {
-			for i, arg := range call.Args {
-				if i < sig.Params().Len() {
-					c.recordInterfaceAssignment(pkg, arg.Pos(), sig.Params().At(i).Type(), pkg.TypesInfo.TypeOf(arg))
+		if !isSegaCDRun {
+			if sig, ok := callee.Type().(*types.Signature); ok && sig.Params() != nil {
+				for i, arg := range call.Args {
+					if i < sig.Params().Len() {
+						c.recordInterfaceAssignment(pkg, arg.Pos(), sig.Params().At(i).Type(), pkg.TypesInfo.TypeOf(arg))
+					}
 				}
 			}
 		}
@@ -1397,22 +1409,72 @@ func (c *checkerState) isFixedFromFloatCall(pkg *packages.Package, call *ast.Cal
 }
 
 func (c *checkerState) calledFunc(pkg *packages.Package, call *ast.CallExpr) *types.Func {
-	switch fun := unwrapParen(call.Fun).(type) {
+	fun := unwrapParen(call.Fun)
+	switch ex := fun.(type) {
+	case *ast.IndexExpr:
+		fun = unwrapParen(ex.X)
+	case *ast.IndexListExpr:
+		fun = unwrapParen(ex.X)
+	}
+	switch f := fun.(type) {
 	case *ast.Ident:
-		if fn, ok := pkg.TypesInfo.Uses[fun].(*types.Func); ok {
+		if fn, ok := pkg.TypesInfo.Uses[f].(*types.Func); ok {
 			return fn
 		}
 	case *ast.SelectorExpr:
-		if sel, ok := pkg.TypesInfo.Selections[fun]; ok {
+		if sel, ok := pkg.TypesInfo.Selections[f]; ok {
 			if fn, ok := sel.Obj().(*types.Func); ok {
 				return fn
 			}
 		}
-		if fn, ok := pkg.TypesInfo.Uses[fun.Sel].(*types.Func); ok {
+		if fn, ok := pkg.TypesInfo.Uses[f.Sel].(*types.Func); ok {
 			return fn
 		}
 	}
 	return nil
+}
+
+func (c *checkerState) checkSegaCDRunCall(pkg *packages.Package, caller *types.Func, call *ast.CallExpr, callee *types.Func) {
+	if len(call.Args) != 2 || call.Ellipsis.IsValid() {
+		c.addDiag(pkg.Fset, call.Pos(), CHB040, fmt.Sprintf("segacd.%s expects 2 arguments (app, cfg)", callee.Name()))
+		return
+	}
+	_, instIdent := resolveSegaCDRunIdent(pkg, call)
+	if instIdent != nil {
+		if inst, ok := pkg.TypesInfo.Instances[instIdent]; ok && inst.TypeArgs != nil && inst.TypeArgs.Len() >= 1 {
+			ft := inst.TypeArgs.At(0)
+			if _, err := CheckFrameStateType(ft, 0); err != nil {
+				c.addDiag(pkg.Fset, call.Pos(), CHB040, err.Error())
+			}
+		}
+	}
+	appT := pkg.TypesInfo.TypeOf(call.Args[0])
+	if appT == nil {
+		return
+	}
+	if _, isIface := appT.Underlying().(*types.Interface); isIface {
+		c.addDiag(pkg.Fset, call.Args[0].Pos(), CHB040, fmt.Sprintf("segacd.%s requires a concrete app implementation (got interface %s)", callee.Name(), appT.String()))
+		return
+	}
+	pos := pkg.Fset.Position(call.Pos())
+	hwName := "runMainHW"
+	stepName := "Draw"
+	if callee.Name() == "RunSub" {
+		hwName = "runSubHW"
+		stepName = "Update"
+	}
+	if caller != nil {
+		if hwObj, ok := callee.Pkg().Scope().Lookup(hwName).(*types.Func); ok {
+			c.res.CallGraph[caller] = append(c.res.CallGraph[caller], callEdge{Callee: hwObj, Pos: pos})
+		}
+		for _, mName := range []string{"Init", stepName} {
+			if obj, _, _ := types.LookupFieldOrMethod(appT, true, pkg.Types, mName); obj != nil {
+				if fn, ok := obj.(*types.Func); ok {
+					c.res.CallGraph[caller] = append(c.res.CallGraph[caller], callEdge{Callee: fn, Pos: pos})
+				}
+			}
+		}
+	}
 }
 
 func unwrapParen(e ast.Expr) ast.Expr {

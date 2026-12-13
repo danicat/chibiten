@@ -217,3 +217,73 @@ func TestSCDNonWordRAMDMABypassesShift(t *testing.T) {
 		}
 	}
 }
+
+func TestSCDWordRAMDMABankBoundaryNeverWraps(t *testing.T) {
+	bus := newSCDPipelineTestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+
+	VDPRegWrite(15, VDPReg15AutoInc2)
+
+	// 1. Direct call ending right on the $220000 128 KB bank boundary ($21FFFA..$21FFFE).
+	// Without bank-boundary protection, srcAddr+2=$21FFFC with wordCount=3 would read
+	// past $220000 on the final DMA cycle.
+	words := []uint16{0xA101, 0xB202, 0xC303}
+	srcAddr := uint32(0x21FFFA)
+	dstVRAM := uint16(0x0A00)
+	seedWords(bus.mdTestBus, srcAddr, words)
+
+	dmaCopySingleBankSCD(CDDMAVRAM, srcAddr, dstVRAM, uint16(len(words)))
+
+	for i, op := range bus.dmaOps {
+		bankOff := op.srcAddr & dmaBankMask
+		if bankOff+uint32(op.wordCount)*2 > dmaBankSize {
+			t.Fatalf("direct DMA op[%d] crossed 128 KB bank boundary: src=0x%06X words=%d", i, op.srcAddr, op.wordCount)
+		}
+	}
+	for i, want := range words {
+		got := readVRAMWord(bus.mdTestBus, dstVRAM+uint16(i*2))
+		if got != want {
+			t.Fatalf("direct VRAM word[%d] = 0x%04X, want 0x%04X", i, got, want)
+		}
+	}
+
+	// 2. Multi-bank split crossing $220000 starting 3 words before the boundary ($21FFFA..$220004).
+	bus.dmaOps = nil
+	crossWords := []uint16{0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666}
+	crossSrc := uint32(0x21FFFA)
+	crossDst := uint16(0x0C00)
+	seedWords(bus.mdTestBus, crossSrc, crossWords)
+
+	remaining := uint16(len(crossWords))
+	curSrc := crossSrc
+	curDst := crossDst
+	for remaining > 0 {
+		bytesToBoundary := dmaBankSize - (curSrc & dmaBankMask)
+		wordsToBoundary := bytesToBoundary >> 1
+		chunk := uint32(remaining)
+		if chunk > wordsToBoundary {
+			chunk = wordsToBoundary
+		}
+		if curSrc >= scdWordRAMStart && curSrc < scdWordRAMEnd && chunk == wordsToBoundary && chunk > 1 {
+			chunk--
+		}
+		dmaCopySingleBankSCD(CDDMAVRAM, curSrc, curDst, uint16(chunk))
+		curSrc += chunk << 1
+		curDst += uint16(chunk) * 2
+		remaining -= uint16(chunk)
+	}
+
+	for i, op := range bus.dmaOps {
+		bankOff := op.srcAddr & dmaBankMask
+		if bankOff+uint32(op.wordCount)*2 > dmaBankSize {
+			t.Fatalf("split DMA op[%d] crossed 128 KB bank boundary: src=0x%06X words=%d", i, op.srcAddr, op.wordCount)
+		}
+	}
+	for i, want := range crossWords {
+		got := readVRAMWord(bus.mdTestBus, crossDst+uint16(i*2))
+		if got != want {
+			t.Fatalf("split VRAM word[%d] = 0x%04X, want 0x%04X", i, got, want)
+		}
+	}
+}

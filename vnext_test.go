@@ -17,14 +17,19 @@
 package chibiten
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"unsafe"
 
+	"github.com/danicat/chibiten/internal/arch/m68k"
 	"github.com/danicat/chibiten/internal/checker"
 	"github.com/danicat/chibiten/internal/compiler"
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
+	"github.com/danicat/chibiten/internal/ir"
 )
 
 func solidTileBytes(colorIdx uint8) [32]byte {
@@ -597,5 +602,274 @@ func TestTileCellAndSpriteCellRenderParity(t *testing.T) {
 	}
 	if r, g, b := readVRAMPixel(vdp, 48, 32); r != 0 || g != 255 || b != 0 {
 		t.Fatalf("SetSpriteCell 2x2 bottom-right pixel got (%d,%d,%d), want (0,255,0)", r, g, b)
+	}
+}
+
+func TestScreenSATFastPathLazyClearAndSparseEdgeCases(t *testing.T) {
+	vdp := ebitenhost.NewVDPRenderer()
+	attachDesktopVDP(vdp)
+	defer attachDesktopVDP(nil)
+
+	var s Screen
+	s.resetAll()
+	defer s.resetAll()
+
+	s.SetPaletteColor(0, 1, 7, 0, 0) // Red
+	s.SetPaletteColor(0, 2, 0, 7, 0) // Green
+	s.SetPaletteColor(0, 3, 0, 0, 7) // Blue
+	s.LoadTile(1, solidTileBytes(1))
+	s.LoadTile(2, solidTileBytes(2))
+	s.LoadTile(3, solidTileBytes(3))
+
+	// Frame 1: 70 sequential sprites via AddSprite + AddSpriteRaw (dense O(1) fast path).
+	for i := uint8(0); i < 35; i++ {
+		if !s.AddSprite(int16(i)*8, 8, 1, 1, 1, 0, false, false, true) {
+			t.Fatalf("AddSprite %d failed", i)
+		}
+		if !s.AddSpriteRaw(int16(i)*8, 24, 0, s.PackCell(2, 0, false, false, true)) {
+			t.Fatalf("AddSpriteRaw %d failed", i)
+		}
+	}
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 0, 8); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("Frame 1 sprite 0 got (%d,%d,%d), want Red", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 0, 24); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("Frame 1 sprite 1 got (%d,%d,%d), want Green", r, g, b)
+	}
+
+	// Frame 2: O(1) lazy ClearSprites followed by only 2 sequential sprites.
+	// Previous slots 2..69 must NOT appear on screen.
+	s.ClearSprites()
+	s.AddSprite(16, 40, 3, 1, 1, 0, false, false, true)
+	s.AddSpriteRaw(32, 40, 0, s.PackCell(1, 0, false, false, true))
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 0, 8); r != 0 || g != 0 || b != 0 {
+		t.Fatalf("Frame 2 stale sprite leaked at (0,8): (%d,%d,%d)", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 16, 40); r != 0 || g != 0 || b != 255 {
+		t.Fatalf("Frame 2 sprite 0 got (%d,%d,%d), want Blue", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 32, 40); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("Frame 2 sprite 1 got (%d,%d,%d), want Red", r, g, b)
+	}
+
+	// Frame 3: Extend WITHOUT ClearSprites (slot 1 was terminated in Frame 2 -> must relink to slot 2!).
+	s.AddSprite(48, 40, 2, 1, 1, 0, false, false, true)
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 48, 40); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("Frame 3 extended sprite 2 got (%d,%d,%d), want Green", r, g, b)
+	}
+
+	// Frame 4: ClearSprites -> empty frame (0 sprites) -> preserves unclean-tail marker cleanly.
+	s.ClearSprites()
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 16, 40); r != 0 || g != 0 || b != 0 {
+		t.Fatalf("Frame 4 empty frame leaked sprite at (16,40): (%d,%d,%d)", r, g, b)
+	}
+
+	// Frame 5: Sparse SetSprite(5) after empty frame must scrub stale tail 0..79 and render ONLY slot 5.
+	s.SetSprite(5, 64, 56, 2, 1, 1, 0, false, false, true)
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 0, 8); r != 0 || g != 0 || b != 0 {
+		t.Fatalf("Frame 5 sparse write leaked stale sprite at (0,8): (%d,%d,%d)", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 64, 56); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("Frame 5 sparse slot 5 got (%d,%d,%d), want Green", r, g, b)
+	}
+
+	// Frame 6: Overwrite slot 0 and add slot 7 without ClearSprites -> 0 -> 5 -> 7 -> 0.
+	s.SetSprite(0, 80, 56, 1, 1, 1, 0, false, false, true)
+	s.SetSprite(7, 96, 56, 3, 1, 1, 0, false, false, true)
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 80, 56); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("Frame 6 slot 0 got (%d,%d,%d), want Red", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 64, 56); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("Frame 6 slot 5 got (%d,%d,%d), want Green", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 96, 56); r != 0 || g != 0 || b != 255 {
+		t.Fatalf("Frame 6 slot 7 got (%d,%d,%d), want Blue", r, g, b)
+	}
+
+	// Frame 7: Gap created via SetSpriteCursor after ClearSprites.
+	s.ClearSprites()
+	s.AddSprite(8, 72, 1, 1, 1, 0, false, false, true)
+	s.SetSpriteCursor(6)
+	s.AddSprite(24, 72, 3, 1, 1, 0, false, false, true)
+	s.Commit()
+	flushScreen(&s)
+	vdp.RenderFrame()
+	if r, g, b := readVRAMPixel(vdp, 8, 72); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("Frame 7 slot 0 got (%d,%d,%d), want Red", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 24, 72); r != 0 || g != 0 || b != 255 {
+		t.Fatalf("Frame 7 cursor-jumped slot 6 got (%d,%d,%d), want Blue", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 64, 56); r != 0 || g != 0 || b != 0 {
+		t.Fatalf("Frame 7 stale slot 5 leaked at (64,56): (%d,%d,%d)", r, g, b)
+	}
+}
+
+func TestEngineHotPath68KCodegen(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modDir := t.TempDir()
+	goMod := "module hotpath68k\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + wd + "\n"
+	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := `package main
+
+import "github.com/danicat/chibiten"
+
+type G struct {
+	pFrom [48]byte
+	pTo   [48]byte
+	pTmp  [48]byte
+	tick  uint8
+	cell  chibiten.TileCell
+	flag  bool
+}
+
+func (g *G) Layout(w, h int) (int, int) { return chibiten.ScreenWidth, chibiten.ScreenHeight }
+
+func (g *G) Update() error {
+	g.tick++
+	g.flag = (g.tick & 1) != 0
+	return nil
+}
+
+func (g *G) Draw(s *chibiten.Screen) {
+	s.ClearSprites()
+	for i := uint8(0); i < 8; i++ {
+		_ = s.AddSprite(int16(i)*16, int16(g.tick), uint16(i)+1, 2, 2, i&3, g.flag, false, true)
+		_ = s.AddSpriteRaw(int16(i)*16+8, int16(g.tick)+8, 0x05, uint16(i)+1)
+	}
+	_ = s.AddSpriteRaw(4, 4, 0x00, 1)
+	if g.tick == 200 {
+		s.SetSprite(4, 10, 10, 1, 1, 1, 0, false, false, false)
+	}
+	s.SetTile(chibiten.PlaneA, g.tick&31, g.tick&15, 1, 0, g.flag, false, true)
+	s.SetTile(chibiten.PlaneWindow, g.tick&31, 0, 2, 1, false, false, true)
+	s.SetTileCell(chibiten.PlaneB, g.tick&31, g.tick&15, g.cell)
+	s.SetTileCell(chibiten.PlaneA, (g.tick+1)&31, g.tick&15, g.cell)
+	chibiten.LerpPaletteRGB333(&g.pTmp, &g.pFrom, &g.pTo, g.tick)
+	s.FadePaletteRGB333(0, &g.pFrom, &g.pTo, g.tick)
+	s.LoadPaletteRGB333(1, &g.pTmp)
+	s.Commit()
+}
+
+var g G
+
+func main() {
+	_ = chibiten.Run(&g)
+}
+`
+	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := compiler.Build(compiler.BuildConfig{
+		Dir:    modDir,
+		Target: compiler.TargetMegaDrive,
+	}, ".")
+	if err != nil {
+		t.Fatalf("compiler.Build(MegaDrive) failed: %v", err)
+	}
+	if res.CompiledUnit == nil || res.Program == nil || len(res.Program.Units) == 0 {
+		t.Fatalf("expected non-nil CompiledUnit and IR Program")
+	}
+
+	// Verify rgb3LerpLUT stays strictly in ROM .rodata (zero WRAM / .data / .bss).
+	lutSym, ok := res.CompiledUnit.Symbols["github.com/danicat/chibiten.rgb3LerpLUT"]
+	if !ok {
+		t.Fatalf("expected rgb3LerpLUT symbol in compiled unit")
+	}
+	if lutSym.Section != m68k.SecRodata {
+		t.Fatalf("rgb3LerpLUT placed in %s, want .rodata (zero WRAM)", lutSym.Section)
+	}
+	if len(res.CompiledUnit.Data) != 0 {
+		t.Fatalf("unexpected non-empty .data section (%d bytes); read-only tables must stay in .rodata", len(res.CompiledUnit.Data))
+	}
+
+	// Verify hot IR functions contain zero OpMul (MULU/MULS) and zero planeDims calls.
+	noMulFuncs := map[string]bool{
+		"github.com/danicat/chibiten.(*chibiten.Screen).SetTile":           true,
+		"github.com/danicat/chibiten.(*chibiten.Screen).SetTileCell":       true,
+		"github.com/danicat/chibiten.(*chibiten.Screen).FadePaletteRGB333": true,
+		"github.com/danicat/chibiten.LerpPaletteRGB333":                    true,
+		"github.com/danicat/chibiten.(*chibiten.Screen).LoadPaletteRGB333": true,
+		"github.com/danicat/chibiten.flushCellRangeMD":                     true,
+	}
+	seenFuncs := make(map[string]bool)
+	for _, fn := range res.Program.Units[0].Funcs {
+		if !noMulFuncs[fn.Name] {
+			continue
+		}
+		seenFuncs[fn.Name] = true
+		for _, blk := range fn.Blocks {
+			for _, ins := range blk.Instrs {
+				if ins.Op == ir.OpMul {
+					t.Errorf("%s unexpectedly contains OpMul (MULU/MULS)", fn.Name)
+				}
+				if ins.Op == ir.OpCall && ins.AuxSymbol == "github.com/danicat/chibiten.(*chibiten.Screen).planeDims" {
+					t.Errorf("%s unexpectedly calls planeDims", fn.Name)
+				}
+			}
+		}
+	}
+	for name := range noMulFuncs {
+		if !seenFuncs[name] {
+			t.Errorf("expected compiled hot function %s to be present in IR", name)
+		}
+	}
+
+	if dumpPath := os.Getenv("CHIBITEN_DUMP_68K"); dumpPath != "" {
+		syms := make(map[string]uint32)
+		for name, def := range res.CompiledUnit.Symbols {
+			if def.Section == m68k.SecCode {
+				syms[name] = def.Offset
+			}
+		}
+		relocs := make(map[string]string)
+		for _, r := range res.CompiledUnit.Relocs {
+			if r.Section == m68k.SecCode {
+				relocs[strconv.FormatUint(uint64(r.Offset), 10)] = r.Target
+			}
+		}
+		payload := struct {
+			CodeHex string            `json:"code_hex"`
+			Symbols map[string]uint32 `json:"symbols"`
+			Relocs  map[string]string `json:"relocs"`
+			Rodata  int               `json:"rodata_bytes"`
+			BSS     uint32            `json:"bss_bytes"`
+		}{
+			CodeHex: hex.EncodeToString(res.CompiledUnit.Code),
+			Symbols: syms,
+			Relocs:  relocs,
+			Rodata:  len(res.CompiledUnit.Rodata),
+			BSS:     res.CompiledUnit.BSSSize,
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dumpPath, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

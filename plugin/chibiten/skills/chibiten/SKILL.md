@@ -28,7 +28,7 @@ Chibiten compiles a single Go codebase two ways:
 | **`chibiten-art`** | Designing characters, generating sprite sheets, quantizing RGB333 palettes, baking 4bpp tiles, parallax backdrops, and multi-sprite VBlank DMA streaming. |
 | **`chibiten-sound`** | Composing YM2612 4-op FM + SN76489 PSG soundtracks, writing FM patches, stereo panning, LFO vibrato, pitch-swept SFX, and `.csb` Z80 sound banks. |
 | **`chibiten-hw`** | Opt-in Tier-2 Mega Drive hardware escape hatches (`github.com/danicat/chibiten/hw/md` and `github.com/danicat/chibiten/hw/z80`). |
-| **`chibiten-cd`** | Building Sega CD (Mega-CD) `.iso`/`.cue` games: 1M/1M vs 2M Word RAM, `disc.Arena` streaming, CD-DA, RF5C164 PCM, Graphics ASIC, `_BURAM`, and custom Sub-CPU Go code. |
+| **`chibiten-cd`** | Building Sega CD (Mega-CD) `.iso`/`.cue` games: Native Dual-CPU `segacd` (`SubApp`/`MainApp`, `Mode1M`/`Mode2M`, `MirroredCSBBytes`), `disc.Arena`, `asic.Viewport`, `audio/pcm`, CD-DA, `_BURAM`, and custom Sub-CPU Go code. |
 
 ---
 
@@ -41,14 +41,17 @@ chibiten init mygame && cd mygame
 # Bake assets from manifest.json (if using baked manifests)
 chibiten bake
 
-# Verify Strict Hardware Go rules and WRAM/VRAM budgets
-chibiten check -profile .
+# Verify Strict Hardware Go rules, WRAM/VRAM budgets, and top 68000 hotspots
+chibiten check -profile -top 10 .
 
 # Run natively on desktop (Ebitengine)
 chibiten run .
 
-# Compile a bare-metal Sega Mega Drive ROM
+# Compile a bare-metal Sega Mega Drive ROM (or pass -target segacd for Sega CD .iso + .cue)
 chibiten build -o build/mygame.md .
+
+# Verify headlessly in Genesis Plus GX (libretro) with scripted inputs and PNG captures
+chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/mygame.md
 
 # Run the compiled ROM in BlastEm (if installed)
 blastem build/mygame.md
@@ -111,7 +114,7 @@ Chibiten compiles Go to bare-metal MC68000 with **zero garbage collector and zer
 
 ## 4. Core architecture and Tier-1 API cheat sheet
 
-Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/z80`) when direct register or custom Z80 control is explicitly required.
+Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/mcd`, `hw/z80`) when direct register, Gate Array, or custom Z80 control is explicitly required.
 
 ### Core (`github.com/danicat/chibiten`)
 - Implement `Game` (`Update() error`, `Draw(*Screen)`, `Layout(w, h int) (int, int)`) or `FrameGame` (`Step(*Screen) error`, `Layout`).
@@ -142,6 +145,9 @@ Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/z80`) whe
 - **Fixed-Point Math (`chibiten/fixed`)**: `Q16_16`, `Q8_8`, and integer sine/cosine lookup tables.
 - **SaveRAM (`chibiten/sram`)**: `SlotStore` for checksummed, versioned battery-backed saves. When `BackupBase != 0`, `Load` automatically recovers from the backup slot on primary corruption and self-heals the primary slot.
 - **Compression (`chibiten/compress`)**: Zero-heap `ZX0UnpackString` (LZ77) and `UFTCUnpackString` (4x4 block random access) ROM decompression intrinsics.
+- **Target Capabilities (`chibiten/target`)**: Compile-time console capability flags (`HasCDDA`, `HasDisc`, `HasPCM`, `HasASIC`, `HasBackupRAM`, `IsSegaCD`, `Unrestricted`).
+- **Sega CD Portable Packages (`chibiten/segacd`, `chibiten/disc`, `chibiten/asic`, `chibiten/audio/pcm`, `chibiten/audio/z80sram`)**: Native Dual-CPU `SubApp`/`MainApp` runtime (default `Mode1M`, opt-in `Mode2M`, `MirroredCSBBytes`), zero-WRAM ISO-9660 streaming (`disc.Arena`, `disc.Cache`), hardware Graphics ASIC `asic.Viewport`, 8-channel stereo RF5C164 PCM (`audio/pcm`), and self-contained Z80 SRAM FM/PSG banks (`audio/z80sram`). See `chibiten-cd` for full details.
+- **Experimental Opt-In Extensions (`chibiten/x/palette`, `chibiten/x/directcolor`)**: Shadow/Highlight mode (~183 shades), CRAM-dot-free HBlank raster palette splits, and 512-color Direct Color CRAM DMA (including zero-WRAM Word RAM 1M/1M surfaces).
 
 ---
 
@@ -150,15 +156,19 @@ Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/z80`) whe
 Verify every game on both desktop and real emulated Mega Drive hardware:
 
 1. **Deterministic headless tests**: Drive the game with `chibiten.NewHeadlessHost(&game)` and `host.Step(p0, p1)` to test gameplay loops, pause, state transitions, and screenshot captures under `go test -v -race`. Assert `host.VDP.ScanlineOverflowCount == 0` during sprite-heavy combat/beams and `host.VDP.WinYCells` on Pause/HUD window transitions.
-2. **Static compliance check**: Run `chibiten check -profile .` to verify Strict Hardware Go rules and estimate WRAM, stack, and ROM `.rodata` (including referenced `const string` assets).
-3. **ROM build & real gameplay BlastEm 60 FPS verification**: Compile with `chibiten build` and test in BlastEm under **real gameplay stress** (as in `examples/chibitenshi/blastem_test.go`): use `mdtest.StartBlastEm` (which isolates `XDG_DATA_HOME`, enforces packet timeouts, returns `mdtest.ErrBlastEmNotFound`, and cleanly kills hung emulators) and `BuildResult.GlobalFieldOffset` (supports nested struct paths such as `"boss.active"`). Inject real controller inputs (Start, continuous scrolling, jumping, transforming, active boss DMA stress, Z80 music + SFX), assert actual gameplay progress (`camX`, collectibles, active actors), and inspect VDP `VCounter` (`0xC00008`) to verify VBlank headroom. Never treat a stationary title-screen-only FPS check as proof that gameplay runs smoothly.
+2. **Static compliance and hotspot check**: Run `chibiten check -profile -top 10 .` to verify Strict Hardware Go rules, estimate WRAM/PRG-RAM/stack/ROM `.rodata`, and inspect the top `N` 68000 `.text` functions (instruction counts, `Mul/Div`, calls, loops, stack) and `.rodata` symbols.
+3. **Headless Genesis Plus GX verification (`chibiten verify`)**: Run `chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/mygame.md` (or `.cue` for Sega CD) to verify video output, unique colors, audio RMS, and scripted joypad progression headlessly.
+4. **ROM build & real gameplay BlastEm 60 FPS verification**: Compile with `chibiten build` and test in BlastEm under **real gameplay stress** (as in `examples/chibitenshi/blastem_test.go`): use `mdtest.StartBlastEm` (which isolates `XDG_DATA_HOME`, enforces packet timeouts, returns `mdtest.ErrBlastEmNotFound`, and cleanly kills hung emulators) and `BuildResult.GlobalFieldOffset` (supports nested struct paths such as `"boss.active"`). Inject real controller inputs (Start, continuous scrolling, jumping, transforming, active boss DMA stress, Z80 music + SFX), assert actual gameplay progress (`camX`, collectibles, active actors), and inspect VDP `VCounter` (`0xC00008`) to verify VBlank headroom. Never treat a stationary title-screen-only FPS check as proof that gameplay runs smoothly.
 
 ---
 
 ## 6. Reference examples in this repository
 
-- [`examples/chibitenshi`](../../../examples/chibitenshi): Showcase 5-stage platformer with 3 bosses, 4 upgrades, `64x64` / `56x48` 6-to-8 frame `QueueTileDMA` streaming, ROM-backed `tilemap.Map` + `Scroller`, animated water, per-row parallax, 3-row Window HUD / 11-row Pause Menu, `scene.Director` CRAM fades, self-healing `sram.SlotStore`, and a multi-track 10-channel Z80 `.cmml`/`.csb` soundtrack.
-- [`examples/starblade`](../../../examples/starblade): Horizontal arcade shoot-'em-up (3-layer parallax, `actor.Pool`, `fixed`, `audio`, `sram`).
-- [`examples/relicrun`](../../../examples/relicrun): Side-scrolling action-platformer (`tilemap`, `physics` slopes & one-way platforms, `ui`, `sprite`, `scene`).
-- [`examples/ebiten_starter`](../../../examples/ebiten_starter): Standard `github.com/hajimehoshi/ebiten/v2` compatibility starter that compiles to a Mega Drive ROM.
-- [`examples/recipes/`](../../../examples/recipes): Minimal single-feature recipes (`parallax`, `sprite_hud`, `sram_save`, `audio_sfx`).
+- [`examples/aethervanguard`](../../../../examples/aethervanguard): Native Dual-CPU 1M/1M Sega CD space shooter (`segacd.SubApp`/`MainApp`, `Mode1M`, `MirroredCSBBytes`, `disc.Cache`, `audio/pcm` RF5C164 SFX, `asic.Viewport`, Z80 `.csb`, `_BURAM`).
+- [`examples/cddemo`](../../../../examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
+- [`examples/cdbios`](../../../../examples/cdbios): Clean-room Universal Sega CD BIOS UI (`x/palette`, `x/directcolor`, `audio/z80sram`, `<= 63.5 KB` Main-CPU ROM).
+- [`examples/chibitenshi`](../../../../examples/chibitenshi): Showcase 5-stage platformer with 3 bosses, 4 upgrades, `64x64` / `56x48` 6-to-8 frame `QueueTileDMA` streaming, ROM-backed `tilemap.Map` + `Scroller`, animated water, per-row parallax, 3-row Window HUD / 11-row Pause Menu, `scene.Director` CRAM fades, self-healing `sram.SlotStore`, and a multi-track 10-channel Z80 `.cmml`/`.csb` soundtrack.
+- [`examples/starblade`](../../../../examples/starblade): Horizontal arcade shoot-'em-up (3-layer parallax, `actor.Pool`, `fixed`, `audio`, `sram`).
+- [`examples/relicrun`](../../../../examples/relicrun): Side-scrolling action-platformer (`tilemap`, `physics` slopes & one-way platforms, `ui`, `sprite`, `scene`).
+- [`examples/ebiten_starter`](../../../../examples/ebiten_starter): Standard `github.com/hajimehoshi/ebiten/v2` compatibility starter that compiles to a Mega Drive ROM.
+- [`examples/recipes/`](../../../../examples/recipes): Minimal single-feature recipes (`parallax`, `sprite_hud`, `sram_save`, `audio_sfx`).

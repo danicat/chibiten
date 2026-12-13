@@ -39,9 +39,12 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	cdSecurity := fs.String("cd-security", "", "path to raw Sega CD region security block")
 	cdDir := fs.String("cd-dir", "", "directory of extra files to include in Sega CD ISO-9660 root")
 	cdAudio := fs.String("cd-audio", "", "comma-separated CD-DA audio tracks (.wav/.bin)")
-	cdSub := fs.String("cd-sub", "", "optional Go package extending built-in Sega CD Sub-CPU SP")
+	cdSub := fs.String("cd-sub", "", "Sub-CPU Go package (dual-cpu sim package, or single-cpu SP extension)")
 	cdSubRaw := fs.Bool("cd-sub-raw", false, "compile -cd-sub as bare-metal $006000 Sub-CPU SP")
-	cdLayout := fs.String("cd-layout", "", "Sega CD Main-CPU layout ('2m' or 'wram')")
+	cdLayout := fs.String("cd-layout", "", "Sega CD single-CPU Main layout ('2m' or 'wram')")
+	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode ('single-cpu' or 'dual-cpu')")
+	cdWordRAM := fs.String("cd-word-ram", "", "Dual-CPU Sega CD Word RAM mode ('1m' or '2m')")
+	cdMain := fs.String("cd-main", "", "Dual-CPU Sega CD Main-68K Go package (overrides [segacd].main_package)")
 	unrestricted := fs.Bool("unrestricted", false, "disable desktop hardware limit parity (sets CHIBITEN_UNRESTRICTED=1)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -127,6 +130,9 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		SegaCDSecurityBlockPath: *cdSecurity,
 		SegaCDDataDir:           *cdDir,
 		SegaCDAudioTracks:       splitCSVFlag(*cdAudio),
+		SegaCDMode:              *cdMode,
+		SegaCDWordRAM:           *cdWordRAM,
+		SegaCDMainPackage:       *cdMain,
 		SegaCDSubPackage:        *cdSub,
 		SegaCDSubRaw:            *cdSubRaw,
 		SegaCDLayout:            *cdLayout,
@@ -146,8 +152,16 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	launchPath := resolvedOut
 	if res.Target == compiler.TargetSegaCD {
 		launchPath = res.CUEPath
-		writef(stdout, "Built %s (%d bytes, cue=%s; main=%d B, code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
-			resolvedOut, len(res.ROM), res.CUEPath, res.MainBinSize, len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes)
+		if res.SegaCDMode == compiler.SegaCDModeDualCPU && res.MainWRAMProfile != nil && res.SubPRGRAMProfile != nil {
+			mp := res.MainWRAMProfile
+			sp := res.SubPRGRAMProfile
+			writef(stdout, "Built %s (%s/dual-cpu/%s, %d bytes, cue=%s; main WRAM=%d/%d B, sub PRG-RAM=%d/%d B, cache_headroom=%d B)\n",
+				resolvedOut, res.Target, res.SegaCDWordRAM, len(res.ROM), res.CUEPath,
+				mp.TotalBytes, mp.BudgetBytes, sp.TotalBytes, sp.BudgetBytes, sp.CacheBytes)
+		} else {
+			writef(stdout, "Built %s (%d bytes, cue=%s; main=%d B, code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
+				resolvedOut, len(res.ROM), res.CUEPath, res.MainBinSize, len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes)
+		}
 	} else {
 		writef(stdout, "Built %s (%d bytes; code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
 			resolvedOut, len(res.ROM), len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes)

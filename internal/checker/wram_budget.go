@@ -15,8 +15,8 @@
 package checker
 
 import (
-	"github.com/danicat/chibiten/internal/ir"
 	"fmt"
+	"github.com/danicat/chibiten/internal/ir"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -552,6 +552,27 @@ func (c *checkerState) computeLiveWRAMVars(pkgs []*packages.Package, mainFn *typ
 					}
 				} else if callee != nil {
 					enqueueFunc(callee)
+					if callee.Pkg() != nil && isSegaCDPkgPath(callee.Pkg().Path()) &&
+						(callee.Name() == "RunMain" || callee.Name() == "RunSub") && len(ex.Args) >= 1 {
+						hwName := "runMainHW"
+						stepName := "Draw"
+						if callee.Name() == "RunSub" {
+							hwName = "runSubHW"
+							stepName = "Update"
+						}
+						if hwObj, ok := callee.Pkg().Scope().Lookup(hwName).(*types.Func); ok {
+							enqueueFunc(hwObj)
+						}
+						if appT := pkg.TypesInfo.TypeOf(ex.Args[0]); appT != nil {
+							for _, mName := range []string{"Init", stepName} {
+								if obj, _, _ := types.LookupFieldOrMethod(appT, true, pkg.Types, mName); obj != nil {
+									if fn, ok := obj.(*types.Func); ok {
+										enqueueFunc(fn)
+									}
+								}
+							}
+						}
+					}
 				} else {
 					walkExpr(pkg, caller, ex.Fun)
 					if caller != nil {

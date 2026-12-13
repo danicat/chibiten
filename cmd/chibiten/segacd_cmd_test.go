@@ -210,6 +210,223 @@ layout = "wram"
 	}
 }
 
+func TestCLISegaCDDualCPUCheckProfileAndBuild(t *testing.T) {
+	root := repoRoot(t)
+	tmp := t.TempDir()
+	goMod := "module clidualcd\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
+	files := map[string]string{
+		"go.mod": goMod,
+		compiler.ManifestFileName: `title = "CLI DUAL CD"
+target = "segacd"
+region = "us"
+
+[segacd]
+mode = "dual-cpu"
+word_ram = "1m"
+main_package = "./view"
+sub_package = "./sim"
+data_dir = "data"
+`,
+		"data/BOOT.PAK": "BOOTDATA",
+		"shared/frame.go": `package shared
+
+type FrameState struct {
+	Tick    uint16
+	PlayerX int16
+	PlayerY int16
+	Buttons uint16
+	Score   uint32
+}
+`,
+		"view/main.go": `//go:build chibiten_md && chibiten_scd && chibiten_scd_dual_main
+
+package main
+
+import (
+	"clidualcd/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type viewApp struct{ lastTick uint16 }
+
+func (v *viewApp) Init(ctx *segacd.MainContext) error {
+	ctx.Screen.SetBackdrop(0, 0)
+	return nil
+}
+
+func (v *viewApp) Draw(ctx *segacd.MainContext, f *shared.FrameState) {
+	v.lastTick = f.Tick
+	ctx.Screen.SetScroll(0, f.PlayerX, f.PlayerY)
+}
+
+var app viewApp
+
+func main() {
+	_ = segacd.RunMain(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 2048},
+	})
+}
+`,
+		"sim/main.go": `//go:build chibiten_scd_sub && chibiten_scd_dual_sub
+
+package main
+
+import (
+	"clidualcd/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type simApp struct{ tick uint16 }
+
+func (s *simApp) Init(ctx *segacd.SubContext) error {
+	_, _ = ctx.PRGCacheRange()
+	return nil
+}
+
+func (s *simApp) Update(ctx *segacd.SubContext, in segacd.InputSnapshot, out *shared.FrameState) error {
+	s.tick++
+	out.Tick = s.tick
+	out.Buttons = uint16(in.Pad0)
+	out.Score = uint32(s.tick)
+	return nil
+}
+
+var app simApp
+
+func main() {
+	_ = segacd.RunSub(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 2048},
+	})
+}
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(tmp, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Chdir(tmp)
+
+	// 1. chibiten check -target segacd -profile .
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"check", "-target", "segacd", "-profile", "."}, &out, &errBuf); code != 0 {
+		t.Fatalf("check -target segacd -profile failed (%d): stderr=%s stdout=%s", code, errBuf.String(), out.String())
+	}
+	profOut := out.String()
+	for _, want := range []string{
+		"OK (segacd/dual-cpu, word_ram=1m):",
+		"Main-68K WRAM Profile (MAIN.BIN):",
+		".text=",
+		".rodata=",
+		".data=",
+		".bss=",
+		"stack~=",
+		"headroom=",
+		"Sub-68K PRG-RAM Profile (SUB.BIN):",
+		"cache headroom=",
+		"Cross-CPU FrameState:",
+		"(12 B)",
+	} {
+		if !strings.Contains(profOut, want) {
+			t.Fatalf("dual-cpu check -profile output missing %q:\n%s", want, profOut)
+		}
+	}
+
+	// 2. chibiten build -o dual.iso . (uses chibiten.toml defaults: dual-cpu / 1m)
+	outISO := filepath.Join(tmp, "dual.iso")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"build", "-o", outISO, "."}, &out, &errBuf); code != 0 {
+		t.Fatalf("dual-cpu build failed (%d): %s", code, errBuf.String())
+	}
+	buildOut := out.String()
+	for _, want := range []string{
+		"(segacd/dual-cpu/1m)",
+		"main WRAM=",
+		"sub PRG-RAM=",
+		"cache_headroom=",
+	} {
+		if !strings.Contains(buildOut, want) {
+			t.Fatalf("dual-cpu build output missing %q:\n%s", want, buildOut)
+		}
+	}
+	isoBytes, err := os.ReadFile(outISO)
+	if err != nil {
+		t.Fatalf("read built dual ISO: %v", err)
+	}
+	parsed, err := rom.ParseISO9660(isoBytes)
+	if err != nil {
+		t.Fatalf("ParseISO9660: %v", err)
+	}
+	if _, err := parsed.ReadFile("MAIN.BIN"); err != nil {
+		t.Fatalf("dual ISO missing MAIN.BIN: %v", err)
+	}
+	if _, err := parsed.ReadFile("SUB.BIN"); err != nil {
+		t.Fatalf("dual ISO missing SUB.BIN: %v", err)
+	}
+	if gotBoot, err := parsed.ReadFile("BOOT.PAK"); err != nil || string(gotBoot) != "BOOTDATA" {
+		t.Fatalf("dual ISO BOOT.PAK = %q err=%v", gotBoot, err)
+	}
+
+	// 3. CLI flag override: -cd-word-ram 2m overrides manifest word_ram = "1m".
+	outISO2M := filepath.Join(tmp, "dual2m.iso")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"build", "-cd-word-ram", "2m", "-o", outISO2M, "."}, &out, &errBuf); code != 0 {
+		t.Fatalf("dual-cpu build -cd-word-ram 2m failed (%d): %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "(segacd/dual-cpu/2m)") {
+		t.Fatalf("expected (segacd/dual-cpu/2m) in stdout, got: %s", out.String())
+	}
+
+	// 4. Parent-directory invocation: chibiten check/build on a subdirectory containing chibiten.toml.
+	parentDir := filepath.Dir(tmp)
+	relProj := "./" + filepath.Base(tmp)
+	t.Chdir(parentDir)
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"check", "-target", "segacd", "-profile", relProj}, &out, &errBuf); code != 0 {
+		t.Fatalf("parent-dir check -target segacd -profile failed (%d): %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "Main-68K WRAM Profile (MAIN.BIN):") || !strings.Contains(out.String(), "Sub-68K PRG-RAM Profile (SUB.BIN):") {
+		t.Fatalf("parent-dir check -profile missing dual profiles:\n%s", out.String())
+	}
+	outISOParent := filepath.Join(t.TempDir(), "parent_dual.iso")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"build", "-o", outISOParent, relProj}, &out, &errBuf); code != 0 {
+		t.Fatalf("parent-dir dual-cpu build failed (%d): %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "(segacd/dual-cpu/1m)") {
+		t.Fatalf("parent-dir build stdout unexpected: %s", out.String())
+	}
+
+	// 5. Invalid FrameState fails chibiten check -target segacd fast.
+	t.Chdir(tmp)
+	badFrame := `package shared
+
+type FrameState struct {
+	Tick uint16
+	Ptr  *int
+}
+`
+	if err := os.WriteFile(filepath.Join(tmp, "shared", "frame.go"), []byte(badFrame), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"check", "-target", "segacd", "."}, &out, &errBuf); code == 0 {
+		t.Fatalf("expected check to fail on invalid FrameState pointer field, stdout=%s", out.String())
+	}
+}
+
 func makeCLITestWAV(frames int) []byte {
 	dataSize := uint32(frames * 4)
 	buf := make([]byte, 44+dataSize)

@@ -55,6 +55,54 @@ func TriggerSubINT2() {
 // HasWordRAMMain returns false on host builds without Sega CD hardware.
 func HasWordRAMMain() bool { return false }
 
+// IsWordRAMMainReady returns false on host builds without Sega CD hardware.
+func IsWordRAMMainReady() bool { return false }
+
+// MainWordRAMMode returns WordRAM2M on host builds without Sega CD hardware.
+func MainWordRAMMode() WordRAMMode { return WordRAM2M }
+
+// MainWordRAMBank returns 0 on host builds without Sega CD hardware.
+func MainWordRAMBank() uint8 { return 0 }
+
+// DualMainReadStatus returns an empty DualStatus on host builds without Sega CD hardware.
+func DualMainReadStatus() DualStatus { return DualStatus{} }
+
+// DualBootSub fails fast on host builds without Sega CD hardware.
+func DualBootSub(initialMode WordRAMMode) (DualStatus, error) {
+	_ = initialMode
+	return DualStatus{}, ErrHardwareRequired
+}
+
+// DualMainSubFlag returns 0 on host builds without Sega CD hardware.
+func DualMainSubFlag() uint8 { return 0 }
+
+// DualMainSendCommand panics fast on host builds without Sega CD hardware.
+func DualMainSendCommand(seq uint8, cmd DualCommand) {
+	_, _ = seq, cmd
+	panic(ErrHardwareRequired.Error())
+}
+
+// DualMainWaitAck fails fast on host builds without Sega CD hardware.
+func DualMainWaitAck(seq uint8) (DualStatus, error) {
+	_ = seq
+	return DualStatus{}, ErrHardwareRequired
+}
+
+// DualMainWaitBankFlip fails fast on host builds without Sega CD hardware.
+func DualMainWaitBankFlip(oldBank uint8) (uint8, error) {
+	_ = oldBank
+	return 0, ErrHardwareRequired
+}
+
+// DualMainWaitWordRAMMode fails fast on host builds without Sega CD hardware.
+func DualMainWaitWordRAMMode(want WordRAMMode) error {
+	_ = want
+	return ErrHardwareRequired
+}
+
+// HandWordRAMToSubAsync fails fast on host builds without Sega CD hardware.
+func HandWordRAMToSubAsync() error { return ErrHardwareRequired }
+
 // RequestWordRAMSub fails fast on host builds without Sega CD hardware.
 func RequestWordRAMSub() error { return ErrHardwareRequired }
 
@@ -124,6 +172,23 @@ func ReadCDSector(req CDSectorRequest, dst []byte) error {
 	return ErrHardwareRequired
 }
 
+// StartStreamPRG fails fast on host builds without Sega CD hardware.
+func StartStreamPRG(lba uint32, sectors uint16, prgDestAddr uint32) error {
+	_, _, _ = lba, sectors, prgDestAddr
+	return ErrHardwareRequired
+}
+
+// PollStreamPRG fails fast on host builds without Sega CD hardware.
+func PollStreamPRG() (StreamStatus, uint16, error) {
+	return StreamIdle, 0, ErrHardwareRequired
+}
+
+// CopyPRGToWordRAM fails fast on host builds without Sega CD hardware.
+func CopyPRGToWordRAM(prgSrc uint32, wordRAMOff uint32, byteLen uint32) error {
+	_, _, _ = prgSrc, wordRAMOff, byteLen
+	return ErrHardwareRequired
+}
+
 // ReadBURAM fails fast on host builds without Sega CD hardware.
 func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {
 	_, _, _, _ = offset, length, wordRAMOffset, dst
@@ -176,6 +241,12 @@ func PlayPCM(ch PCMChannel) error {
 	return nil
 }
 
+// PlayPCMAsync triggers one RF5C164 PCM channel (0..7) on the active desktop
+// RF5C164Synth, or fails fast with ErrHardwareRequired when inactive.
+func PlayPCMAsync(ch PCMChannel) error {
+	return PlayPCM(ch)
+}
+
 // StopPCM stops RF5C164 PCM channels matching channelMask (bit i = 1 stops ch i)
 // on the active desktop RF5C164Synth, or fails fast with ErrHardwareRequired when inactive.
 func StopPCM(channelMask uint8) error {
@@ -203,6 +274,42 @@ func RunASIC(params ASICParams) error {
 	return ErrHardwareRequired
 }
 
+// RunASICAsync fails fast on host builds without Sega CD hardware.
+func RunASICAsync(params ASICParams) error {
+	_ = params
+	return ErrHardwareRequired
+}
+
+// RunASICPerspectiveAsync fails fast on host builds without Sega CD hardware.
+func RunASICPerspectiveAsync(camX, camY int16, camZ, scrollY, hDot, vDot uint16) error {
+	_, _, _, _, _, _ = camX, camY, camZ, scrollY, hDot, vDot
+	return ErrHardwareRequired
+}
+
+// RunASICAffineAsync fails fast on host builds without Sega CD hardware.
+func RunASICAffineAsync(centerX, centerY int16, scaleX, scaleY uint16, angle uint8, hDot, vDot uint16) error {
+	_, _, _, _, _, _, _ = centerX, centerY, scaleX, scaleY, angle, hDot, vDot
+	return ErrHardwareRequired
+}
+
+// RunASICPerspective2M fails fast on host builds without Sega CD hardware.
+func RunASICPerspective2M(wordRAMBase uint32, camX, camY int16, camZ, scrollY, hDot, vDot uint16) error {
+	_, _, _, _, _, _, _ = wordRAMBase, camX, camY, camZ, scrollY, hDot, vDot
+	return ErrHardwareRequired
+}
+
+// RunASICAffine2M fails fast on host builds without Sega CD hardware.
+func RunASICAffine2M(wordRAMBase uint32, centerX, centerY int16, scaleX, scaleY uint16, angle uint8, hDot, vDot uint16, repeat bool) error {
+	_, _, _, _, _, _, _, _, _ = wordRAMBase, centerX, centerY, scaleX, scaleY, angle, hDot, vDot, repeat
+	return ErrHardwareRequired
+}
+
+// KickASICAsync fails fast on host builds without Sega CD hardware.
+func KickASICAsync(cmd, arg1, arg2 uint16) error {
+	_, _, _ = cmd, arg1, arg2
+	return ErrHardwareRequired
+}
+
 // SubSetLEDs fails fast on host builds without Sega CD hardware.
 func SubSetLEDs(red, green bool) error {
 	_, _ = red, green
@@ -215,9 +322,78 @@ func SubReturnWordRAM() error { return ErrHardwareRequired }
 // SubHasWordRAM returns false on host builds without Sega CD hardware.
 func SubHasWordRAM() bool { return false }
 
+// SubWordRAMMode returns WordRAM2M on host builds without Sega CD hardware.
+func SubWordRAMMode() WordRAMMode { return WordRAM2M }
+
+// SubWordRAMBank returns 0 on host builds without Sega CD hardware.
+func SubWordRAMBank() uint8 { return 0 }
+
+// SubWordRAMBase returns 0 on host builds without Sega CD hardware.
+func SubWordRAMBase() uint32 { return 0 }
+
 // SubSetWordRAMMode fails fast on host builds without Sega CD hardware.
 func SubSetWordRAMMode(mode WordRAMMode) error {
 	_ = mode
+	return ErrHardwareRequired
+}
+
+// SubPRGCacheRange returns (0, 0) on host builds without Sega CD hardware.
+func SubPRGCacheRange() (uint32, uint32) { return 0, 0 }
+
+// SubReadSectors fails fast on host builds without Sega CD hardware.
+func SubReadSectors(lba uint32, count uint16, dstAddr uint32) error {
+	_, _, _ = lba, count, dstAddr
+	return ErrHardwareRequired
+}
+
+// SubFindISOFile fails fast on host builds without Sega CD hardware.
+func SubFindISOFile(name string) (ISOFileInfo, error) {
+	_ = name
+	return ISOFileInfo{}, ErrHardwareRequired
+}
+
+// SubCopyToWordRAM fails fast on host builds without Sega CD hardware.
+func SubCopyToWordRAM(srcAddr, wordRAMDstAddr, byteLen uint32) error {
+	_, _, _ = srcAddr, wordRAMDstAddr, byteLen
+	return ErrHardwareRequired
+}
+
+// SubWriteWordRAM2M panics fast on host builds without Sega CD hardware.
+func SubWriteWordRAM2M(offset uint32, src string) {
+	_, _ = offset, src
+	panic(ErrHardwareRequired.Error())
+}
+
+// SubReadBURAM fails fast on host builds without Sega CD hardware.
+func SubReadBURAM(offset uint16, dst []byte) error {
+	_, _ = offset, dst
+	return ErrHardwareRequired
+}
+
+// SubWriteBURAM fails fast on host builds without Sega CD hardware.
+func SubWriteBURAM(offset uint16, src []byte) error {
+	_, _ = offset, src
+	return ErrHardwareRequired
+}
+
+// SubPlayCDDATrack fails fast on host builds without Sega CD hardware.
+func SubPlayCDDATrack(track uint8, loop bool) error {
+	_, _ = track, loop
+	return ErrHardwareRequired
+}
+
+// SubStopCDDA fails fast on host builds without Sega CD hardware.
+func SubStopCDDA() error { return ErrHardwareRequired }
+
+// SubPauseCDDA fails fast on host builds without Sega CD hardware.
+func SubPauseCDDA(paused bool) error {
+	_ = paused
+	return ErrHardwareRequired
+}
+
+// SubFadeCDDA fails fast on host builds without Sega CD hardware.
+func SubFadeCDDA(level, rate uint16) error {
+	_, _ = level, rate
 	return ErrHardwareRequired
 }
 
@@ -226,6 +402,12 @@ func SubPCMInit() error { return ErrHardwareRequired }
 
 // SubPCMWriteWaveRAM fails fast on host builds without Sega CD hardware.
 func SubPCMWriteWaveRAM(addr uint16, data []byte) error {
+	_, _ = addr, data
+	return ErrHardwareRequired
+}
+
+// SubPCMWriteWaveRAMString fails fast on host builds without Sega CD hardware.
+func SubPCMWriteWaveRAMString(addr uint16, data string) error {
 	_, _ = addr, data
 	return ErrHardwareRequired
 }
@@ -242,6 +424,24 @@ func SubPCMSetChannelMask(activeLowMask uint8) error {
 	return ErrHardwareRequired
 }
 
+// SubPCMPlay fails fast on host builds without Sega CD hardware.
+func SubPCMPlay(ch PCMChannel) error {
+	_ = ch
+	return ErrHardwareRequired
+}
+
+// SubPCMStop fails fast on host builds without Sega CD hardware.
+func SubPCMStop(channelMask uint8) error {
+	_ = channelMask
+	return ErrHardwareRequired
+}
+
+// SubPCMLoadDisc fails fast on host builds without Sega CD hardware.
+func SubPCMLoadDisc(lba uint32, pcmDestAddr, length uint16) error {
+	_, _, _ = lba, pcmDestAddr, length
+	return ErrHardwareRequired
+}
+
 // SubASICStart fails fast on host builds without Sega CD hardware.
 func SubASICStart(params ASICParams) error {
 	_ = params
@@ -253,6 +453,30 @@ func SubASICBusy() bool { return false }
 
 // SubASICWait fails fast on host builds without Sega CD hardware.
 func SubASICWait() error { return ErrHardwareRequired }
+
+// DualSubSignalReady panics fast on host builds without Sega CD hardware.
+func DualSubSignalReady(st DualStatus) {
+	_ = st
+	panic(ErrHardwareRequired.Error())
+}
+
+// DualSubWaitCommand panics fast on host builds without Sega CD hardware.
+func DualSubWaitCommand(lastSeq uint8) (uint8, DualCommand) {
+	_ = lastSeq
+	panic(ErrHardwareRequired.Error())
+}
+
+// DualSubSignalDone panics fast on host builds without Sega CD hardware.
+func DualSubSignalDone(seq uint8, st DualStatus) {
+	_, _ = seq, st
+	panic(ErrHardwareRequired.Error())
+}
+
+// DualSubWait2M fails fast on host builds without Sega CD hardware.
+func DualSubWait2M() error { return ErrHardwareRequired }
+
+// DualSubINT2Count returns 0 on host builds without Sega CD hardware.
+func DualSubINT2Count() uint32 { return 0 }
 
 // BIOSInitSubCPU is a no-op on host builds without Sega CD hardware.
 func BIOSInitSubCPU() {}

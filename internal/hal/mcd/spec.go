@@ -28,6 +28,7 @@ const (
 	ErrMainCPUOnly      StaticError = "internal/hal/mcd: operation is only valid on Sega CD Main-CPU"
 	ErrSubCPUOnly       StaticError = "internal/hal/mcd: operation is only valid on Sega CD Sub-CPU"
 	ErrIPCTimeout       StaticError = "internal/hal/mcd: Sub-CPU COMM IPC timeout"
+	ErrIPCBusy          StaticError = "internal/hal/mcd: Sub-CPU COMM IPC mailbox busy"
 	ErrIPCCommandFailed StaticError = "internal/hal/mcd: Sub-CPU COMM IPC command failed"
 	ErrWordRAMTimeout   StaticError = "internal/hal/mcd: Word RAM ownership handoff timeout"
 	ErrASICTimeout      StaticError = "internal/hal/mcd: Graphics ASIC operation timeout"
@@ -152,8 +153,45 @@ const (
 	SubWordRAM1MBase           uint32 = 0x0C0000
 	WordRAM1MBankSize          uint32 = 0x20000
 
+	// Reserved 32 KB Sega CD 2M Word RAM Graphics ASIC window ($28000..$2FFFF),
+	// disjoint from MAIN.BIN ($00000..$1FFFF), disc.Arena ($20000..$27FFF),
+	// disc.Prefetcher stage ($30000..$37FFF) & persistent music ($38000..$3DFFF),
+	// and _BURAM/sector scratch ($3E000..$3FFFF).
+	ASIC2MWordRAMBase   uint32 = 0x28000
+	ASIC2MWindowSize    uint32 = 0x08000 // 32 KB total window
+	ASICStampMapRelOff  uint32 = 0x04000 // +16 KB: 512 B 16x16 BE uint16 stamp map
+	ASICTraceRelOff     uint32 = 0x04800 // +18 KB: 2 KB trace table (up to 256 lines x 8 B)
+	ASICImgRelOff       uint32 = 0x05000 // +20 KB: 12 KB column-major image output (up to 384 tiles)
+	ASICLegacyImgRelOff uint32 = 0x08000 // Legacy WRAM-layout ($00000) image output offset
+
 	CDSectorBytes uint32 = 2048
 	BackupRAMSize uint32 = 8192
+	PRGStreamBase uint32 = 0x010000 // Safe start of Sub-CPU PRG-RAM streaming cache ($010000..$07FFFF)
+	PRGStreamEnd  uint32 = 0x080000 // End of 512 KB Sub-CPU PRG-RAM
+
+	// Dual-CPU Sub-CPU PRG-RAM layout ($006000..$07FFFF):
+	//   $006000..$006FFF: Dual-CPU Boot SP (4 KB max)
+	//   $007000..$0077FF: 2 KB sector scratch buffer
+	//   $007800..$00783F: Boot SP ISO-9660 directory cache metadata
+	//   $007840..$00803F: 2 KB cached ISO-9660 root directory sector 0
+	//   $008040..$00807F: 64-byte Dual-CPU runtime header & BIOS call block
+	//   $008080..$07DFFF: Linked SUB.BIN + dynamic disc.Cache (483,200 B usable)
+	//   $07E000..$07FFFF: 8 KB Sub-CPU stack (SP initialized to $080000)
+	SubScratchSectorAddr   uint32 = 0x00007000
+	SubScratchParamsAddr   uint32 = 0x00007800
+	SubScratchHeaderAddr   uint32 = 0x00007810
+	SubDirCacheStateAddr   uint32 = 0x00007827
+	SubDirCacheLBAAddr     uint32 = 0x00007828
+	SubDirCacheSecsAddr    uint32 = 0x0000782C
+	SubDirCacheBufAddr     uint32 = 0x00007840
+	SubHeaderCacheBase     uint32 = 0x00008040 // uint32: 8B-aligned start of free PRG-RAM disc.Cache
+	SubHeaderCacheEnd      uint32 = 0x00008044 // uint32: end of free PRG-RAM disc.Cache below stack
+	SubHeaderMagicAddr     uint32 = 0x00008048 // uint32: SubHeaderMagic ("CDS2") when populated by SUB.BIN stub
+	SubINT2CountAddr       uint32 = 0x0000804C // uint32: incremented by Dual-CPU Boot SP INT2 vector
+	SubBIOSCallBlockAddr   uint32 = 0x00008050 // 32B fixed mailbox for _CDBIOS / _BURAM asm trampolines
+	SubHeaderMagic         uint32 = 0x43445332 // "CDS2"
+	DualSubBaseAddr        uint32 = 0x00008080
+	DualSubDefaultCacheEnd uint32 = 0x0007E000
 
 	// Main-CPU WRAM trampoline addresses installed at boot by rom.BuildSegaCDMainBinary.
 	WordRAMTrampolineSeqAddr uint32 = 0x00FF0004 // 1-byte IPC sequence number passed to trampoline
@@ -172,26 +210,34 @@ const (
 //  4. Main waits for SubFlag == seq, reads COMSTAT0..7, and clears MainFlag = 0x00.
 //  5. Sub waits for MainFlag == 0x00, then clears SubFlag = 0x00.
 const (
-	IPCFlagIdle uint8 = 0x00
-	IPCFlagBusy uint8 = 0x01
-	IPCSeqMin   uint8 = 0x02
+	IPCFlagIdle    uint8 = 0x00
+	IPCFlagBusy    uint8 = 0x01
+	IPCSeqMin      uint8 = 0x02
+	IPCSeqMax      uint8 = 0x7F
+	IPCAsyncSeqMin uint8 = 0x80
 
-	CmdPing        uint16 = 0x0001 // -> STAT1 = IPCPingMagic (0x4344)
-	CmdWordRAMMode uint16 = 0x0002 // CMD1=0 (2M) or 1 (1M/1M)
-	CmdWordRAMSwap uint16 = 0x0003 // 1M/1M bank swap -> STAT1=new RET bit (0 or 1)
-	CmdCDPlay      uint16 = 0x0010 // CMD1=track (1..99), CMD2=loop (0/1)
-	CmdCDStop      uint16 = 0x0011 // stop CD-DA playback
-	CmdCDPause     uint16 = 0x0012 // CMD1=1 pause, 0 resume
-	CmdCDFade      uint16 = 0x0013 // CMD1=level (0..1024), CMD2=rate (0=FDRSET, >0=FDRCHG)
-	CmdReadSectors uint16 = 0x0020 // CMD1..2=LBA (u32), CMD3=count (u16), CMD4..5=Word RAM dst offset (u32)
-	CmdFindFile    uint16 = 0x0021 // CMD1..6=12-byte 8.3 name -> STAT1..2=LBA (u32), STAT3..4=size (u32)
-	CmdBURAMRead   uint16 = 0x0030 // CMD1=offset, CMD2=len, CMD3..4=Word RAM dst offset
-	CmdBURAMWrite  uint16 = 0x0031 // CMD1=offset, CMD2=len, CMD3..4=Word RAM src offset
-	CmdPCMUpload   uint16 = 0x0040 // CMD1=PCM Wave RAM dst addr, CMD2=len, CMD3..4=Word RAM src offset
-	CmdPCMPlay     uint16 = 0x0041 // CMD1=(ch<<8)|env, CMD2=(pan<<8)|startMSB, CMD3=freqStep, CMD4=loopAddr
-	CmdPCMStop     uint16 = 0x0042 // CMD1=channel stop mask (bit i=1 stops ch i)
-	CmdPCMLoadDisc uint16 = 0x0043 // CMD1..2=LBA (u32), CMD3=PCM Wave RAM dst addr, CMD4=len (u16)
-	CmdASICRender  uint16 = 0x0050 // CMD1=stampFlags, CMD2=mapBase/4, CMD3=imgBase/4, CMD4=traceBase/4, CMD5=hDot, CMD6=vDot, CMD7=(vCell<<8)|imgOffset
+	CmdPing             uint16 = 0x0001 // -> STAT1 = IPCPingMagic (0x4344)
+	CmdWordRAMMode      uint16 = 0x0002 // CMD1=0 (2M) or 1 (1M/1M)
+	CmdWordRAMSwap      uint16 = 0x0003 // 1M/1M bank swap -> STAT1=new RET bit (0 or 1)
+	CmdBootSub          uint16 = 0x0004 // Dual-CPU Boot SP: CMD1=initial WordRAMMode (0=2M,1=1M), loads SUB.BIN to $008080 & jumps
+	CmdCDPlay           uint16 = 0x0010 // CMD1=track (1..99), CMD2=loop (0/1)
+	CmdCDStop           uint16 = 0x0011 // stop CD-DA playback
+	CmdCDPause          uint16 = 0x0012 // CMD1=1 pause, 0 resume
+	CmdCDFade           uint16 = 0x0013 // CMD1=level (0..1024), CMD2=rate (0=FDRSET, >0=FDRCHG)
+	CmdReadSectors      uint16 = 0x0020 // CMD1..2=LBA (u32), CMD3=count (u16), CMD4..5=Word RAM dst offset (u32)
+	CmdFindFile         uint16 = 0x0021 // CMD1..6=12-byte 8.3 name -> STAT1..2=LBA (u32), STAT3..4=size (u32)
+	CmdStreamPRGStart   uint16 = 0x0022 // CMD1..2=LBA (u32), CMD3=sectors (u16), CMD4..5=PRG-RAM dst addr (u32)
+	CmdStreamPRGPoll    uint16 = 0x0023 // -> STAT1=StreamStatus (0=idle,1=active,2=done), STAT2=sectorsRemaining
+	CmdCopyPRGToWordRAM uint16 = 0x0024 // CMD1..2=prgSrc (u32), CMD3..4=wordRAMOff (u32), CMD5..6=byteLen (u32)
+	CmdBURAMRead        uint16 = 0x0030 // CMD1=offset, CMD2=len, CMD3..4=Word RAM dst offset
+	CmdBURAMWrite       uint16 = 0x0031 // CMD1=offset, CMD2=len, CMD3..4=Word RAM src offset
+	CmdPCMUpload        uint16 = 0x0040 // CMD1=PCM Wave RAM dst addr, CMD2=len, CMD3..4=Word RAM src offset
+	CmdPCMPlay          uint16 = 0x0041 // CMD1=(ch<<8)|env, CMD2=(pan<<8)|startMSB, CMD3=freqStep, CMD4=loopAddr
+	CmdPCMStop          uint16 = 0x0042 // CMD1=channel stop mask (bit i=1 stops ch i)
+	CmdPCMLoadDisc      uint16 = 0x0043 // CMD1..2=LBA (u32), CMD3=PCM Wave RAM dst addr, CMD4=len (u16)
+	CmdASICRender       uint16 = 0x0050 // CMD1=stampFlags, CMD2=mapBase/4, CMD3=imgBase/4, CMD4=traceBase/4, CMD5=hDot, CMD6=vDot, CMD7=(vCell<<8)|imgOffset
+	CmdASICPerspective  uint16 = 0x0051 // CMD1=camX, CMD2=camY, CMD3=camZ, CMD4=scrollY, CMD5=hDot, CMD6=vDot, CMD7=(noRepeat<<15)|((base>>8)&0x03FF)
+	CmdASICAffine       uint16 = 0x0052 // CMD1=centerX, CMD2=centerY, CMD3=scaleX, CMD4=scaleY, CMD5=(angle<<8)|vDot, CMD6=hDot, CMD7=(noRepeat<<15)|((base>>8)&0x03FF)
 
 	IPCStatusOK       uint16 = 0x0000
 	IPCStatusNotFound uint16 = 0x0002
@@ -272,4 +318,64 @@ type CDSectorRequest struct {
 	LBA      uint32
 	Count    uint16
 	DestAddr uint32
+}
+
+// StreamStatus describes the state of a Sub-CPU background PRG-RAM CD stream.
+type StreamStatus uint8
+
+const (
+	StreamIdle   StreamStatus = 0
+	StreamActive StreamStatus = 1
+	StreamDone   StreamStatus = 2
+)
+
+// Native Dual-CPU Sega CD Gate Array frame transport constants (1M/1M VBlank flip
+// and WRAM-safe async 2M handoff over RegCommMainFlag/SubFlag + COMCMD/COMSTAT).
+const (
+	DualFlagIdle    uint8 = 0x00
+	DualSeqMin      uint8 = 0x01
+	DualSeqMax      uint8 = 0xFD
+	DualFlagBooting uint8 = 0xFE // Boot SP loaded SUB.BIN and jumped to $008080
+	DualFlagReady   uint8 = 0xFF // SUB.BIN finished SubApp.Init and is ready for Frame 0
+
+	// Low byte of COMCMD0: Dual-CPU per-frame transport command.
+	DualCmdStep         uint8 = 0x01 // Simulate next frame into Sub's current 1M bank (no pre-swap)
+	DualCmdSwapAndStep  uint8 = 0x02 // Toggle 1M RET bit immediately, then simulate next frame into Sub's new bank
+	DualCmdMode2MStep   uint8 = 0x03 // Enter/stay in 2M mode, wait RET==0, simulate + ASIC, return RET=1
+	DualCmdReturn1MStep uint8 = 0x04 // Switch 2M -> 1M/1M, re-mirror CSB if active, simulate next frame
+
+	// High byte of COMCMD0: Main-to-Sub mode flags.
+	DualMainFlagLockstep uint8 = 1 << 0 // Sub toggles 1M RET bit AFTER Update() for 0-frame latency
+
+	// COMSTAT1: Sub-to-Main status flags.
+	DualSubFlagWant2M   uint16 = 1 << 0 // Sub requests dynamic 1M -> 2M switch on next frame
+	DualSubFlagWant1M   uint16 = 1 << 1 // Sub requests dynamic 2M -> 1M return on next frame
+	DualSubFlagCSBDirty uint16 = 1 << 2 // Sub updated mirrored .CSB in its bank (mirror second bank next swap)
+	DualSubFlagAudioCue uint16 = 1 << 3 // Sub queued a Z80 audio cue in COMSTAT4/COMSTAT5
+	DualSubFlagIn2M     uint16 = 1 << 4 // Hardware Word RAM is currently in 2M mode (MODE == 0)
+	DualSubFlagBank1    uint16 = 1 << 5 // Current Main 1M Word RAM bank index (RET == 1)
+
+	DualStatusOK  uint16 = 0x0000
+	DualStatusErr uint16 = 0xFFFF
+)
+
+// DualCommand is one Main-68K -> Sub-68K per-frame transport packet carried in COMCMD0..7.
+type DualCommand struct {
+	Cmd       uint8  // DualCmdStep..DualCmdReturn1MStep
+	Flags     uint8  // DualMainFlag*
+	Pad0      uint16 // Player 1 held button bitmask (2-byte InputSnapshot wire word)
+	Pad1      uint16 // Player 2 held button bitmask
+	FrameSeq  uint16 // Monotonic frame sequence counter mod 65536
+	FrameSize uint16 // Expected FrameState byte size
+}
+
+// DualStatus is one Sub-68K -> Main-68K per-frame completion packet carried in COMSTAT0..7.
+type DualStatus struct {
+	Status         uint16 // DualStatusOK or error code
+	Flags          uint16 // DualSubFlag*
+	TileStageUsed  uint16 // Bytes written to active bank tile-stage this frame
+	MirroredCSBLen uint16 // Active mirrored .CSB byte length (0 if unused)
+	AudioCueCmd    uint16 // Optional Z80 audio cue command ID forwarded to Main
+	AudioCueArg    uint16 // Optional Z80 audio cue argument forwarded to Main
+	FrameSeqAck    uint16 // Echoed FrameSeq
 }

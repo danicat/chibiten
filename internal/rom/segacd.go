@@ -67,6 +67,19 @@ const (
 	SegaCDWordRAMTrampolineAddr = uint32(0x00FF0014) // WRAM-resident DMNA + COMM IPC + RET trampoline
 	SegaCDWRAMDataStart         = uint32(0x00FF0080) // Start of Main-CPU .data/.bss in WRAM
 
+	// Dual-CPU Sub-68K PRG-RAM layout ($008040..$07FFFF), matching internal/hal/mcd:
+	//   $008040..$00807F: 64-byte Dual-CPU runtime header & BIOS call block
+	//   $008080..$07DFFF: Linked SUB.BIN + dynamic PRG-RAM disc.Cache (483,200 B usable)
+	//   $07E000..$07FFFF: Default 8 KB Sub-CPU stack (SP initialized to $080000)
+	SegaCDSubCacheBaseAddr   = uint32(0x00008040) // uint32: 8B-aligned start of free PRG-RAM disc.Cache
+	SegaCDSubCacheEndAddr    = uint32(0x00008044) // uint32: end of free PRG-RAM disc.Cache below stack
+	SegaCDSubHeaderMagicAddr = uint32(0x00008048) // uint32: SegaCDSubHeaderMagic ("CDS2")
+	SegaCDSubINT2CountAddr   = uint32(0x0000804C) // uint32: incremented by Dual-CPU Boot SP INT2 handler
+	SegaCDSubHeaderMagic     = uint32(0x43445332) // "CDS2"
+	SegaCDDualSubBase        = uint32(0x00008080)
+	SegaCDDualSubStackTop    = uint32(0x00080000)
+	SegaCDDualSubMinStack    = uint32(8192) // 8 KB default Sub-CPU stack
+
 	scdDefaultVolumeName = "CHIBITEN    "
 	scdDefaultSystemName = "SEGABOOTDISC"
 	scdDefaultRegion     = "U"
@@ -91,9 +104,10 @@ type SegaCDConfig struct {
 	VolumeID      string
 
 	MainProgram   []byte    // Stored as MAIN.BIN in ISO-9660 root directory
+	SubBin        []byte    // Optional Dual-CPU Sub-68K binary stored as SUB.BIN in ISO-9660 root dir
 	SubProgram    []byte    // Optional custom SP binary (alias for SPBinary)
 	IPBinary      []byte    // Optional custom IP binary (defaults to BuildDefaultSegaCDIP)
-	SPBinary      []byte    // Optional custom SP binary (defaults to BuildDefaultSegaCDSP)
+	SPBinary      []byte    // Optional custom SP binary (defaults to BuildDualCPUSegaCDSP when SubBin set, else BuildDefaultSegaCDSP)
 	Files         []ISOFile // Additional ISO-9660 root directory files
 	SecurityBlock []byte    // Optional caller-provided security block for $0200-$07FF
 	BIOSPath      string    // Optional path to user-supplied Sega CD BIOS for local extraction
@@ -266,6 +280,112 @@ func BuildSegaCDMainWRAMBinary(cfg SegaCDMainConfig) ([]byte, error) {
 	return out, nil
 }
 
+// SegaCDSubConfig configures a Dual-CPU Sub-68K game binary (SUB.BIN) linked to
+// execute from Sub-CPU PRG-RAM ($008080..$07DFFF) alongside the resident Boot SP
+// ($006000..$00807F) and an 8 KB+ Sub-CPU stack at the top of 512 KB PRG-RAM.
+type SegaCDSubConfig struct {
+	Unit        *m68k.CompiledUnit
+	Code        []byte
+	Rodata      []byte
+	Data        []byte
+	BSSSize     uint32
+	EntryOffset uint32
+	StackBytes  uint32
+}
+
+// SegaCDSubStats reports exact PRG-RAM section sizes and free dynamic disc.Cache
+// headroom for a linked Dual-CPU Sub-68K binary (SUB.BIN).
+type SegaCDSubStats struct {
+	StubBytes     uint32
+	CodeBytes     uint32
+	RodataBytes   uint32
+	DataBytes     uint32
+	BSSBytes      uint32
+	StackBytes    uint32
+	TotalBytes    uint32 // Stub + Code + Rodata + Data + BSS + Stack
+	CacheBase     uint32 // 8-byte aligned PRG-RAM start of free dynamic disc.Cache
+	CacheCapacity uint32 // Available PRG-RAM bytes for dynamic disc.Cache
+}
+
+// BuildSegaCDSubBinary links a Dual-CPU Sub-68K Go program into a flat SUB.BIN
+// image loaded at SegaCDDualSubBase ($008080) by BuildDualCPUSegaCDSP.
+// Its boot stub switches SP to $080000, records free PRG-RAM cache bounds at
+// $008040/$008044/$008048, zeroes .bss, enables interrupts, and calls main().
+func BuildSegaCDSubBinary(cfg SegaCDSubConfig) ([]byte, SegaCDSubStats, error) {
+	cu, stackBytes, err := normalizeSegaCDMainUnit(SegaCDMainConfig(cfg))
+	if err != nil {
+		return nil, SegaCDSubStats{}, err
+	}
+
+	stackReserve := stackBytes
+	if stackReserve < SegaCDDualSubMinStack {
+		stackReserve = SegaCDDualSubMinStack
+	}
+	// Align stack reserve up to 256 bytes so CacheEnd is clean and 8-byte aligned.
+	stackReserve = (stackReserve + 255) &^ 255
+	if stackReserve >= SegaCDDualSubStackTop-SegaCDDualSubBase {
+		return nil, SegaCDSubStats{}, fmt.Errorf("rom: Sega CD Sub-68K stack (%d B) exceeds PRG-RAM capacity (%d B)",
+			stackReserve, SegaCDDualSubStackTop-SegaCDDualSubBase)
+	}
+	cacheEnd := SegaCDDualSubStackTop - stackReserve
+
+	stub, err := emitSegaCDDualSubBootStub(cu.BSSSize > 0)
+	if err != nil {
+		return nil, SegaCDSubStats{}, err
+	}
+	codeBase := SegaCDDualSubBase + uint32(len(stub.bytes))
+	if codeBase%2 != 0 {
+		return nil, SegaCDSubStats{}, fmt.Errorf("rom: unaligned Sega CD Sub-68K code base 0x%X", codeBase)
+	}
+
+	linked, err := m68k.LinkWithConfig(cu, m68k.LinkConfig{
+		CodeBase:        codeBase,
+		CodeMaxEnd:      cacheEnd,
+		SingleRegionRAM: true,
+	})
+	if err != nil {
+		return nil, SegaCDSubStats{}, fmt.Errorf("rom: Sega CD Sub-68K PRG-RAM link failed (budget %d B below stack): %w",
+			cacheEnd-SegaCDDualSubBase, err)
+	}
+
+	cacheBase := (linked.ImageEnd + 7) &^ 7
+	if cacheBase > cacheEnd {
+		return nil, SegaCDSubStats{}, fmt.Errorf("rom: Sega CD Sub-68K binary (%d B) + stack (%d B) exceeds PRG-RAM limit (%d B)",
+			linked.ImageEnd-SegaCDDualSubBase, stackReserve, SegaCDDualSubStackTop-SegaCDDualSubBase)
+	}
+
+	binary.BigEndian.PutUint32(stub.bytes[stub.cacheBaseOff:stub.cacheBaseOff+4], cacheBase)
+	binary.BigEndian.PutUint32(stub.bytes[stub.cacheEndOff:stub.cacheEndOff+4], cacheEnd)
+	if linked.BSSSize > 0 {
+		binary.BigEndian.PutUint32(stub.bytes[stub.bssBaseOff:stub.bssBaseOff+4], linked.WRAMBSSBase)
+		binary.BigEndian.PutUint32(stub.bytes[stub.bssCountOff:stub.bssCountOff+4], linked.BSSSize/2)
+	}
+	binary.BigEndian.PutUint32(stub.bytes[stub.entryOff:stub.entryOff+4], linked.EntryAddr)
+
+	payloadEnd := linked.ROMDataBase + uint32(len(linked.Data))
+	if payloadEnd%2 != 0 {
+		payloadEnd++
+	}
+	out := make([]byte, payloadEnd-SegaCDDualSubBase)
+	copy(out[0:], stub.bytes)
+	copy(out[linked.CodeBase-SegaCDDualSubBase:], linked.Code)
+	copy(out[linked.RodataBase-SegaCDDualSubBase:], linked.Rodata)
+	copy(out[linked.ROMDataBase-SegaCDDualSubBase:], linked.Data)
+
+	stats := SegaCDSubStats{
+		StubBytes:     uint32(len(stub.bytes)),
+		CodeBytes:     uint32(len(linked.Code)),
+		RodataBytes:   uint32(len(linked.Rodata)),
+		DataBytes:     uint32(len(linked.Data)),
+		BSSBytes:      linked.BSSSize,
+		StackBytes:    stackReserve,
+		TotalBytes:    (linked.ImageEnd - SegaCDDualSubBase) + stackReserve,
+		CacheBase:     cacheBase,
+		CacheCapacity: cacheEnd - cacheBase,
+	}
+	return out, stats, nil
+}
+
 func normalizeSegaCDMainUnit(cfg SegaCDMainConfig) (*m68k.CompiledUnit, uint32, error) {
 	if cfg.Unit != nil {
 		if len(cfg.Code) > 0 || len(cfg.Rodata) > 0 || len(cfg.Data) > 0 || cfg.BSSSize > 0 {
@@ -344,7 +464,11 @@ func BuildSegaCDISO(cfg SegaCDConfig) ([]byte, error) {
 		spBin = cfg.SubProgram
 	}
 	if len(spBin) == 0 {
-		spBin, err = BuildDefaultSegaCDSP()
+		if len(cfg.SubBin) > 0 {
+			spBin, err = BuildDualCPUSegaCDSP()
+		} else {
+			spBin, err = BuildDefaultSegaCDSP()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -386,10 +510,13 @@ func BuildSegaCDISO(cfg SegaCDConfig) ([]byte, error) {
 	copy(sysArea[SegaCDIPDiscOffset:], ipBin)
 	copy(sysArea[spDiscOffset:], spBin)
 
-	// 4. Collect ISO-9660 files (MAIN.BIN + extra files).
-	files := make([]ISOFile, 0, len(cfg.Files)+1)
+	// 4. Collect ISO-9660 files (MAIN.BIN + optional SUB.BIN + extra files).
+	files := make([]ISOFile, 0, len(cfg.Files)+2)
 	if len(cfg.MainProgram) > 0 {
 		files = append(files, ISOFile{Name: "MAIN.BIN", Data: cfg.MainProgram})
+	}
+	if len(cfg.SubBin) > 0 {
+		files = append(files, ISOFile{Name: "SUB.BIN", Data: cfg.SubBin})
 	}
 	files = append(files, cfg.Files...)
 

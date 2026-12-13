@@ -37,21 +37,27 @@ func (s *Screen) SetScrollMode(hmode, vmode uint8) {
 func (s *Screen) SetScroll(plane Plane, hScroll, vScroll int16) {
 	switch plane {
 	case PlaneA:
-		s.hScrollA = hScroll
-		s.vScrollA = vScroll
-		s.hScrollADirty = true
-		if !s.scrollApplied || s.vScrollA != s.appliedVScrollA {
-			s.vScrollDirty = true
+		if !s.scrollApplied || s.hScrollA != hScroll {
+			s.hScrollA = hScroll
+			s.hScrollADirty = true
+			s.scrollDirty = true
 		}
-		s.scrollDirty = true
+		if !s.scrollApplied || s.vScrollA != vScroll || s.vScrollA != s.appliedVScrollA {
+			s.vScrollA = vScroll
+			s.vScrollDirty = true
+			s.scrollDirty = true
+		}
 	case PlaneB:
-		s.hScrollB = hScroll
-		s.vScrollB = vScroll
-		s.hScrollBDirty = true
-		if !s.scrollApplied || s.vScrollB != s.appliedVScrollB {
-			s.vScrollDirty = true
+		if !s.scrollApplied || s.hScrollB != hScroll {
+			s.hScrollB = hScroll
+			s.hScrollBDirty = true
+			s.scrollDirty = true
 		}
-		s.scrollDirty = true
+		if !s.scrollApplied || s.vScrollB != vScroll || s.vScrollB != s.appliedVScrollB {
+			s.vScrollB = vScroll
+			s.vScrollDirty = true
+			s.scrollDirty = true
+		}
 	case PlaneWindow:
 		panic("chibiten: PlaneWindow does not support scrolling")
 	default:
@@ -66,6 +72,7 @@ func (s *Screen) SetHScrollStrips(plane Plane, strips [28]int16) {
 	case PlaneA:
 		s.hStripsA = strips
 		s.hStripActiveA = true
+		s.hLineActiveA = false
 		s.hScrollADirty = true
 		if s.appliedHScrollMode != HScrollCell {
 			s.hScrollFullDirty = true
@@ -74,6 +81,7 @@ func (s *Screen) SetHScrollStrips(plane Plane, strips [28]int16) {
 	case PlaneB:
 		s.hStripsB = strips
 		s.hStripActiveB = true
+		s.hLineActiveB = false
 		s.hScrollBDirty = true
 		s.hStripBMinDirty = 0
 		s.hStripBMaxDirty = md.ScreenCellRows
@@ -102,17 +110,18 @@ func (s *Screen) SetHScrollStripRange(plane Plane, startRow, endRow uint8, offse
 		for r := startRow; r < endRow; r++ {
 			s.hStripsA[r] = offset
 		}
-		if !s.hStripActiveA || s.appliedHScrollMode != HScrollCell {
+		if !s.hStripActiveA || s.hLineActiveA || s.appliedHScrollMode != HScrollCell {
 			s.hScrollFullDirty = true
 		}
 		s.hStripActiveA = true
+		s.hLineActiveA = false
 		s.hScrollADirty = true
 		s.scrollDirty = true
 	case PlaneB:
 		for r := startRow; r < endRow; r++ {
 			s.hStripsB[r] = offset
 		}
-		if !s.hStripActiveB || s.appliedHScrollMode != HScrollCell {
+		if !s.hStripActiveB || s.hLineActiveB || s.appliedHScrollMode != HScrollCell {
 			s.hScrollFullDirty = true
 		} else if s.hStripBMaxDirty == 0 {
 			s.hStripBMinDirty = startRow
@@ -126,6 +135,7 @@ func (s *Screen) SetHScrollStripRange(plane Plane, startRow, endRow uint8, offse
 			}
 		}
 		s.hStripActiveB = true
+		s.hLineActiveB = false
 		s.hScrollBDirty = true
 		s.scrollDirty = true
 	case PlaneWindow:

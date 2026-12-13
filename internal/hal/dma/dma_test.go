@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package dma
 
 import (
-	"github.com/danicat/chibiten/internal/hal/reg"
 	"errors"
+	"github.com/danicat/chibiten/internal/hal/reg"
 	"testing"
 )
 
@@ -26,16 +26,16 @@ type purgeRecorder struct {
 	writes []uint32
 }
 
-func (p *purgeRecorder) Read8(addr uint32) uint8             { return 0 }
-func (p *purgeRecorder) Write8(addr uint32, v uint8)         {}
-func (p *purgeRecorder) Read16(addr uint32) uint16           { return 0 }
-func (p *purgeRecorder) Write16(addr uint32, v uint16)       {}
-func (p *purgeRecorder) Read32(addr uint32) uint32           { return 0 }
-func (p *purgeRecorder) Write32(addr uint32, v uint32)       { p.writes = append(p.writes, addr) }
-func (p *purgeRecorder) Nop()                                {}
-func (p *purgeRecorder) DisableInterrupts()                  {}
-func (p *purgeRecorder) EnableInterrupts()                   {}
-func (p *purgeRecorder) WaitVBlank()                         {}
+func (p *purgeRecorder) Read8(addr uint32) uint8       { return 0 }
+func (p *purgeRecorder) Write8(addr uint32, v uint8)   {}
+func (p *purgeRecorder) Read16(addr uint32) uint16     { return 0 }
+func (p *purgeRecorder) Write16(addr uint32, v uint16) {}
+func (p *purgeRecorder) Read32(addr uint32) uint32     { return 0 }
+func (p *purgeRecorder) Write32(addr uint32, v uint32) { p.writes = append(p.writes, addr) }
+func (p *purgeRecorder) Nop()                          {}
+func (p *purgeRecorder) DisableInterrupts()            {}
+func (p *purgeRecorder) EnableInterrupts()             {}
+func (p *purgeRecorder) WaitVBlank()                   {}
 
 func TestRegionAllocAndBankGuard(t *testing.T) {
 	r := NewRegion(0xFF1000, 4096, 16, TargetMDVRAM, false)

@@ -108,7 +108,7 @@ func inlineTinyHelpers(unit *CPUUnit) bool {
 
 	inlinedAny := false
 	for _, caller := range unit.Funcs {
-		if inlineIntoFunc(caller, funcMap, protected, callCount, canReach) {
+		if inlineIntoFunc(caller, funcMap, protected, callCount, canReach, unit.OptimizeForSize) {
 			inlinedAny = true
 		}
 	}
@@ -153,14 +153,14 @@ func countFuncInstrs(fn *Func) int {
 	return n
 }
 
-func inlineCandidateCost(fn *Func, caller *Func, protected map[*Func]bool, callCount map[*Func]int, canReach func(*Func, *Func) bool) (int, bool) {
+func inlineCandidateCost(fn *Func, caller *Func, protected map[*Func]bool, callCount map[*Func]int, canReach func(*Func, *Func) bool, optSize bool) (int, bool) {
 	if fn == nil || fn == caller || protected[fn] || len(fn.Blocks) == 0 {
 		return 0, false
 	}
 	if canReach(fn, caller) || canReach(fn, fn) {
 		return 0, false
 	}
-	if len(fn.Blocks) > 32 || len(fn.Results) > 1 {
+	if len(fn.Blocks) > 64 || len(fn.Results) > 1 {
 		return 0, false
 	}
 	for _, p := range fn.Params {
@@ -172,12 +172,8 @@ func inlineCandidateCost(fn *Func, caller *Func, protected map[*Func]bool, callC
 		return 0, false
 	}
 	hotCost := 0
-	liveBlocks := 0
 	for _, b := range fn.Blocks {
 		isTrapBlk := b.Term.Kind == TermTrap
-		if !isTrapBlk {
-			liveBlocks++
-		}
 		for _, v := range b.Instrs {
 			if v.Op == OpCallIndirect || v.Op == OpParamAddr {
 				return 0, false
@@ -192,16 +188,24 @@ func inlineCandidateCost(fn *Func, caller *Func, protected map[*Func]bool, callC
 		}
 	}
 	calls := callCount[fn]
-	eligible := (hotCost <= 16 && len(fn.Blocks) <= 12) ||
-		(calls == 1 && hotCost <= 56 && len(fn.Blocks) <= 32) ||
-		(calls <= 3 && hotCost <= 36 && len(fn.Blocks) <= 12)
+	var eligible bool
+	if optSize {
+		// Size-optimized (-Os) mode for tight RAM-resident layouts (e.g. Sega CD 64 KB WRAM):
+		// only inline single-use functions (net smaller) or tiny 1-block accessors (<=4 ops).
+		eligible = (calls == 1 && hotCost <= 80 && len(fn.Blocks) <= 64) ||
+			(hotCost <= 4 && len(fn.Blocks) == 1)
+	} else {
+		eligible = (hotCost <= 16 && len(fn.Blocks) <= 12) ||
+			(calls == 1 && hotCost <= 80 && len(fn.Blocks) <= 64) ||
+			(calls <= 3 && hotCost <= 36 && len(fn.Blocks) <= 12)
+	}
 	if !eligible {
 		return 0, false
 	}
 	return hotCost, true
 }
 
-func inlineIntoFunc(caller *Func, funcMap map[string]*Func, protected map[*Func]bool, callCount map[*Func]int, canReach func(*Func, *Func) bool) bool {
+func inlineIntoFunc(caller *Func, funcMap map[string]*Func, protected map[*Func]bool, callCount map[*Func]int, canReach func(*Func, *Func) bool, optSize bool) bool {
 	changed := false
 	inlines := 0
 	const maxInlinesPerFunc = 64
@@ -218,7 +222,7 @@ func inlineIntoFunc(caller *Func, funcMap map[string]*Func, protected map[*Func]
 					continue
 				}
 				callee := funcMap[call.AuxSymbol]
-				cost, ok := inlineCandidateCost(callee, caller, protected, callCount, canReach)
+				cost, ok := inlineCandidateCost(callee, caller, protected, callCount, canReach, optSize)
 				if !ok {
 					continue
 				}

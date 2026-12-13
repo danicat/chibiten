@@ -20,22 +20,12 @@ import (
 	"embed"
 	"io/fs"
 
-	"github.com/danicat/chibiten/audio"
 	"github.com/danicat/chibiten/disc"
 	"github.com/danicat/chibiten/target"
 )
 
 //go:embed data/*
 var embeddedDiscData embed.FS
-
-//go:embed tracks/TRACK02.WAV
-var track02WAV []byte
-
-//go:embed tracks/TRACK03.WAV
-var track03WAV []byte
-
-//go:embed tracks/TRACK04.WAV
-var track04WAV []byte
 
 func init() {
 	if err := target.SetDesktopTarget("scd"); err != nil {
@@ -46,7 +36,4 @@ func init() {
 		panic(err)
 	}
 	disc.SetFS(sub)
-	audio.RegisterTrackWAV(2, track02WAV)
-	audio.RegisterTrackWAV(3, track03WAV)
-	audio.RegisterTrackWAV(4, track04WAV)
 }

@@ -414,12 +414,13 @@ package main
 
 const (
 `)
-	fmt.Fprintf(&out, "\tlogoCols         = %d\n", targetCols)
-	fmt.Fprintf(&out, "\tlogoRows         = %d\n", targetRows)
-	fmt.Fprintf(&out, "\tlogoUniqueTiles  = %d\n", len(uniqueTiles))
-	fmt.Fprintf(&out, "\tlogoRawTileBytes = %d\n", len(rawTileBytes))
-	fmt.Fprintf(&out, "\tlogoZX0Bytes     = %d\n", len(zx0Bytes))
-	fmt.Fprintf(&out, "\tlogoUniqueColors = %d\n", len(uniqColors)+1) // +1 transparent
+	fmt.Fprintf(&out, "\tlogoCols          = %d\n", targetCols)
+	fmt.Fprintf(&out, "\tlogoRows          = %d\n", targetRows)
+	fmt.Fprintf(&out, "\tlogoUniqueTiles   = %d\n", len(uniqueTiles))
+	fmt.Fprintf(&out, "\tlogoRawTileBytes  = %d\n", len(rawTileBytes))
+	fmt.Fprintf(&out, "\tlogoNametableBytes = %d\n", len(nameTable)*2)
+	fmt.Fprintf(&out, "\tlogoZX0Bytes      = %d\n", len(zx0Bytes))
+	fmt.Fprintf(&out, "\tlogoUniqueColors  = %d\n", len(uniqColors)+1) // +1 transparent
 	out.WriteString(")\n\n")
 
 	// Emit 3 VDP palettes (RGB333, 0..7 per channel).
@@ -435,18 +436,31 @@ const (
 	}
 	out.WriteString("}\n\n")
 
-	// Emit nametable (logoCols * logoRows entries).
-	out.WriteString("// logoNametable stores VDP cell attributes with 1-based local tile indices (0 = empty).\n")
-	fmt.Fprintf(&out, "var logoNametable = [%d]uint16{\n", len(nameTable))
-	for i := 0; i < len(nameTable); i += 12 {
-		out.WriteString("\t")
-		end := min(i+12, len(nameTable))
-		for j := i; j < end; j++ {
-			fmt.Fprintf(&out, "0x%04X, ", nameTable[j])
-		}
-		out.WriteString("\n")
+	// Emit ZX0-compressed nametable (logoCols * logoRows big-endian uint16 entries, 1-based tile indices).
+	rawNT := make([]byte, len(nameTable)*2)
+	for i, cell := range nameTable {
+		rawNT[i*2] = byte(cell >> 8)
+		rawNT[i*2+1] = byte(cell)
 	}
-	out.WriteString("}\n\n")
+	ntZX0, err := bake.CompressZX0(rawNT)
+	if err != nil {
+		fatalf("CompressZX0 nametable: %v", err)
+	}
+	fmt.Fprintf(&out, "// logoNametableZX0 is ZX0-compressed big-endian VDP cell attributes (%d B -> %d B).\n", len(rawNT), len(ntZX0))
+	out.WriteString("const logoNametableZX0 = \"\" +\n")
+	for i := 0; i < len(ntZX0); i += 16 {
+		end := min(i+16, len(ntZX0))
+		out.WriteString("\t\"")
+		for j := i; j < end; j++ {
+			fmt.Fprintf(&out, "\\x%02x", ntZX0[j])
+		}
+		if end < len(ntZX0) {
+			out.WriteString("\" +\n")
+		} else {
+			out.WriteString("\"\n")
+		}
+	}
+	out.WriteString("\n")
 
 	// Emit ZX0-compressed tile bank as a ROM-resident string constant.
 	out.WriteString("// logoTilesZX0 is the ZX0-compressed 4bpp Mega Drive tile bank for docs/assets/chibiten_logo.png.\n")

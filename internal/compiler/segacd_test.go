@@ -438,6 +438,472 @@ bios = "universal"
 	}
 }
 
+func TestParseDualCPUSegaCDManifest(t *testing.T) {
+	dir := t.TempDir()
+	toml1M := `
+title = "DUAL CPU DEMO"
+target = "segacd"
+region = "us"
+
+[segacd]
+mode = "dual-cpu"
+main_package = "./view"
+sub_package = "./sim"
+data_dir = "data"
+`
+	m, err := ParseManifest(toml1M, dir)
+	if err != nil {
+		t.Fatalf("ParseManifest(dual-cpu default 1m) failed: %v", err)
+	}
+	if m.SegaCD.Mode != SegaCDModeDualCPU {
+		t.Fatalf("Mode = %q, want %q", m.SegaCD.Mode, SegaCDModeDualCPU)
+	}
+	if m.SegaCD.WordRAM != "" {
+		t.Fatalf("WordRAM = %q, want empty (normalizes to %q)", m.SegaCD.WordRAM, SegaCDWordRAM1M)
+	}
+	if got, err := NormalizeSegaCDWordRAM(m.SegaCD.WordRAM); err != nil || got != SegaCDWordRAM1M {
+		t.Fatalf("NormalizeSegaCDWordRAM(%q) = (%q, %v), want (%q, nil)", m.SegaCD.WordRAM, got, err, SegaCDWordRAM1M)
+	}
+	if m.SegaCD.MainPackage != "./view" || m.SegaCD.SubPackage != "./sim" {
+		t.Fatalf("packages = (%q, %q), want (./view, ./sim)", m.SegaCD.MainPackage, m.SegaCD.SubPackage)
+	}
+	if m.SegaCD.DataDir != filepath.Join(dir, "data") {
+		t.Fatalf("DataDir = %q", m.SegaCD.DataDir)
+	}
+	if len(m.SegaCD.AudioTracks) != 0 {
+		t.Fatalf("AudioTracks = %v, want empty (optional for CSB games)", m.SegaCD.AudioTracks)
+	}
+
+	toml2M := `
+[segacd]
+mode = "dual-cpu"
+word_ram = "2m"
+main_package = "./view"
+sub_package = "./sim"
+audio_tracks = ["tracks/bgm01.wav"]
+`
+	m2, err := ParseManifest(toml2M, dir)
+	if err != nil {
+		t.Fatalf("ParseManifest(dual-cpu 2m) failed: %v", err)
+	}
+	if m2.SegaCD.WordRAM != SegaCDWordRAM2M {
+		t.Fatalf("WordRAM = %q, want %q", m2.SegaCD.WordRAM, SegaCDWordRAM2M)
+	}
+	if len(m2.SegaCD.AudioTracks) != 1 || m2.SegaCD.AudioTracks[0] != filepath.Join(dir, "tracks/bgm01.wav") {
+		t.Fatalf("AudioTracks = %v", m2.SegaCD.AudioTracks)
+	}
+
+	if _, err := ParseManifest("[segacd]\nmode = \"quad-cpu\"\n", dir); err == nil {
+		t.Fatal("expected invalid mode to fail fast")
+	}
+	if _, err := ParseManifest("[segacd]\nword_ram = \"4m\"\n", dir); err == nil {
+		t.Fatal("expected invalid word_ram to fail fast")
+	}
+	if _, err := ParseManifest("mode = \"dual-cpu\"\n", dir); err == nil {
+		t.Fatal("expected [segacd] key at top level to fail fast")
+	}
+	if _, err := ParseManifest("[project]\nmain_package = \"./view\"\n", dir); err == nil {
+		t.Fatal("expected [segacd] key in [project] section to fail fast")
+	}
+}
+
+func TestDualCPUSegaCDConfigValidation(t *testing.T) {
+	if _, err := Build(BuildConfig{
+		Target:            TargetSegaCD,
+		SegaCDMode:        SegaCDModeDualCPU,
+		SegaCDMainPackage: "./view",
+	}); err == nil || !strings.Contains(err.Error(), "sub_package") {
+		t.Fatalf("expected missing sub_package error, got %v", err)
+	}
+
+	if _, err := Build(BuildConfig{
+		Target:            TargetSegaCD,
+		SegaCDMainPackage: "./view",
+	}, "."); err == nil || !strings.Contains(err.Error(), SegaCDModeDualCPU) {
+		t.Fatalf("expected SegaCDMainPackage without dual-cpu mode error, got %v", err)
+	}
+
+	if _, err := Build(BuildConfig{
+		Target:            TargetSegaCD,
+		SegaCDMode:        SegaCDModeDualCPU,
+		SegaCDMainPackage: "./view",
+		SegaCDSubPackage:  "./sim",
+		SegaCDSubRaw:      true,
+	}); err == nil || !strings.Contains(err.Error(), "SegaCDSubRaw") {
+		t.Fatalf("expected SegaCDSubRaw error in dual-cpu mode, got %v", err)
+	}
+}
+
+func writeDualCPUTestProject(t *testing.T, root, wordRAMMode, simExtraState string) string {
+	t.Helper()
+	goModeExpr := "segacd.Mode1M"
+	manifestWordRAMLine := ""
+	if wordRAMMode == SegaCDWordRAM2M {
+		goModeExpr = "segacd.Mode2M"
+		manifestWordRAMLine = "word_ram = \"2m\"\n"
+	}
+
+	dir := writeTestModule(t, root, map[string]string{
+		"chibiten.toml": `title = "DUAL CPU SAMPLE"
+target = "segacd"
+region = "us"
+
+[segacd]
+mode = "dual-cpu"
+` + manifestWordRAMLine + `main_package = "./view"
+sub_package = "./sim"
+data_dir = "data"
+`,
+		"shared/frame.go": `package shared
+
+// FrameState is the flat cross-CPU snapshot exchanged via Word RAM.
+type FrameState struct {
+	Tick    uint16
+	PlayerX int16
+	PlayerY int16
+	Buttons uint16
+	Score   uint32
+}
+`,
+		"view/main.go": `//go:build chibiten_md && chibiten_scd && chibiten_scd_dual_main
+
+package main
+
+import (
+	"compilertest/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type viewApp struct {
+	lastTick uint16
+}
+
+func (v *viewApp) Init(ctx *segacd.MainContext) error {
+	ctx.Screen.SetBackdrop(0, 0)
+	return nil
+}
+
+func (v *viewApp) Draw(ctx *segacd.MainContext, f *shared.FrameState) {
+	v.lastTick = f.Tick
+	ctx.Screen.SetScroll(0, f.PlayerX, f.PlayerY)
+	_ = ctx.TileStage()
+	_ = ctx.MirroredCSB()
+	_, _ = ctx.AudioCue()
+}
+
+var app viewApp
+
+func main() {
+	_ = segacd.RunMain(&app, segacd.Config{
+		Mode: ` + goModeExpr + `,
+		Plan: segacd.MemoryPlan{
+			TileStageBytes:   4096,
+			MirroredCSBBytes: 8192,
+		},
+	})
+}
+`,
+		"sim/main.go": `//go:build chibiten_scd_sub && chibiten_scd_dual_sub
+
+package main
+
+import (
+	"compilertest/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+` + simExtraState + `
+
+type simApp struct {
+	tick    uint16
+	playerX int16
+	playerY int16
+}
+
+func (s *simApp) Init(ctx *segacd.SubContext) error {
+	_, _ = ctx.PRGCacheRange()
+	return ctx.WriteMirroredCSBString("CSB_BANK_HEADER")
+}
+
+func (s *simApp) Update(ctx *segacd.SubContext, in segacd.InputSnapshot, out *shared.FrameState) error {
+	s.tick++
+	if in.Pressed(0, segacd.BtnRight) {
+		s.playerX += 2
+	}
+	if in.Pressed(0, segacd.BtnDown) {
+		s.playerY++
+	}
+	_ = ctx.WriteTileStageString(0, "TILES001")
+	out.Tick = s.tick
+	out.PlayerX = s.playerX
+	out.PlayerY = s.playerY
+	out.Buttons = uint16(in.Pad0)
+	out.Score = uint32(s.tick) * 10
+	return nil
+}
+
+var app simApp
+
+func main() {
+	_ = segacd.RunSub(&app, segacd.Config{
+		Mode: ` + goModeExpr + `,
+		Plan: segacd.MemoryPlan{
+			TileStageBytes:   4096,
+			MirroredCSBBytes: 8192,
+		},
+	})
+}
+`,
+	})
+
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "STAGE1.PAK"), []byte("DUAL_STAGE_PACK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestBuildSegaCDDualCPUEndToEnd1MAnd2M(t *testing.T) {
+	root := repoRoot(t)
+
+	for _, tc := range []struct {
+		name        string
+		wordRAMMode string
+		wantWordRAM string
+	}{
+		{name: "default_1m", wordRAMMode: "", wantWordRAM: SegaCDWordRAM1M},
+		{name: "explicit_2m", wordRAMMode: SegaCDWordRAM2M, wantWordRAM: SegaCDWordRAM2M},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeDualCPUTestProject(t, root, tc.wordRAMMode, "")
+			m, err := LoadManifest(dir)
+			if err != nil || m == nil {
+				t.Fatalf("LoadManifest: (%v, %v)", m, err)
+			}
+			if m.SegaCD.Mode != SegaCDModeDualCPU {
+				t.Fatalf("manifest Mode = %q, want %q", m.SegaCD.Mode, SegaCDModeDualCPU)
+			}
+
+			// 1. Verify CheckSegaCDDual with -profile reports both Main WRAM and Sub PRG-RAM.
+			chk, err := CheckSegaCDDual(SegaCDDualCheckConfig{
+				Dir:         dir,
+				WordRAM:     m.SegaCD.WordRAM,
+				MainPackage: m.SegaCD.MainPackage,
+				SubPackage:  m.SegaCD.SubPackage,
+				Profile:     true,
+			})
+			if err != nil {
+				t.Fatalf("CheckSegaCDDual(%s) failed: %v", tc.name, err)
+			}
+			if chk.WordRAM != tc.wantWordRAM {
+				t.Fatalf("WordRAM = %q, want %q", chk.WordRAM, tc.wantWordRAM)
+			}
+			if chk.FrameStateName == "" || chk.FrameStateBytes != 12 {
+				t.Fatalf("FrameState = (%q, %d B), want (FrameState, 12 B)", chk.FrameStateName, chk.FrameStateBytes)
+			}
+			if chk.MainWRAMProfile == nil || chk.SubPRGRAMProfile == nil {
+				t.Fatalf("missing CPU profiles: main=%v sub=%v", chk.MainWRAMProfile, chk.SubPRGRAMProfile)
+			}
+
+			// 2. Build bootable Dual-CPU ISO + CUE (no audio tracks required).
+			outISO := filepath.Join(t.TempDir(), "dual_"+tc.name+".iso")
+			res, err := BuildToFile(BuildConfig{
+				Target:            m.Target,
+				Dir:               dir,
+				Title:             m.Title,
+				SegaCDRegion:      m.Region,
+				SegaCDMode:        m.SegaCD.Mode,
+				SegaCDWordRAM:     m.SegaCD.WordRAM,
+				SegaCDMainPackage: m.SegaCD.MainPackage,
+				SegaCDSubPackage:  m.SegaCD.SubPackage,
+				SegaCDDataDir:     m.SegaCD.DataDir,
+			}, outISO)
+			if err != nil {
+				t.Fatalf("BuildToFile(dual-cpu %s) failed: %v", tc.name, err)
+			}
+			if res.Target != TargetSegaCD || res.SegaCDMode != SegaCDModeDualCPU || res.SegaCDWordRAM != tc.wantWordRAM {
+				t.Fatalf("unexpected BuildResult metadata: target=%q mode=%q wordRAM=%q", res.Target, res.SegaCDMode, res.SegaCDWordRAM)
+			}
+			if res.SegaCDLayout != SegaCDLayoutWRAM || res.WordRAMUsed != 0 {
+				t.Fatalf("expected WRAM Main layout with WordRAMUsed=0, got layout=%q wordRAMUsed=%d", res.SegaCDLayout, res.WordRAMUsed)
+			}
+			if res.MainWRAMProfile == nil || res.SubPRGRAMProfile == nil {
+				t.Fatalf("BuildResult missing dual-CPU profiles")
+			}
+
+			mp := res.MainWRAMProfile
+			sp := res.SubPRGRAMProfile
+			t.Logf("[%s] Main-68K WRAM: .text=%d .rodata=%d .data=%d .bss=%d stack=%d total=%d/%d B (headroom=%d B, MAIN.BIN=%d B)",
+				tc.name, mp.CodeBytes, mp.RodataBytes, mp.DataBytes, mp.BSSBytes, mp.StackBytes, mp.TotalBytes, mp.BudgetBytes, mp.HeadroomBytes, res.MainBinSize)
+			t.Logf("[%s] Sub-68K PRG-RAM: .text=%d .rodata=%d .data=%d .bss=%d stack=%d total=%d/%d B (cache=%d B @ 0x%06X, SUB.BIN=%d B)",
+				tc.name, sp.CodeBytes, sp.RodataBytes, sp.DataBytes, sp.BSSBytes, sp.StackBytes, sp.TotalBytes, sp.BudgetBytes, sp.CacheBytes, sp.CacheBase, res.SubBinSize)
+
+			if mp.TotalBytes > 40*1024 {
+				t.Fatalf("minimal dual-cpu Main-68K WRAM total %d B exceeds 40 KB ceiling", mp.TotalBytes)
+			}
+			if mp.HeadroomBytes <= 0 {
+				t.Fatalf("Main-68K WRAM headroom %d B must be positive", mp.HeadroomBytes)
+			}
+			if sp.TotalBytes >= sp.BudgetBytes || sp.CacheBytes < 300*1024 {
+				t.Fatalf("Sub-68K PRG-RAM budget check failed: total=%d budget=%d cache=%d", sp.TotalBytes, sp.BudgetBytes, sp.CacheBytes)
+			}
+			if res.FrameStateBytes != 12 {
+				t.Fatalf("BuildResult.FrameStateBytes = %d, want 12", res.FrameStateBytes)
+			}
+
+			// 3. Verify ISO-9660 image contains valid header, MAIN.BIN, SUB.BIN, and data dir files.
+			isoBytes, err := os.ReadFile(outISO)
+			if err != nil {
+				t.Fatalf("read ISO: %v", err)
+			}
+			if string(isoBytes[0x00:0x10]) != rom.SegaCDHeaderMagic {
+				t.Fatalf("ISO missing SEGADISCSYSTEM magic: %q", string(isoBytes[0x00:0x10]))
+			}
+			parsed, err := rom.ParseISO9660(isoBytes)
+			if err != nil {
+				t.Fatalf("ParseISO9660: %v", err)
+			}
+			gotMain, err := parsed.ReadFile("MAIN.BIN")
+			if err != nil || len(gotMain) != res.MainBinSize {
+				t.Fatalf("MAIN.BIN = %d B err=%v, want %d B", len(gotMain), err, res.MainBinSize)
+			}
+			gotSub, err := parsed.ReadFile("SUB.BIN")
+			if err != nil || len(gotSub) != res.SubBinSize {
+				t.Fatalf("SUB.BIN = %d B err=%v, want %d B", len(gotSub), err, res.SubBinSize)
+			}
+			gotStage, err := parsed.ReadFile("STAGE1.PAK")
+			if err != nil || string(gotStage) != "DUAL_STAGE_PACK" {
+				t.Fatalf("STAGE1.PAK = %q err=%v", gotStage, err)
+			}
+
+			// 4. Verify CUE sheet has Track 01 only (optional audio_tracks omitted cleanly).
+			cueBytes, err := os.ReadFile(res.CUEPath)
+			if err != nil {
+				t.Fatalf("read CUE: %v", err)
+			}
+			cueStr := string(cueBytes)
+			if !strings.Contains(cueStr, "TRACK 01 MODE1/2048") {
+				t.Fatalf("CUE missing Track 01:\n%s", cueStr)
+			}
+			if strings.Contains(cueStr, "TRACK 02 AUDIO") {
+				t.Fatalf("CUE unexpectedly contains Track 02 audio when audio_tracks omitted:\n%s", cueStr)
+			}
+		})
+	}
+}
+
+func TestBuildSegaCDDualCPUSubPRGRAMExceeds64KBWRAM(t *testing.T) {
+	root := repoRoot(t)
+	// Sub-68K game state > 64 KB (96 KB) must pass cleanly in 512 KB PRG-RAM without
+	// inheriting Mega Drive's 64 KB WRAM limit.
+	extra := `var bigSimTable [96 * 1024]byte
+
+func touchSimTable() {
+	bigSimTable[0] = 1
+	bigSimTable[len(bigSimTable)-1] = 2
+}
+`
+	dir := writeDualCPUTestProject(t, root, "", extra)
+	// Reference touchSimTable from Init so live-var WRAM analysis includes bigSimTable.
+	simPath := filepath.Join(dir, "sim", "main.go")
+	srcBytes, err := os.ReadFile(simPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(srcBytes), "_, _ = ctx.PRGCacheRange()", "_, _ = ctx.PRGCacheRange()\n\ttouchSimTable()", 1)
+	if err := os.WriteFile(simPath, []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Build(BuildConfig{
+		Target:            TargetSegaCD,
+		Dir:               dir,
+		Title:             "SUB BIG PRG",
+		SegaCDMode:        SegaCDModeDualCPU,
+		SegaCDMainPackage: "./view",
+		SegaCDSubPackage:  "./sim",
+	})
+	if err != nil {
+		t.Fatalf("Dual-CPU build with 96 KB Sub PRG-RAM state failed: %v", err)
+	}
+	if res.SubPRGRAMProfile == nil || res.SubPRGRAMProfile.BSSBytes < 96*1024 {
+		t.Fatalf("expected Sub PRG-RAM .bss >= 96 KB, got %+v", res.SubPRGRAMProfile)
+	}
+	if res.SubPRGRAMProfile.CacheBytes < 300*1024 {
+		t.Fatalf("expected >= 300 KB remaining Sub PRG-RAM cache headroom, got %d B", res.SubPRGRAMProfile.CacheBytes)
+	}
+}
+
+func TestSegaCDDualCPUInvalidAndMismatchedFrameStateFailFast(t *testing.T) {
+	root := repoRoot(t)
+
+	// 1. Invalid FrameState containing a string field must fail fast.
+	badDir := writeDualCPUTestProject(t, root, "", "")
+	badFrame := `package shared
+
+type FrameState struct {
+	Tick uint16
+	Name string
+}
+`
+	if err := os.WriteFile(filepath.Join(badDir, "shared", "frame.go"), []byte(badFrame), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckSegaCDDual(SegaCDDualCheckConfig{
+		Dir:         badDir,
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+	}); err == nil {
+		t.Fatal("expected invalid FrameState (string field) to fail fast")
+	}
+
+	// 2. Divergent FrameState definitions across Main-68K and Sub-68K must fail fast.
+	mismatchDir := writeDualCPUTestProject(t, root, "", "")
+	if err := os.WriteFile(filepath.Join(mismatchDir, "shared", "frame_main.go"), []byte(`//go:build chibiten_scd_dual_main
+
+package shared
+
+type FrameState struct {
+	Tick    uint16
+	PlayerX int16
+	PlayerY int16
+	Buttons uint16
+	Score   uint32
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mismatchDir, "shared", "frame_sub.go"), []byte(`//go:build chibiten_scd_dual_sub
+
+package shared
+
+type FrameState struct {
+	Tick    uint16
+	PlayerX int16
+	PlayerY int16
+	Buttons uint16
+	Score   uint32
+	Extra   uint16
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(mismatchDir, "shared", "frame.go")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := CheckSegaCDDual(SegaCDDualCheckConfig{
+		Dir:         mismatchDir,
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+	})
+	if err == nil || !strings.Contains(err.Error(), "layout mismatch") {
+		t.Fatalf("expected cross-CPU FrameState layout mismatch error, got %v", err)
+	}
+}
+
 func makeTestPCM16StereoWAV(frames int) []byte {
 	dataSize := uint32(frames * 4)
 	buf := make([]byte, 44+dataSize)

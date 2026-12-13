@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package audio
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -115,13 +116,13 @@ func startDesktopTrackPlayerLocked(track uint16, loop bool) error {
 	if cdda := ebitenhost.ActiveCDDAPlayer(); cdda != nil {
 		raw, err := loadDesktopTrackWAVLocked(track)
 		if err != nil {
-			return ErrTrackFailed
+			return fmt.Errorf("%w: %v", ErrTrackFailed, err)
 		}
 		if len(raw) == 0 {
 			return nil
 		}
 		if err := cdda.PlayWAV(raw, loop); err != nil {
-			return ErrTrackFailed
+			return fmt.Errorf("%w: %v", ErrTrackFailed, err)
 		}
 		return nil
 	}
@@ -133,7 +134,7 @@ func startDesktopTrackPlayerLocked(track uint16, loop bool) error {
 	}
 	raw, err := loadDesktopTrackWAVLocked(track)
 	if err != nil {
-		return ErrTrackFailed
+		return fmt.Errorf("%w: %v", ErrTrackFailed, err)
 	}
 	if len(raw) == 0 {
 		return nil
@@ -141,7 +142,7 @@ func startDesktopTrackPlayerLocked(track uint16, loop bool) error {
 
 	stream, err := wav.DecodeWithSampleRate(ctx.SampleRate(), bytes.NewReader(raw))
 	if err != nil {
-		return ErrTrackFailed
+		return fmt.Errorf("%w: %v", ErrTrackFailed, err)
 	}
 
 	var src io.Reader = stream
@@ -154,7 +155,7 @@ func startDesktopTrackPlayerLocked(track uint16, loop bool) error {
 
 	player, err := ctx.NewPlayer(src)
 	if err != nil {
-		return ErrTrackFailed
+		return fmt.Errorf("%w: %v", ErrTrackFailed, err)
 	}
 	player.Play()
 	desktopTrackPlayer = player
@@ -168,6 +169,9 @@ func platformPlayTrack(track uint16, loop bool) error {
 		return ErrInvalidTrack
 	}
 	if err := startDesktopTrackPlayerLocked(track, loop); err != nil {
+		desktopTrackCur = 0
+		desktopTrackLoop = false
+		desktopTrackState = TrackStopped
 		return err
 	}
 	desktopTrackCur = track

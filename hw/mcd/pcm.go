@@ -59,6 +59,9 @@ func UploadPCM(pcmDestAddr uint16, wordRAMOffset uint32, src []byte) error {
 // PlayPCM configures and triggers one RF5C164 PCM channel (0..7) via Sub-CPU IPC.
 func PlayPCM(ch PCMChannel) error { return halmcd.PlayPCM(ch) }
 
+// PlayPCMAsync triggers one RF5C164 PCM channel (0..7) via the zero-wait async doorbell mailbox.
+func PlayPCMAsync(ch PCMChannel) error { return halmcd.PlayPCMAsync(ch) }
+
 // StopPCM stops RF5C164 PCM channels matching channelMask (bit i = 1 stops ch i).
 func StopPCM(channelMask uint8) error { return halmcd.StopPCM(channelMask) }
 

@@ -265,4 +265,21 @@ func TestDesktopPCMBridgeUploadPlayStop(t *testing.T) {
 	if maxL != 0 || maxR != 0 {
 		t.Fatalf("expected silence after one-shot hit 0xFF stop pad, got L=%d R=%d", maxL, maxR)
 	}
+
+	// PlayPCMAsync must match PlayPCM on desktop RF5C164Synth.
+	if err := PlayPCMAsync(PCMChannel{
+		Channel:  3,
+		Env:      0xFF,
+		Pan:      PackPCMPan(0x0F, 0x0F),
+		FreqStep: CalcPCMFreqStep(PCMSampleRateHz),
+		LoopAddr: 0x0140,
+		StartMSB: 0x01,
+	}); err != nil {
+		t.Fatalf("PlayPCMAsync: %v", err)
+	}
+	mixer.RenderPCM16(frame)
+	maxL, maxR = peakStereoAbs(frame)
+	if maxL == 0 || maxR == 0 {
+		t.Fatalf("expected stereo audio from PlayPCMAsync, got L=%d R=%d", maxL, maxR)
+	}
 }

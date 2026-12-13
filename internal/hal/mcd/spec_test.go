@@ -42,14 +42,28 @@ func TestMCDConstants(t *testing.T) {
 		t.Fatalf("PCM Wave RAM bank geometry mismatch")
 	}
 	if CmdPing != 0x0001 || CmdCDPlay != 0x0010 || CmdReadSectors != 0x0020 ||
-		CmdFindFile != 0x0021 || CmdBURAMRead != 0x0030 || CmdPCMUpload != 0x0040 || CmdASICRender != 0x0050 {
+		CmdFindFile != 0x0021 || CmdStreamPRGStart != 0x0022 || CmdStreamPRGPoll != 0x0023 ||
+		CmdCopyPRGToWordRAM != 0x0024 || CmdBURAMRead != 0x0030 || CmdPCMUpload != 0x0040 || CmdASICRender != 0x0050 {
 		t.Fatalf("unexpected canonical IPC command IDs")
+	}
+	if IPCSeqMax != 0x7F || IPCAsyncSeqMin != 0x80 {
+		t.Fatalf("unexpected IPC seq bounds: max=0x%02X asyncMin=0x%02X", IPCSeqMax, IPCAsyncSeqMin)
+	}
+	if PRGStreamBase != 0x010000 || PRGStreamEnd != 0x080000 {
+		t.Fatalf("unexpected PRG stream bounds: base=0x%X end=0x%X", PRGStreamBase, PRGStreamEnd)
+	}
+	if StreamIdle != 0 || StreamActive != 1 || StreamDone != 2 {
+		t.Fatalf("unexpected StreamStatus enum values")
 	}
 	if IPCStatusOK != 0x0000 || IPCStatusNotFound != 0x0002 {
 		t.Fatalf("unexpected IPC status codes: OK=0x%04X NotFound=0x%04X", IPCStatusOK, IPCStatusNotFound)
 	}
 	if WordRAMTrampolineSeqAddr != 0x00FF0004 || WordRAMTrampolineAddr != 0x00FF0014 {
 		t.Fatalf("unexpected WRAM trampoline addresses: seq=0x%08X entry=0x%08X", WordRAMTrampolineSeqAddr, WordRAMTrampolineAddr)
+	}
+	if ASIC2MWordRAMBase != 0x28000 || ASIC2MWindowSize != 0x08000 ||
+		ASICStampMapRelOff != 0x04000 || ASICTraceRelOff != 0x04800 || ASICImgRelOff != 0x05000 {
+		t.Fatalf("unexpected ASIC 2M Word RAM constants")
 	}
 }
 
@@ -60,6 +74,7 @@ func TestMCDHostFailFast(t *testing.T) {
 	}{
 		{"InitGateArray", InitGateArray(GateArrayControl{})},
 		{"RequestWordRAMSub", RequestWordRAMSub()},
+		{"HandWordRAMToSubAsync", HandWordRAMToSubAsync()},
 		{"WaitWordRAMMain", WaitWordRAMMain()},
 		{"SetWordRAMMode", SetWordRAMMode(WordRAM2M)},
 		{"SwapWordRAM", SwapWordRAM()},
@@ -67,12 +82,18 @@ func TestMCDHostFailFast(t *testing.T) {
 		{"StopCDDA", StopCDDA()},
 		{"PauseCDDA", PauseCDDA(true)},
 		{"ReadCDSector", ReadCDSector(CDSectorRequest{Count: 1}, nil)},
+		{"StartStreamPRG", StartStreamPRG(20, 1, PRGStreamBase)},
+		{"CopyPRGToWordRAM", CopyPRGToWordRAM(PRGStreamBase, 0, 2048)},
 		{"ReadBURAM", ReadBURAM(0, 16, 0, make([]byte, 16))},
 		{"WriteBURAM", WriteBURAM(0, 0, []byte{1, 2})},
 		{"UploadPCM", UploadPCM(0, 0, []byte{0x80})},
 		{"PlayPCM", PlayPCM(PCMChannel{Channel: 0})},
+		{"PlayPCMAsync", PlayPCMAsync(PCMChannel{Channel: 0})},
 		{"StopPCM", StopPCM(0xFF)},
 		{"RunASIC", RunASIC(ASICParams{HDotSize: 256, VDotSize: 224})},
+		{"RunASICPerspective2M", RunASICPerspective2M(ASIC2MWordRAMBase, 128, 128, 48, 0, 64, 64)},
+		{"RunASICAffine2M", RunASICAffine2M(ASIC2MWordRAMBase, 128, 128, 0x0100, 0x0100, 0, 64, 64, false)},
+		{"KickASICAsync", KickASICAsync(0x8001, 1, 2)},
 		{"SubSetLEDs", SubSetLEDs(true, false)},
 		{"SubReturnWordRAM", SubReturnWordRAM()},
 		{"SubSetWordRAMMode", SubSetWordRAMMode(WordRAM2M)},
@@ -99,6 +120,12 @@ func TestMCDHostFailFast(t *testing.T) {
 	}
 	if _, err := FindISOFile("MAIN.BIN"); !errors.Is(err, ErrHardwareRequired) {
 		t.Errorf("FindISOFile got %v, want ErrHardwareRequired", err)
+	}
+	if _, _, err := PollStreamPRG(); !errors.Is(err, ErrHardwareRequired) {
+		t.Errorf("PollStreamPRG got %v, want ErrHardwareRequired", err)
+	}
+	if IsWordRAMMainReady() {
+		t.Errorf("IsWordRAMMainReady() = true on host, want false")
 	}
 }
 
@@ -162,5 +189,17 @@ func TestMCDPureGoHelpers(t *testing.T) {
 	}
 	if a := WordRAM2MAddrSub(0x1234); a != 0x081234 {
 		t.Fatalf("WordRAM2MAddrSub = 0x%X, want 0x081234", a)
+	}
+	if got := EncodeASIC2MCmd7(0, true); got != 0x0000 {
+		t.Fatalf("EncodeASIC2MCmd7(0, true) = 0x%04X, want 0x0000", got)
+	}
+	if got := EncodeASIC2MCmd7(0, false); got != 0x8000 {
+		t.Fatalf("EncodeASIC2MCmd7(0, false) = 0x%04X, want 0x8000", got)
+	}
+	if got := EncodeASIC2MCmd7(ASIC2MWordRAMBase, true); got != 0x0280 {
+		t.Fatalf("EncodeASIC2MCmd7(0x28000, true) = 0x%04X, want 0x0280", got)
+	}
+	if got := EncodeASIC2MCmd7(ASIC2MWordRAMBase, false); got != 0x8280 {
+		t.Fatalf("EncodeASIC2MCmd7(0x28000, false) = 0x%04X, want 0x8280", got)
 	}
 }

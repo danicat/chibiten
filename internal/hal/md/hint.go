@@ -68,9 +68,11 @@ func EnableHInt(everyNLines uint8) {
 	VDPRegWrite(0, VDPReg0Default|VDPReg0HIntEnable)
 }
 
-// DisableHInt clears the Level 4 H-Interrupt enable bit in VDP Register 0.
+// DisableHInt clears the Level 4 H-Interrupt enable bit in VDP Register 0
+// and parks the H-Int scanline counter at 0xFF so it cannot underflow during active display.
 func DisableHInt() {
 	VDPRegWrite(0, VDPReg0Default)
+	VDPRegWrite(10, 0xFF)
 }
 
 // ClearHBlankSplits clears all staged HBlank split entries and palettes without performing VDP MMIO.
@@ -241,6 +243,9 @@ func ArmHBlankFrame() {
 // HBlankISR services a Level 4 H-Interrupt by executing splits/callbacks scheduled for the
 // current scanline and programming VDP Reg 10 for the delta to the next event (or disabling HInt).
 func HBlankISR() {
+	if (reg.Read16(VDPControl) & VDPStatusVBlank) != 0 {
+		return
+	}
 	if hintLine == 0 {
 		DisableHInt()
 		return

@@ -12,16 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package audio_test
 
 import (
 	"encoding/binary"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/danicat/chibiten/audio"
+	"github.com/danicat/chibiten/internal/compiler"
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
 )
 
@@ -176,5 +179,143 @@ func TestDesktopTrackFadeAndSingleLaserPolicy(t *testing.T) {
 	audio.NotifyDiscAccess()
 	if !audio.IsTrackPlaying() || audio.CurrentTrack() != 4 || !mixer.CDDA().IsPlaying() {
 		t.Fatalf("expected CHIBITEN_UNRESTRICTED=1 to bypass single-laser CD-DA stop")
+	}
+}
+
+func TestDesktopTrackEdgeCasesAndFadeClamp(t *testing.T) {
+	audio.ResetTracks()
+	t.Cleanup(audio.ResetTracks)
+
+	psg := ebitenhost.NewPSGSynth(44100)
+	ym := ebitenhost.NewYM2612Synth(44100)
+	mixer := ebitenhost.NewAudioMixer(psg, ym)
+	ebitenhost.SetActiveAudioMixer(mixer)
+	t.Cleanup(func() { ebitenhost.SetActiveAudioMixer(nil) })
+
+	// Pause and Resume when stopped must be clean no-ops.
+	if err := audio.PauseTrack(); err != nil || audio.GetTrackState() != audio.TrackStopped {
+		t.Fatalf("PauseTrack while stopped: err=%v state=%d", err, audio.GetTrackState())
+	}
+	if err := audio.ResumeTrack(); err != nil || audio.GetTrackState() != audio.TrackStopped {
+		t.Fatalf("ResumeTrack while stopped: err=%v state=%d", err, audio.GetTrackState())
+	}
+
+	audio.RegisterTrackWAV(5, makeConstantStereoWAV(44100, 1024, 12000))
+	if err := audio.PlayTrack(5, false); err != nil {
+		t.Fatalf("PlayTrack(5, false): %v", err)
+	}
+	// Fade level above 0x0400 clamps cleanly to 0x0400 (1.0).
+	if err := audio.FadeTrack(0xFFFF, 0); err != nil {
+		t.Fatalf("FadeTrack(0xFFFF, 0): %v", err)
+	}
+	if got := mixer.CDDA().Volume(); got != 1.0 {
+		t.Fatalf("clamped CDDA volume = %f, want 1.0", got)
+	}
+	if err := audio.FadeTrack(0, 0); err != nil {
+		t.Fatalf("FadeTrack(0, 0): %v", err)
+	}
+	if got := mixer.CDDA().Volume(); got != 0.0 {
+		t.Fatalf("muted CDDA volume = %f, want 0.0", got)
+	}
+	if err := audio.StopTrack(); err != nil {
+		t.Fatalf("StopTrack: %v", err)
+	}
+}
+
+func TestDesktopTrackPlayFailureResetsStateAndWrapsError(t *testing.T) {
+	audio.ResetTracks()
+	t.Cleanup(audio.ResetTracks)
+
+	psg := ebitenhost.NewPSGSynth(44100)
+	ym := ebitenhost.NewYM2612Synth(44100)
+	mixer := ebitenhost.NewAudioMixer(psg, ym)
+	ebitenhost.SetActiveAudioMixer(mixer)
+	t.Cleanup(func() { ebitenhost.SetActiveAudioMixer(nil) })
+
+	// Start a valid looping track first.
+	audio.RegisterTrackWAV(4, makeConstantStereoWAV(44100, 1024, 12000))
+	if err := audio.PlayTrack(4, true); err != nil {
+		t.Fatalf("PlayTrack(4, true): %v", err)
+	}
+
+	// Playing an invalid WAV stops the old player, resets state, and wraps ErrTrackFailed.
+	audio.RegisterTrackWAV(5, []byte("NOT_A_VALID_WAV"))
+	err := audio.PlayTrack(5, false)
+	if !errors.Is(err, audio.ErrTrackFailed) {
+		t.Fatalf("PlayTrack(5) err = %v, want errors.Is(ErrTrackFailed)", err)
+	}
+	if err.Error() == audio.ErrTrackFailed.Error() {
+		t.Fatalf("expected PlayTrack(5) error to wrap underlying decode cause, got bare %q", err.Error())
+	}
+	if audio.CurrentTrack() != 0 || audio.IsTrackLooping() || audio.GetTrackState() != audio.TrackStopped {
+		t.Fatalf("expected stopped state after failed PlayTrack, got cur=%d loop=%v state=%d",
+			audio.CurrentTrack(), audio.IsTrackLooping(), audio.GetTrackState())
+	}
+
+	// Playing a missing registered file also resets state and wraps ErrTrackFailed.
+	if err := audio.PlayTrack(4, true); err != nil {
+		t.Fatalf("PlayTrack(4, true) restart: %v", err)
+	}
+	audio.RegisterTrackFile(6, filepath.Join(t.TempDir(), "does_not_exist.wav"))
+	err = audio.PlayTrack(6, true)
+	if !errors.Is(err, audio.ErrTrackFailed) {
+		t.Fatalf("PlayTrack(6) err = %v, want errors.Is(ErrTrackFailed)", err)
+	}
+	if err.Error() == audio.ErrTrackFailed.Error() {
+		t.Fatalf("expected PlayTrack(6) error to wrap underlying I/O cause, got bare %q", err.Error())
+	}
+	if audio.CurrentTrack() != 0 || audio.IsTrackLooping() || audio.GetTrackState() != audio.TrackStopped {
+		t.Fatalf("expected stopped state after missing-file PlayTrack, got cur=%d loop=%v state=%d",
+			audio.CurrentTrack(), audio.IsTrackLooping(), audio.GetTrackState())
+	}
+}
+
+func TestSub68KCompileTrackDriver(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Dir(wd)
+	modDir := t.TempDir()
+	goMod := "module subtrackcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + repoRoot + "\n"
+	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := "//go:build chibiten_md && chibiten_scd\n\npackage main\n\nfunc main() {}\n"
+	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(modDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	subSrc := `//go:build chibiten_scd_sub
+
+package main
+
+import "github.com/danicat/chibiten/audio"
+
+func main() {
+	_ = audio.PlayTrack(2, true)
+	_ = audio.PauseTrack()
+	_ = audio.ResumeTrack()
+	_ = audio.FadeTrack(0x0200, 16)
+	_ = audio.CurrentTrack()
+	_ = audio.IsTrackPlaying()
+	_ = audio.IsTrackLooping()
+	audio.NotifyDiscAccess()
+	_ = audio.StopTrack()
+}
+`
+	if err := os.WriteFile(filepath.Join(subDir, "main.go"), []byte(subSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compiler.Build(compiler.BuildConfig{
+		Target:           compiler.TargetSegaCD,
+		Dir:              modDir,
+		Title:            "SUB TRACK CHECK",
+		SegaCDSubPackage: "./sub",
+	}, "."); err != nil {
+		t.Fatalf("Sub-68K compile audio track driver failed:\n%v", err)
 	}
 }

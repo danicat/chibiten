@@ -890,15 +890,18 @@ func main() {
 	unit := prog.Units[0]
 	validateUnit(t, unit)
 
-	useFn := findFunc(unit, ".useStrings")
-	if useFn == nil {
-		t.Fatal("missing useStrings function")
+	// useStrings has a single call site in main, so it may be inlined into main.
+	// Verify the lowered code is still present and zero calls to reg.StringDataAddr remain.
+	mainFn := findFunc(unit, ".main")
+	if mainFn == nil {
+		t.Fatal("missing main function")
 	}
-	// Verify zero calls to reg.StringDataAddr remain.
-	for _, b := range useFn.Blocks {
-		for _, v := range b.Instrs {
-			if v.Op == OpCall && strings.Contains(v.AuxSymbol, "StringDataAddr") {
-				t.Fatalf("expected reg.StringDataAddr to be lowered as intrinsic, found OpCall %s", v.AuxSymbol)
+	for _, fn := range unit.Funcs {
+		for _, b := range fn.Blocks {
+			for _, v := range b.Instrs {
+				if v.Op == OpCall && strings.Contains(v.AuxSymbol, "StringDataAddr") {
+					t.Fatalf("expected reg.StringDataAddr to be lowered as intrinsic, found OpCall %s in %s", v.AuxSymbol, fn.Name)
+				}
 			}
 		}
 	}
@@ -1510,10 +1513,11 @@ func makeMediumHelper(name string, ops int) *Func {
 }
 
 func TestCallSiteAwareInlining(t *testing.T) {
-	tiny := makeMediumHelper("tinyHelper", 4)      // hotCost <= 12 -> always inline
-	singleBig := makeMediumHelper("singleBig", 36) // callCount == 1, hotCost <= 56 -> inline
-	rareMed := makeMediumHelper("rareMed", 18)     // callCount == 2 <= 3, hotCost <= 28 -> inline
-	hotMed := makeMediumHelper("hotMed", 18)       // callCount == 4 > 3, hotCost > 12 -> keep call
+	tiny := makeMediumHelper("tinyHelper", 4)        // hotCost <= 16 -> always inline
+	singleBig := makeMediumHelper("singleBig", 68)   // callCount == 1, hotCost <= 80 -> inline
+	singleHuge := makeMediumHelper("singleHuge", 84) // callCount == 1, hotCost > 80 -> keep call
+	rareMed := makeMediumHelper("rareMed", 18)       // callCount == 2 <= 3, hotCost <= 36 -> inline
+	hotMed := makeMediumHelper("hotMed", 18)         // callCount == 4 > 3, hotCost > 16 -> keep call
 
 	mainFn := &Func{
 		Name:    "main.main",
@@ -1532,6 +1536,11 @@ func TestCallSiteAwareInlining(t *testing.T) {
 		c.AuxSymbol = singleBig.Name
 		acc = b.NewValue(OpAdd, I32Type, acc, c)
 	}
+	{
+		c := b.NewValue(OpCall, I32Type, acc)
+		c.AuxSymbol = singleHuge.Name
+		acc = b.NewValue(OpAdd, I32Type, acc, c)
+	}
 	for i := 0; i < 2; i++ {
 		c := b.NewValue(OpCall, I32Type, acc)
 		c.AuxSymbol = rareMed.Name
@@ -1548,7 +1557,7 @@ func TestCallSiteAwareInlining(t *testing.T) {
 		Name:  "main68k",
 		Arch:  ArchM68k,
 		Entry: mainFn,
-		Funcs: []*Func{mainFn, tiny, singleBig, rareMed, hotMed},
+		Funcs: []*Func{mainFn, tiny, singleBig, singleHuge, rareMed, hotMed},
 	}
 	if err := OptimizeUnit(unit); err != nil {
 		t.Fatalf("OptimizeUnit failed: %v", err)
@@ -1561,14 +1570,17 @@ func TestCallSiteAwareInlining(t *testing.T) {
 	if findFunc(unit, singleBig.Name) != nil {
 		t.Fatalf("expected single-call-site %s to be inlined and eliminated", singleBig.Name)
 	}
+	if findFunc(unit, singleHuge.Name) == nil {
+		t.Fatalf("expected oversized single-call-site %s (hotCost > 80) to remain outlined", singleHuge.Name)
+	}
 	if findFunc(unit, rareMed.Name) != nil {
 		t.Fatalf("expected rarely-called medium %s to be inlined and eliminated", rareMed.Name)
 	}
 	if findFunc(unit, hotMed.Name) == nil {
 		t.Fatalf("expected multi-site medium %s (callCount=4) to remain outlined", hotMed.Name)
 	}
-	if got := countOp(mainFn, OpCall); got != 4 {
-		t.Fatalf("expected exactly 4 remaining OpCall to %s in main.main, got %d", hotMed.Name, got)
+	if got := countOp(mainFn, OpCall); got != 5 {
+		t.Fatalf("expected exactly 5 remaining OpCall (4x %s + 1x %s) in main.main, got %d", hotMed.Name, singleHuge.Name, got)
 	}
 }
 

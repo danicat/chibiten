@@ -66,16 +66,77 @@ func biosReadBURAMDir(dst []byte) bool {
 	return sram.Read(0, dst) == nil
 }
 
-func biosWriteBURAMDir(src []byte) {
-	_ = sram.Write(0, src)
+func biosSeedDesktopBURAM(m *buramManager) bool {
+	for i := 0; i < len(m.dirBuf); i++ {
+		if m.dirBuf[i] != 0 {
+			return false
+		}
+	}
+	m.resetEmpty()
+	m.entries[0] = buramSaveEntry{
+		name:   [saveNameLen]byte{'C', 'H', 'I', 'B', 'I', 'T', 'E', 'N', 'S', 'H', 'I'},
+		blocks: 18,
+		start:  0,
+	}
+	m.entries[1] = buramSaveEntry{
+		name:   [saveNameLen]byte{'C', 'D', 'D', 'E', 'M', 'O', '_', 'S', 'A', 'V', 'E'},
+		blocks: 6,
+		start:  18,
+	}
+	m.entryCount = 2
+	m.usedBlocks = 24
+	m.freeBlocks = buramTotalBlocks - 24
+	persistDesktopBURAM(m)
+	return true
+}
+
+func persistDesktopBURAM(m *buramManager) {
+	for i := 0; i < len(m.dirBuf); i++ {
+		m.dirBuf[i] = 0
+	}
+	m.dirBuf[0] = 'C'
+	m.dirBuf[1] = 'B'
+	m.dirBuf[2] = 'U'
+	m.dirBuf[3] = 'R'
+	m.dirBuf[4] = 1
+	m.dirBuf[5] = m.entryCount
+
+	for i := uint8(0); i < m.entryCount && int(i) < maxSaveEntries; i++ {
+		off := buramDirHeader + int(i)*saveEntryBytes
+		e := m.entries[i]
+		for j := 0; j < saveNameLen; j++ {
+			m.dirBuf[off+j] = e.name[j]
+		}
+		m.dirBuf[off+saveNameLen] = 1
+		m.dirBuf[off+12] = byte(e.blocks >> 8)
+		m.dirBuf[off+13] = byte(e.blocks)
+		m.dirBuf[off+14] = byte(e.start >> 8)
+		m.dirBuf[off+15] = byte(e.start)
+	}
+
+	_ = sram.Write(0, m.dirBuf[:])
 	_ = sram.Commit()
 }
 
-func biosDeleteBURAM(name [11]byte) bool {
-	_ = name
-	return false
+func biosDeleteBURAMEntry(m *buramManager, idx uint8) bool {
+	for i := idx; i+1 < m.entryCount; i++ {
+		m.entries[i] = m.entries[i+1]
+	}
+	m.entries[m.entryCount-1] = buramSaveEntry{}
+	m.entryCount--
+
+	var used uint16
+	for i := uint8(0); i < m.entryCount; i++ {
+		used += m.entries[i].blocks
+	}
+	m.usedBlocks = used
+	m.freeBlocks = buramTotalBlocks - used
+	persistDesktopBURAM(m)
+	return true
 }
 
-func biosFormatBURAM() bool {
-	return sram.Clear() == nil
+func biosFormatBURAMAll(m *buramManager) {
+	_ = sram.Clear()
+	m.resetEmpty()
+	persistDesktopBURAM(m)
 }

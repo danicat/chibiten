@@ -205,25 +205,25 @@ func collectTransitivePkgs(allPkgs []*packages.Package, rootTypesPkg *types.Pack
 
 func lowerSingleUnit(arch Arch, unitName string, pkgs []*packages.Package, ebitenrtPkg *packages.Package, cfg LowerConfig, entryOverride *types.Func) (*CPUUnit, []*z80LaunchSpec, error) {
 	l := &lowerer{
-		arch:                   arch,
-		pkgs:                   pkgs,
-		ebitenrtPkg:            ebitenrtPkg,
-		directiveBake:          cfg.DirectiveBake,
-		pkgByTypes:             make(map[*types.Package]*packages.Package),
-		typeCache:              make(map[types.Type]*Type),
-		implMap:                make(map[*types.Interface]types.Type),
-		errorType:              types.Universe.Lookup("error").Type(),
-		errorIDs:               make(map[string]int32),
-		writtenVars:            make(map[*types.Var]bool),
-		paramReadOnlyMemo:      make(map[paramReadOnlyKey]bool),
-		paramReadOnlyVisiting:  make(map[paramReadOnlyKey]bool),
-		globals:                make(map[*types.Var]*Global),
-		embedPayloads:          make(map[*types.Var]embedPayload),
-		roStrings:              make(map[string]*Global),
-		z80LaunchByFn:          make(map[*types.Func]*z80LaunchSpec),
-		foldedInitLoops:        make(map[ast.Node]bool),
-		funcs:                  make(map[*types.Func]*Func),
-		funcDecls:              make(map[*types.Func]funcAST),
+		arch:                  arch,
+		pkgs:                  pkgs,
+		ebitenrtPkg:           ebitenrtPkg,
+		directiveBake:         cfg.DirectiveBake,
+		pkgByTypes:            make(map[*types.Package]*packages.Package),
+		typeCache:             make(map[types.Type]*Type),
+		implMap:               make(map[*types.Interface]types.Type),
+		errorType:             types.Universe.Lookup("error").Type(),
+		errorIDs:              make(map[string]int32),
+		writtenVars:           make(map[*types.Var]bool),
+		paramReadOnlyMemo:     make(map[paramReadOnlyKey]bool),
+		paramReadOnlyVisiting: make(map[paramReadOnlyKey]bool),
+		globals:               make(map[*types.Var]*Global),
+		embedPayloads:         make(map[*types.Var]embedPayload),
+		roStrings:             make(map[string]*Global),
+		z80LaunchByFn:         make(map[*types.Func]*z80LaunchSpec),
+		foldedInitLoops:       make(map[ast.Node]bool),
+		funcs:                 make(map[*types.Func]*Func),
+		funcDecls:             make(map[*types.Func]funcAST),
 		unit: &CPUUnit{
 			Name: unitName,
 			Arch: arch,
@@ -348,17 +348,17 @@ type lowerer struct {
 	errorIDs         map[string]int32
 	nextErrID        int32
 
-	writtenVars            map[*types.Var]bool
-	paramReadOnlyMemo      map[paramReadOnlyKey]bool
-	paramReadOnlyVisiting  map[paramReadOnlyKey]bool
-	ro                     *analysis.ROAnalyzer
-	globals                map[*types.Var]*Global
-	embedPayloads          map[*types.Var]embedPayload
-	roStrings              map[string]*Global
-	roCounter              int
-	litCounter             int
-	z80Launches            []*z80LaunchSpec
-	z80LaunchByFn          map[*types.Func]*z80LaunchSpec
+	writtenVars           map[*types.Var]bool
+	paramReadOnlyMemo     map[paramReadOnlyKey]bool
+	paramReadOnlyVisiting map[paramReadOnlyKey]bool
+	ro                    *analysis.ROAnalyzer
+	globals               map[*types.Var]*Global
+	embedPayloads         map[*types.Var]embedPayload
+	roStrings             map[string]*Global
+	roCounter             int
+	litCounter            int
+	z80Launches           []*z80LaunchSpec
+	z80LaunchByFn         map[*types.Func]*z80LaunchSpec
 
 	funcs     map[*types.Func]*Func
 	funcDecls map[*types.Func]funcAST
@@ -438,13 +438,19 @@ func isIntrinsicFuncDecl(pkgPath, name string) bool {
 		switch name {
 		case "Read8", "Write8", "Read16", "Write16", "Read32", "Write32",
 			"Nop", "DisableInterrupts", "EnableInterrupts", "WaitVBlank",
-			"StringDataAddr", "EmitM68k", "Asm":
+			"StringDataAddr", "BytesDataAddr", "MakeString", "EmitM68k", "Asm":
 			return true
 		}
 	}
 	if isPkgSuffix(pkgPath, "/compress") {
 		switch name {
 		case "ZX0Unpack", "ZX0UnpackString", "UFTCUnpack", "UFTCUnpackString":
+			return true
+		}
+	}
+	if isPkgSuffix(pkgPath, "/segacd") {
+		switch name {
+		case "Run", "RunMain", "RunSub":
 			return true
 		}
 	}
@@ -578,6 +584,10 @@ func (l *lowerer) collectInterfaceImpls() error {
 					}
 				case *ast.CallExpr:
 					if fn := resolveCalledFunc(p, node); fn != nil {
+						if fn.Pkg() != nil && isPkgSuffix(fn.Pkg().Path(), "/segacd") &&
+							(fn.Name() == "Run" || fn.Name() == "RunMain" || fn.Name() == "RunSub") {
+							break
+						}
 						if sig, ok := fn.Type().(*types.Signature); ok && sig.Params() != nil {
 							for i, arg := range node.Args {
 								if i < sig.Params().Len() {

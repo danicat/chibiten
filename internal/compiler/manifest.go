@@ -38,10 +38,13 @@ type Manifest struct {
 
 // SegaCDManifest holds Sega CD-specific settings from [segacd] in chibiten.toml.
 type SegaCDManifest struct {
-	Layout        string   // "wram" or "2m"
+	Mode          string   // "" / "single-cpu" (default) or "dual-cpu"
+	WordRAM       string   // Dual-CPU Word RAM mode: "1m" (default) or "2m"
+	Layout        string   // Single-CPU Main layout: "wram" or "2m"
+	MainPackage   string   // Dual-CPU Main-68K Go package (e.g. "./view")
+	SubPackage    string   // Sub-68K Go package ("./sim" in dual-cpu, or optional custom SP)
 	DataDir       string   // ISO-9660 root data directory
-	AudioTracks   []string // Red Book CD-DA audio track paths
-	SubPackage    string   // Optional Sub-CPU Go package
+	AudioTracks   []string // Optional Red Book CD-DA audio track paths
 	SubRaw        bool     // Bare-metal $006000 takeover when true
 	BIOS          string   // Optional path to 128 KB Sega CD BIOS
 	SecurityBlock string   // Optional path to raw <= 0x600-byte security block
@@ -127,6 +130,20 @@ func ParseManifest(src, baseDir string) (*Manifest, error) {
 		}
 	}
 
+	if m.SegaCD.Mode != "" {
+		norm, err := NormalizeSegaCDMode(m.SegaCD.Mode)
+		if err != nil {
+			return nil, err
+		}
+		m.SegaCD.Mode = norm
+	}
+	if m.SegaCD.WordRAM != "" {
+		norm, err := NormalizeSegaCDWordRAM(m.SegaCD.WordRAM)
+		if err != nil {
+			return nil, err
+		}
+		m.SegaCD.WordRAM = norm
+	}
 	if m.SegaCD.Layout != "" {
 		norm, err := NormalizeSegaCDLayout(m.SegaCD.Layout)
 		if err != nil {
@@ -158,19 +175,37 @@ func applyManifestKV(m *Manifest, section, key, rawVal string, lineNo int) error
 			return err
 		}
 		m.Region = s
-	case key == "layout":
+	case isSegaCD && key == "mode":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.Mode = s
+	case isSegaCD && key == "word_ram":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.WordRAM = s
+	case isSegaCD && key == "layout":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.SegaCD.Layout = s
-	case key == "data_dir":
+	case isSegaCD && key == "main_package":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.SegaCD.MainPackage = s
+	case isSegaCD && key == "data_dir":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.SegaCD.DataDir = resolveManifestPath(m.Dir, s)
-	case key == "audio_tracks":
+	case isSegaCD && key == "audio_tracks":
 		arr, err := parseTOMLStringArray(rawVal, lineNo)
 		if err != nil {
 			return err
@@ -180,19 +215,19 @@ func applyManifestKV(m *Manifest, section, key, rawVal string, lineNo int) error
 			out[i] = resolveManifestPath(m.Dir, p)
 		}
 		m.SegaCD.AudioTracks = out
-	case key == "sub_package":
+	case isSegaCD && key == "sub_package":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.SegaCD.SubPackage = s
-	case key == "sub_raw":
+	case isSegaCD && key == "sub_raw":
 		b, err := parseTOMLBool(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.SegaCD.SubRaw = b
-	case key == "bios":
+	case isSegaCD && key == "bios":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
@@ -202,7 +237,7 @@ func applyManifestKV(m *Manifest, section, key, rawVal string, lineNo int) error
 		} else {
 			m.SegaCD.BIOS = resolveManifestPath(m.Dir, s)
 		}
-	case key == "security_block":
+	case isSegaCD && key == "security_block":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err

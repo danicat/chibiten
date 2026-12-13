@@ -1,0 +1,139 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build !chibiten_md && !chibiten_scd_sub
+
+package disc
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"testing/fstest"
+)
+
+func TestPrefetcherQueueAndOpenPack(t *testing.T) {
+	pakBytes, err := BuildPack([]PackInput{
+		{Name: "ALPHA", Data: []byte{1, 2, 3, 4}},
+		{Name: "BETA", Data: []byte{9, 8, 7, 6, 5}},
+	})
+	if err != nil {
+		t.Fatalf("BuildPack: %v", err)
+	}
+	SetFS(fstest.MapFS{
+		"STAGE2.PAK": &fstest.MapFile{Data: pakBytes},
+	})
+	defer SetFS(nil)
+
+	var pf Prefetcher
+	if err := pf.Queue("STAGE2.PAK"); err != nil {
+		t.Fatalf("Queue: %v", err)
+	}
+	if err := pf.Queue("STAGE2.PAK"); err != nil {
+		t.Fatalf("duplicate Queue should succeed: %v", err)
+	}
+	pf.Step()
+	if !pf.Ready("STAGE2.PAK") {
+		t.Fatal("expected STAGE2.PAK ready")
+	}
+
+	pack, ok := pf.OpenPack("STAGE2.PAK")
+	if !ok {
+		t.Fatal("OpenPack failed")
+	}
+	alpha, ok := pack.Lookup("ALPHA")
+	if !ok || len(alpha) != 4 || alpha[0] != 1 || alpha[3] != 4 {
+		t.Fatalf("unexpected ALPHA entry: ok=%v len=%d", ok, len(alpha))
+	}
+	beta, ok := pack.Lookup("BETA")
+	if !ok || len(beta) != 5 || beta[0] != 9 || beta[4] != 5 {
+		t.Fatalf("unexpected BETA entry: ok=%v len=%d", ok, len(beta))
+	}
+}
+
+func TestPrefetcherEightSlotsResidentAndTakeAtBounds(t *testing.T) {
+	if MaxPrefetchSlots != 8 {
+		t.Fatalf("MaxPrefetchSlots = %d, want 8", MaxPrefetchSlots)
+	}
+	// Verify disjoint 2M Word RAM layout invariants.
+	if DefaultStageArenaOffset != 0x20000 || DefaultStageArenaCapacity != 0x08000 {
+		t.Fatalf("unexpected DefaultStageArena: off=0x%X cap=0x%X", DefaultStageArenaOffset, DefaultStageArenaCapacity)
+	}
+	if PrefetchStageOffset != 0x30000 || PrefetchStageCapacity != 0x08000 ||
+		PrefetchResidentOffset != 0x38000 || PrefetchResidentCapacity != 0x06000 {
+		t.Fatalf("unexpected Prefetcher windows: stage=0x%X+0x%X res=0x%X+0x%X",
+			PrefetchStageOffset, PrefetchStageCapacity, PrefetchResidentOffset, PrefetchResidentCapacity)
+	}
+
+	pakBytes, err := BuildPack([]PackInput{
+		{Name: "TILE", Data: []byte{0xDE, 0xAD, 0xBE, 0xEF}},
+	})
+	if err != nil {
+		t.Fatalf("BuildPack: %v", err)
+	}
+
+	fsys := fstest.MapFS{
+		"ACT2.PAK":    &fstest.MapFile{Data: pakBytes},
+		"MUS_S2.CSB":  &fstest.MapFile{Data: make([]byte, PrefetchResidentCapacity)}, // exact 24 KB max
+		"TOO_BIG.CSB": &fstest.MapFile{Data: make([]byte, PrefetchResidentCapacity+1)},
+	}
+	for i := 0; i < 7; i++ {
+		fsys[fmt.Sprintf("SLOT%d.BIN", i)] = &fstest.MapFile{Data: []byte{byte(i + 1), byte(i + 2)}}
+	}
+	SetFS(fsys)
+	defer SetFS(nil)
+
+	var pf Prefetcher
+	// Queue 8 distinct files (full MaxPrefetchSlots).
+	names := []string{"ACT2.PAK", "MUS_S2.CSB", "TOO_BIG.CSB", "SLOT0.BIN", "SLOT1.BIN", "SLOT2.BIN", "SLOT3.BIN", "SLOT4.BIN"}
+	for _, n := range names {
+		if err := pf.Queue(n); err != nil {
+			t.Fatalf("Queue(%q): %v", n, err)
+		}
+	}
+	// 9th distinct file must fail fast with ErrArenaFull.
+	if err := pf.Queue("SLOT5.BIN"); !errors.Is(err, ErrArenaFull) {
+		t.Fatalf("9th Queue got %v, want ErrArenaFull", err)
+	}
+
+	// TakeResident stages <= 24 KB music bank and survives OpenPack.
+	mus, ok := pf.TakeResident("MUS_S2.CSB")
+	if !ok || uint32(len(mus)) != PrefetchResidentCapacity {
+		t.Fatalf("TakeResident(MUS_S2.CSB) = (len=%d, ok=%v), want (%d, true)", len(mus), ok, PrefetchResidentCapacity)
+	}
+	if _, ok := pf.TakeResident("TOO_BIG.CSB"); ok {
+		t.Fatal("expected TakeResident(>24KB) to fail fast")
+	}
+
+	pack, ok := pf.OpenPack("ACT2.PAK")
+	if !ok {
+		t.Fatal("OpenPack(ACT2.PAK) failed")
+	}
+	if tile, ok := pack.Lookup("TILE"); !ok || len(tile) != 4 || tile[0] != 0xDE {
+		t.Fatalf("unexpected TILE entry: ok=%v len=%d", ok, len(tile))
+	}
+	// Music bank string remains intact.
+	if uint32(len(mus)) != PrefetchResidentCapacity {
+		t.Fatalf("music view corrupted after OpenPack")
+	}
+
+	// TakeAt succeeds within 256 KB Word RAM and fails fast out of bounds.
+	at, ok := pf.TakeAt("TOO_BIG.CSB", PrefetchStageOffset)
+	if !ok || uint32(len(at)) != PrefetchResidentCapacity+1 {
+		t.Fatalf("TakeAt(TOO_BIG.CSB, 0x30000) = (len=%d, ok=%v)", len(at), ok)
+	}
+	if _, ok := pf.TakeAt("TOO_BIG.CSB", 0x3F000); ok {
+		t.Fatal("expected TakeAt overflowing 256 KB Word RAM to fail fast")
+	}
+}

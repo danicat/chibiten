@@ -135,7 +135,7 @@ func (b *z80TestBus) Write16(addr uint32, v uint16) {
 	}
 }
 
-func (b *z80TestBus) Read32(addr uint32) uint32    { return 0 }
+func (b *z80TestBus) Read32(addr uint32) uint32     { return 0 }
 func (b *z80TestBus) Write32(addr uint32, v uint32) {}
 func (b *z80TestBus) Nop()                          { b.nops++ }
 func (b *z80TestBus) DisableInterrupts()            {}
@@ -331,5 +331,67 @@ func TestPSGRawAndYM2612DACWrites(t *testing.T) {
 	}
 	if len(bus.ymWrites) != 3 || bus.ymWrites[2] != (z80YMWrite{part: 1, reg: 0xB4, val: 0xC0}) {
 		t.Fatalf("unexpected batched YM writes: %+v", bus.ymWrites)
+	}
+}
+
+func TestZ80BusPinRefcountAndYM2612Interaction(t *testing.T) {
+	bus := newZ80TestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer func() {
+		z80BusPinDepth = 0
+		ymBusLockDepth = 0
+	}()
+
+	Z80ResetRelease()
+
+	// Nested pin refcounting: first unpin keeps bus held, second releases.
+	Z80BusPin()
+	Z80BusPin()
+	Z80BusRelease()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("Z80BusRelease released bus while pinned (depth=2)")
+	}
+	Z80BusUnpin()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("first Z80BusUnpin released bus while nested pin remained (depth=1)")
+	}
+	Z80BusUnpin()
+	if bus.z80BusReq != 0x0000 {
+		t.Fatalf("final Z80BusUnpin did not release bus: got 0x%04X", bus.z80BusReq)
+	}
+
+	// Interleaving with YM2612LockBus: Z80BusUnpin must respect ymBusLockDepth > 0.
+	YM2612LockBus()
+	Z80BusPin()
+	Z80BusUnpin()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("Z80BusUnpin released bus while YM2612LockBus held")
+	}
+	YM2612UnlockBus()
+	if bus.z80BusReq != 0x0000 {
+		t.Fatalf("YM2612UnlockBus did not release bus after Z80BusUnpin: got 0x%04X", bus.z80BusReq)
+	}
+
+	// Reverse interleaving: YM2612UnlockBus must respect z80BusPinDepth > 0.
+	Z80BusPin()
+	YM2612LockBus()
+	YM2612UnlockBus()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("YM2612UnlockBus released bus while Z80BusPin held")
+	}
+	Z80BusUnpin()
+	if bus.z80BusReq != 0x0000 {
+		t.Fatalf("Z80BusUnpin did not release bus after YM2612UnlockBus: got 0x%04X", bus.z80BusReq)
+	}
+
+	// Z80LoadDriver while pinned must release the bus so the Z80 starts and does not hang.
+	Z80BusPin()
+	Z80LoadDriver([]byte{0xF3, 0x76})
+	if bus.z80BusReq != 0x0000 || bus.z80Reset != 0x0100 {
+		t.Fatalf("Z80LoadDriver while pinned left Z80 halted: busReq=0x%04X reset=0x%04X", bus.z80BusReq, bus.z80Reset)
+	}
+	if z80BusPinDepth != 0 {
+		t.Fatalf("z80BusPinDepth = %d after Z80LoadDriver, want 0", z80BusPinDepth)
 	}
 }

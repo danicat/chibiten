@@ -12,24 +12,44 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !(chibiten_md && chibiten_scd)
+//go:build !(chibiten_md && chibiten_scd) && !chibiten_scd_sub
 
 package sram
 
 import "github.com/danicat/chibiten/internal/engine"
 
-// Size returns the battery-backed cartridge SRAM capacity in bytes.
+type sramError string
+
+func (e sramError) Error() string { return string(e) }
+
+const (
+	errReadBounds  sramError = "sram: read out of bounds"
+	errWriteBounds sramError = "sram: write out of bounds"
+)
+
+// Size returns the battery-backed cartridge SRAM capacity in bytes
+// (or 8192 bytes when emulating Sega CD Backup RAM on desktop).
 func Size() uint32 {
-	return engine.SRAMSize()
+	return platformSRAMSize(engine.SRAMSize())
 }
 
 // Read copies len(dst) bytes from battery SRAM starting at offset.
 func Read(offset uint32, dst []byte) error {
+	sz := Size()
+	n := uint32(len(dst))
+	if n > sz || offset > sz-n {
+		return errReadBounds
+	}
 	return engine.ReadSRAM(offset, dst)
 }
 
 // Write copies src into battery SRAM starting at offset.
 func Write(offset uint32, src []byte) error {
+	sz := Size()
+	n := uint32(len(src))
+	if n > sz || offset > sz-n {
+		return errWriteBounds
+	}
 	return engine.WriteSRAM(offset, src)
 }
 

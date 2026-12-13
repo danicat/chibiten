@@ -170,9 +170,7 @@ func main() {
 	for i := range catJumpCells {
 		catJumpCells[i].sheetScale = (1536.0 / 1548.0) * 0.79
 	}
-	for i := range catAtkCells {
-		catAtkCells[i].sheetScale = (1536.0 / 1674.0) * 0.81
-	}
+	normalizeSheetScale(catAtkCells, []int{0, 1, 2, 3, 4, 5}, catIdleRefH*catIdleKittenMult)
 	for i := range catCarryJumpCells {
 		catCarryJumpCells[i].sheetScale = 0.72
 	}

@@ -18,6 +18,7 @@
 //chibiten:region JUE
 
 //go:generate go run ./tools/genlogo
+//go:generate go run ./tools/genintro
 
 // cdbios is the Chibiten Universal Sega CD BIOS UI written in Strict Hardware
 // Go v1. It runs on Desktop Ebitengine, WASM Game Studio Playtest, and Mega

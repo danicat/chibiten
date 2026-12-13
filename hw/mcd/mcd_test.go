@@ -56,6 +56,27 @@ func TestHWMCDDesktopHelpersAndFailFast(t *testing.T) {
 	if err := mcd.RunASIC(mcd.ASICParams{HDotSize: 256, VDotSize: 224}); !errors.Is(err, mcd.ErrHardwareRequired) {
 		t.Fatalf("RunASIC got %v, want ErrHardwareRequired", err)
 	}
+	if err := mcd.StartStreamPRG(20, 1, mcd.PRGStreamBase); !errors.Is(err, mcd.ErrHardwareRequired) {
+		t.Fatalf("StartStreamPRG got %v, want ErrHardwareRequired", err)
+	}
+	if _, _, err := mcd.PollStreamPRG(); !errors.Is(err, mcd.ErrHardwareRequired) {
+		t.Fatalf("PollStreamPRG got %v, want ErrHardwareRequired", err)
+	}
+	if err := mcd.CopyPRGToWordRAM(mcd.PRGStreamBase, 0, 2048); !errors.Is(err, mcd.ErrHardwareRequired) {
+		t.Fatalf("CopyPRGToWordRAM got %v, want ErrHardwareRequired", err)
+	}
+	if err := mcd.PlayPCMAsync(mcd.PCMChannel{Channel: 0}); !errors.Is(err, mcd.ErrHardwareRequired) {
+		t.Fatalf("PlayPCMAsync got %v, want ErrHardwareRequired", err)
+	}
+	if err := mcd.HandWordRAMToSubAsync(); !errors.Is(err, mcd.ErrHardwareRequired) {
+		t.Fatalf("HandWordRAMToSubAsync got %v, want ErrHardwareRequired", err)
+	}
+	if mcd.IsWordRAMMainReady() {
+		t.Fatalf("IsWordRAMMainReady() = true on host, want false")
+	}
+	if err := mcd.KickASICAsync(0x8001, 1, 2); !errors.Is(err, mcd.ErrHardwareRequired) {
+		t.Fatalf("KickASICAsync got %v, want ErrHardwareRequired", err)
+	}
 }
 
 func TestHWMCDStrictHardwareGoBuild(t *testing.T) {
@@ -92,11 +113,20 @@ func (g *cdGame) Update() error {
 		_ = mcd.PauseCDDA(false)
 		_, _ = mcd.FindISOFile("LEVEL1.DAT")
 		_ = mcd.ReadCDSector(mcd.CDSectorRequest{LBA: 20, Count: 1, DestAddr: 0}, g.buf[:])
+		_ = mcd.StartStreamPRG(20, 1, mcd.PRGStreamBase)
+		_, _, _ = mcd.PollStreamPRG()
+		_ = mcd.CopyPRGToWordRAM(mcd.PRGStreamBase, 0, 2048)
 		_ = mcd.ReadBURAM(0, 16, 0, g.buf[:])
 		_ = mcd.WriteBURAM(0, 0, g.buf[:])
 		_ = mcd.UploadPCM(0, 0, g.buf[:])
 		_ = mcd.PlayPCM(mcd.PCMChannel{
 			Channel:  0,
+			Env:      0xFF,
+			Pan:      mcd.PackPCMPan(15, 15),
+			FreqStep: mcd.CalcPCMFreqStep(16000),
+		})
+		_ = mcd.PlayPCMAsync(mcd.PCMChannel{
+			Channel:  1,
 			Env:      0xFF,
 			Pan:      mcd.PackPCMPan(15, 15),
 			FreqStep: mcd.CalcPCMFreqStep(16000),
@@ -110,6 +140,9 @@ func (g *cdGame) Update() error {
 			VDotSize:        224,
 			VCellSize:       27,
 		})
+		_ = mcd.HandWordRAMToSubAsync()
+		_ = mcd.IsWordRAMMainReady()
+		_ = mcd.KickASICAsync(0x8001, 10, 20)
 		_ = mcd.StopCDDA()
 	}
 	return nil

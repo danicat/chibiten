@@ -298,14 +298,64 @@ func (s *Screen) packCell(tileIdx uint16, pal uint8, hFlip, vFlip, prio bool) ui
 
 // SetTile writes one nametable cell on PlaneA, PlaneB, or PlaneWindow.
 func (s *Screen) SetTile(plane Plane, x, y uint8, tileIdx uint16, pal uint8, hFlip, vFlip, prio bool) {
-	pw, ph := s.planeDims(plane)
-	if uint16(x) >= pw || uint16(y) >= ph || pal >= md.CRAMPalettes {
+	var base uint16
+	var pw, ph uint8
+	var rowShift uint
+	if plane == PlaneWindow {
+		base = md.VRAMWindowBase ^ s.planeXor[PlaneWindow]
+		ph = 32
+		if s.h32Mode {
+			pw = 32
+			rowShift = 5
+		} else {
+			pw = 64
+			rowShift = 6
+		}
+	} else {
+		switch plane {
+		case PlaneA:
+			base = md.VRAMPlaneABase ^ s.planeXor[PlaneA]
+		case PlaneB:
+			base = md.VRAMPlaneBBase ^ s.planeXor[PlaneB]
+		default:
+			panic("chibiten: invalid plane")
+		}
+		if s.planeSizeXor == 0 {
+			pw = 64
+			ph = 32
+			rowShift = 6
+		} else {
+			reg16 := md.VDPReg16Plane64x32 ^ s.planeSizeXor
+			ph = 32
+			if (reg16 & 0x10) != 0 {
+				ph = 64
+			}
+			switch reg16 & 0x03 {
+			case 0x00:
+				pw = 32
+				rowShift = 5
+			case 0x01:
+				pw = 64
+				rowShift = 6
+			default:
+				pw = 128
+				rowShift = 7
+			}
+		}
+	}
+	if x >= pw {
 		panic("chibiten: tile coordinates or palette out of bounds")
 	}
-	base := s.planeVRAMBase(plane)
+	if y >= ph {
+		panic("chibiten: tile coordinates or palette out of bounds")
+	}
+	if pal >= md.CRAMPalettes {
+		panic("chibiten: tile coordinates or palette out of bounds")
+	}
 	if tileIdx >= md.MaxTiles+s.extraTiles {
 		panic("chibiten: tile index out of active VRAM budget")
 	}
+	addr := base + (((uint16(y) << rowShift) | uint16(x)) << 1)
 	cell := tileIdx | (uint16(pal) << 13)
 	if hFlip {
 		cell |= 1 << 11
@@ -316,7 +366,6 @@ func (s *Screen) SetTile(plane Plane, x, y uint8, tileIdx uint16, pal uint8, hFl
 	if prio {
 		cell |= 1 << 15
 	}
-	addr := base + (uint16(y)*pw+uint16(x))*2
 	n := s.cellQueueLen
 	if n >= uint16(len(s.cellQueue)) {
 		flushCellOverflow(s)
@@ -330,15 +379,61 @@ func (s *Screen) SetTile(plane Plane, x, y uint8, tileIdx uint16, pal uint8, hFl
 
 // SetTileCell writes one pre-packed TileCell on PlaneA, PlaneB, or PlaneWindow.
 func (s *Screen) SetTileCell(plane Plane, x, y uint8, cell TileCell) {
-	pw, ph := s.planeDims(plane)
-	if uint16(x) >= pw || uint16(y) >= ph {
+	var base uint16
+	var pw, ph uint8
+	var rowShift uint
+	if plane == PlaneWindow {
+		base = md.VRAMWindowBase ^ s.planeXor[PlaneWindow]
+		ph = 32
+		if s.h32Mode {
+			pw = 32
+			rowShift = 5
+		} else {
+			pw = 64
+			rowShift = 6
+		}
+	} else {
+		switch plane {
+		case PlaneA:
+			base = md.VRAMPlaneABase ^ s.planeXor[PlaneA]
+		case PlaneB:
+			base = md.VRAMPlaneBBase ^ s.planeXor[PlaneB]
+		default:
+			panic("chibiten: invalid plane")
+		}
+		if s.planeSizeXor == 0 {
+			pw = 64
+			ph = 32
+			rowShift = 6
+		} else {
+			reg16 := md.VDPReg16Plane64x32 ^ s.planeSizeXor
+			ph = 32
+			if (reg16 & 0x10) != 0 {
+				ph = 64
+			}
+			switch reg16 & 0x03 {
+			case 0x00:
+				pw = 32
+				rowShift = 5
+			case 0x01:
+				pw = 64
+				rowShift = 6
+			default:
+				pw = 128
+				rowShift = 7
+			}
+		}
+	}
+	if x >= pw {
 		panic("chibiten: tile coordinates out of bounds")
 	}
-	base := s.planeVRAMBase(plane)
+	if y >= ph {
+		panic("chibiten: tile coordinates out of bounds")
+	}
 	if cell.Tile() >= md.MaxTiles+s.extraTiles {
 		panic("chibiten: tile index out of active VRAM budget")
 	}
-	addr := base + (uint16(y)*pw+uint16(x))*2
+	addr := base + (((uint16(y) << rowShift) | uint16(x)) << 1)
 	n := s.cellQueueLen
 	if n >= uint16(len(s.cellQueue)) {
 		flushCellOverflow(s)

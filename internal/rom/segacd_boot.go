@@ -32,22 +32,28 @@ import (
 //  4. Main waits for SubFlag == MainFlag, reads COMSTAT0..7, clears MainFlag = 0.
 //  5. Sub waits for MainFlag == 0, clears SubFlag = 0.
 const (
-	SCDCmdPing        uint16 = 0x0001
-	SCDCmdWordRAMMode uint16 = 0x0002
-	SCDCmdWordRAMSwap uint16 = 0x0003
-	SCDCmdCDPlay      uint16 = 0x0010
-	SCDCmdCDStop      uint16 = 0x0011
-	SCDCmdCDPause     uint16 = 0x0012
-	SCDCmdCDFade      uint16 = 0x0013
-	SCDCmdReadSectors uint16 = 0x0020
-	SCDCmdFindFile    uint16 = 0x0021
-	SCDCmdBURAMRead   uint16 = 0x0030
-	SCDCmdBURAMWrite  uint16 = 0x0031
-	SCDCmdPCMUpload   uint16 = 0x0040
-	SCDCmdPCMPlay     uint16 = 0x0041
-	SCDCmdPCMStop     uint16 = 0x0042
-	SCDCmdPCMLoadDisc uint16 = 0x0043
-	SCDCmdASICRender  uint16 = 0x0050
+	SCDCmdPing             uint16 = 0x0001
+	SCDCmdWordRAMMode      uint16 = 0x0002
+	SCDCmdWordRAMSwap      uint16 = 0x0003
+	SCDCmdBootSub          uint16 = 0x0004
+	SCDCmdCDPlay           uint16 = 0x0010
+	SCDCmdCDStop           uint16 = 0x0011
+	SCDCmdCDPause          uint16 = 0x0012
+	SCDCmdCDFade           uint16 = 0x0013
+	SCDCmdReadSectors      uint16 = 0x0020
+	SCDCmdFindFile         uint16 = 0x0021
+	SCDCmdStreamPRGStart   uint16 = 0x0022
+	SCDCmdStreamPRGPoll    uint16 = 0x0023
+	SCDCmdCopyPRGToWordRAM uint16 = 0x0024
+	SCDCmdBURAMRead        uint16 = 0x0030
+	SCDCmdBURAMWrite       uint16 = 0x0031
+	SCDCmdPCMUpload        uint16 = 0x0040
+	SCDCmdPCMPlay          uint16 = 0x0041
+	SCDCmdPCMStop          uint16 = 0x0042
+	SCDCmdPCMLoadDisc      uint16 = 0x0043
+	SCDCmdASICRender       uint16 = 0x0050
+	SCDCmdASICPerspective  uint16 = 0x0051
+	SCDCmdASICAffine       uint16 = 0x0052
 
 	SCDPingReply uint16 = 0x4344 // "CD"
 
@@ -76,6 +82,8 @@ const (
 	scdSubCDBIOS       uint32 = 0x00005F22
 	scdSubBURAM        uint32 = 0x00005F16
 	scdSubMemModeByte  uint32 = 0x00FF8003
+	scdSubCDCMode      uint32 = 0x00FF8004
+	scdSubCDCDMAAddr   uint32 = 0x00FF800A
 	scdSubCommMainFlag uint32 = 0x00FF800E
 	scdSubCommSubFlag  uint32 = 0x00FF800F
 	scdSubCOMCMD0      uint32 = 0x00FF8010
@@ -105,6 +113,10 @@ const (
 	scdSubDirCacheState uint32 = 0x00007827 // 1-byte ISO root dir cache state (0=cold, 1=dir0 cached, 2=pvd only)
 	scdSubDirCacheLBA   uint32 = 0x00007828 // 4-byte cached root dir start LBA
 	scdSubDirCacheSecs  uint32 = 0x0000782C // 2-byte cached root dir sector count
+	scdSubStreamState   uint32 = 0x0000782E // 1-byte PRG-RAM background stream state (0=idle, 1=active, 2=done)
+	scdSubLastAsyncSeq  uint32 = 0x0000782F // 1-byte last consumed async MainFlag seq ($80..$FF)
+	scdSubStreamRemSecs uint32 = 0x00007830 // 2-byte remaining PRG-RAM stream sectors
+	scdSubStreamDest    uint32 = 0x00007832 // 4-byte current PRG-RAM stream destination address
 	scdSubDirCacheBuf   uint32 = 0x00007840 // 2048-byte cached ISO root dir sector 0 ($7840..$803F)
 
 	// _CDBIOS function codes.
@@ -326,8 +338,12 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	// Shadow write-only RF5C164 CDIS register (0xFF = all 8 PCM channels off).
 	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdSubPCMCDISShadow))
 	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdSubPCMCDIS))
-	// Clear ISO-9660 root directory cache state on boot.
+	// Clear ISO-9660 root directory cache, PRG stream state, and async mailbox seq on boot.
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubDirCacheState))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubStreamState))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubLastAsyncSeq))
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubStreamRemSecs))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdSubStreamDest))
 	if hooks.BSSSize > 0 {
 		bssLoop := e.NewLabel()
 		_ = e.MoveA(m68k.SizeL, m68k.Imm(hooks.BSSBase), m68k.A1)
@@ -349,16 +365,45 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Rts()
 
 	// --- Helper subroutine: readSectors(D1=LBA, D2.W=count, A2=dst) -> D0.W=status ---
+	// Uses native LC89510 Hardware CDC DMA:
+	//   - DD=7 ($FF8004=0x07) for 8-byte-aligned 2M Word RAM destinations ($080000..$0BFFFF)
+	//   - DD=5 ($FF8004=0x05) for 8-byte-aligned Sub-CPU PRG-RAM destinations (< $080000)
+	//   - DD=3 + CDCTRN fallback only for unaligned destinations ((dst & 7) != 0)
 	lblReadSub := e.NewLabel()
 	lblReadDone := e.NewLabel()
+	lblReadModePRGDMA := e.NewLabel()
+	lblReadModeCDCTRN := e.NewLabel()
+	lblReadModeReady := e.NewLabel()
 	lblReadLoop := e.NewLabel()
 	lblWaitCDCStat := e.NewLabel()
-	lblWaitCDCRead := e.NewLabel()
+	lblReadUseTrn := e.NewLabel()
+	lblWaitDMARead := e.NewLabel()
+	lblWaitDMAEDT := e.NewLabel()
+	lblWaitTrnRead := e.NewLabel()
+	lblReadAck := e.NewLabel()
 
 	_ = e.Bind(lblReadSub)
-	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD1|m68k.MaskD2|m68k.MaskD3|m68k.MaskA0|m68k.MaskA1|m68k.MaskA2, m68k.PreDec(m68k.SP))
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD1|m68k.MaskD2|m68k.MaskD3|m68k.MaskD4|m68k.MaskA0|m68k.MaskA1|m68k.MaskA2, m68k.PreDec(m68k.SP))
+	// A synchronous CD read supersedes any active background PRG-RAM stream.
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubStreamState))
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubStreamRemSecs))
 	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D2))
 	_ = e.BccW(m68k.CondEQ, lblReadDone)
+
+	// Select CDC transfer mode in D4.B: 0x07 (Word RAM DMA), 0x05 (PRG-RAM DMA), or 0x03 (CDCTRN).
+	_ = e.Move(m68k.SizeL, m68k.An(m68k.A2), m68k.Dn(m68k.D0))
+	_ = e.AndI(m68k.SizeL, 0x07, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondNE, lblReadModeCDCTRN)
+	_ = e.CmpA(m68k.SizeL, m68k.Imm(SegaCDWordRAMSub2M), m68k.A2)
+	_ = e.BccS(m68k.CondLO, lblReadModePRGDMA)
+	_ = e.MoveQ(0x07, m68k.D4) // DD=7: 2M Word RAM Hardware CDC DMA
+	_ = e.BraS(lblReadModeReady)
+	_ = e.Bind(lblReadModePRGDMA)
+	_ = e.MoveQ(0x05, m68k.D4) // DD=5: Sub-CPU PRG-RAM Hardware CDC DMA
+	_ = e.BraS(lblReadModeReady)
+	_ = e.Bind(lblReadModeCDCTRN)
+	_ = e.MoveQ(0x03, m68k.D4) // DD=3: Sub-CPU CDCTRN fallback (unaligned dst)
+	_ = e.Bind(lblReadModeReady)
 
 	// Populate ROMREADN param block at scdSubScratchParams: [LBA.L, count.L]
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
@@ -377,19 +422,38 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
 	_ = e.BccS(m68k.CondCS, lblWaitCDCStat)
 
-	// Poll CDCREAD until Carry == 0.
-	_ = e.Bind(lblWaitCDCRead)
+	_ = e.CmpI(m68k.SizeB, 0x03, m68k.Dn(m68k.D4))
+	_ = e.BccS(m68k.CondEQ, lblReadUseTrn)
+
+	// Hardware CDC DMA path (DD=7 Word RAM or DD=5 PRG-RAM):
+	// Configure $FF8004=DD and $FF800A=(dst>>3).W, trigger via _CDBIOS CDCREAD, poll EDT bit 7.
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D4), m68k.AbsL(scdSubCDCMode))
+	_ = e.Move(m68k.SizeL, m68k.An(m68k.A2), m68k.Dn(m68k.D0))
+	_ = e.LsrImm(m68k.SizeL, 3, m68k.D0)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubCDCDMAAddr))
+	_ = e.Bind(lblWaitDMARead)
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
-	_ = e.BccS(m68k.CondCS, lblWaitCDCRead)
+	_ = e.BccS(m68k.CondCS, lblWaitDMARead)
+	_ = e.Bind(lblWaitDMAEDT)
+	_ = e.BtstImm(7, m68k.AbsL(scdSubCDCMode))
+	_ = e.BccS(m68k.CondEQ, lblWaitDMAEDT)
+	_ = e.BraS(lblReadAck)
 
-	// Transfer 2048 bytes via CDCTRN (A0=dst, A1=header scratch).
+	// Unaligned CDCTRN fallback path (DD=3).
+	_ = e.Bind(lblReadUseTrn)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x03), m68k.AbsL(scdSubCDCMode))
+	_ = e.Bind(lblWaitTrnRead)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblWaitTrnRead)
 	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A0)
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchHeader), m68k.A1)
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCTrn), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
 
 	// Acknowledge sector via CDCACK.
+	_ = e.Bind(lblReadAck)
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCAck), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
 
@@ -398,12 +462,17 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 
 	_ = e.Bind(lblReadDone)
 	_ = e.MoveQ(0, m68k.D0)
-	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD1|m68k.MaskD2|m68k.MaskD3|m68k.MaskA0|m68k.MaskA1|m68k.MaskA2)
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD1|m68k.MaskD2|m68k.MaskD3|m68k.MaskD4|m68k.MaskA0|m68k.MaskA1|m68k.MaskA2)
 	_ = e.Rts()
 
-	// --- SP_MAIN: Lockstep COMM IPC polling loop ---
+	// --- SP_MAIN: Lockstep + Async COMM IPC & Background PRG-RAM Stream Polling Loop ---
 	_ = e.Bind(lblMain)
 	lblPoll := e.NewLabel()
+	lblPollMain := e.NewLabel()
+	lblStreamWaitEDT := e.NewLabel()
+	lblCheckAsync := e.NewLabel()
+	lblStartLockstep := e.NewLabel()
+	lblDispatch := e.NewLabel()
 	lblFinish := e.NewLabel()
 	lblWaitMainClear := e.NewLabel()
 
@@ -416,6 +485,9 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	lblCmdCDFade := e.NewLabel()
 	lblCmdReadSec := e.NewLabel()
 	lblCmdFindFile := e.NewLabel()
+	lblCmdStreamPRGStart := e.NewLabel()
+	lblCmdStreamPRGPoll := e.NewLabel()
+	lblCmdCopyPRGToWordRAM := e.NewLabel()
 	lblCmdBURAMRead := e.NewLabel()
 	lblCmdBURAMWrite := e.NewLabel()
 	lblCmdPCMUpload := e.NewLabel()
@@ -423,15 +495,62 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	lblCmdPCMStop := e.NewLabel()
 	lblCmdPCMLoadDisc := e.NewLabel()
 	lblCmdASIC := e.NewLabel()
+	lblCmdASICPersp := e.NewLabel()
+	lblCmdASICAffine := e.NewLabel()
 
 	_ = e.Bind(lblPoll)
 	if hooks.TickAddr != 0 {
 		_ = e.Jsr(m68k.AbsL(hooks.TickAddr))
 	}
-	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubCommMainFlag), m68k.Dn(m68k.D7))
-	_ = e.BccS(m68k.CondEQ, lblPoll)
 
-	// Mark Sub-CPU busy (SubFlag = 0x01).
+	// Non-blocking background CD-ROM -> PRG-RAM stream poller:
+	// when scdSubStreamState == 1 (active), poll _CDBIOS CDCSTAT; if a sector is ready,
+	// pull it via DD=5 PRG-RAM Hardware CDC DMA + CDCACK and advance pointers.
+	_ = e.CmpI(m68k.SizeB, 1, m68k.AbsL(scdSubStreamState))
+	_ = e.BccS(m68k.CondNE, lblPollMain)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCStat), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblPollMain)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x05), m68k.AbsL(scdSubCDCMode)) // DD=5: PRG-RAM Hardware CDC DMA
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubStreamDest), m68k.Dn(m68k.D0))
+	_ = e.LsrImm(m68k.SizeL, 3, m68k.D0)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubCDCDMAAddr))
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblPollMain)
+	_ = e.Bind(lblStreamWaitEDT)
+	_ = e.BtstImm(7, m68k.AbsL(scdSubCDCMode))
+	_ = e.BccS(m68k.CondEQ, lblStreamWaitEDT)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCAck), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.AddI(m68k.SizeL, ISOSectorSize, m68k.AbsL(scdSubStreamDest))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.AbsL(scdSubStreamRemSecs))
+	_ = e.BccS(m68k.CondNE, lblPollMain)
+	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdSubStreamState)) // StreamDone
+
+	// Poll MainFlag ($FF800E):
+	//   0x00       -> idle (clear SubFlag and lastAsyncSeq)
+	//   0x02..0x7F -> lockstep IPC (bit 7 == 0)
+	//   0x80..0xFF -> zero-wait async fire-and-forget IPC (bit 7 == 1)
+	_ = e.Bind(lblPollMain)
+	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubCommMainFlag), m68k.Dn(m68k.D7))
+	_ = e.BccS(m68k.CondNE, lblCheckAsync)
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubCommSubFlag))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubLastAsyncSeq))
+	_ = e.BraW(lblPoll)
+
+	_ = e.Bind(lblCheckAsync)
+	_ = e.BccS(m68k.CondPL, lblStartLockstep)
+	_ = e.Cmp(m68k.SizeB, m68k.AbsL(scdSubLastAsyncSeq), m68k.D7)
+	_ = e.BccW(m68k.CondEQ, lblPoll)
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D7), m68k.AbsL(scdSubLastAsyncSeq))
+	_ = e.BraS(lblDispatch)
+
+	_ = e.Bind(lblStartLockstep)
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubLastAsyncSeq))
+
+	// Mark Sub-CPU busy (SubFlag = 0x01) while executing command.
+	_ = e.Bind(lblDispatch)
 	_ = e.Move(m68k.SizeB, m68k.Imm(0x01), m68k.AbsL(scdSubCommSubFlag))
 
 	// Dispatch on COMCMD0.
@@ -454,6 +573,12 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.BccW(m68k.CondEQ, lblCmdReadSec)
 	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdFindFile), m68k.Dn(m68k.D0))
 	_ = e.BccW(m68k.CondEQ, lblCmdFindFile)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdStreamPRGStart), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdStreamPRGStart)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdStreamPRGPoll), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdStreamPRGPoll)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdCopyPRGToWordRAM), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdCopyPRGToWordRAM)
 	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdBURAMRead), m68k.Dn(m68k.D0))
 	_ = e.BccW(m68k.CondEQ, lblCmdBURAMRead)
 	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdBURAMWrite), m68k.Dn(m68k.D0))
@@ -468,6 +593,10 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.BccW(m68k.CondEQ, lblCmdPCMLoadDisc)
 	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdASICRender), m68k.Dn(m68k.D0))
 	_ = e.BccW(m68k.CondEQ, lblCmdASIC)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdASICPerspective), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdASICPersp)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdASICAffine), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdASICAffine)
 
 	// Unknown / custom command (0x8000+): call extension hook if present, else return 0xFFFF.
 	if hooks.CmdAddr != 0 {
@@ -723,6 +852,81 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Move(m68k.SizeW, m68k.Imm(uint32(SCDStatusErrNotFound)), m68k.AbsL(scdSubCOMSTAT0))
 	_ = e.BraW(lblFinish)
 
+	// 0x0022 StreamPRGStart (CMD1..2=LBA, CMD3=sectors, CMD4..5=PRG-RAM dest addr $010000..$07FFFF):
+	// Starts a non-blocking background ROMREADN stream drained inside lblPoll via DD=5 PRG-RAM DMA.
+	_ = e.Bind(lblCmdStreamPRGStart)
+	lblStreamZero := e.NewLabel()
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+2), m68k.Dn(m68k.D1)) // LBA
+	_ = e.MoveQ(0, m68k.D2)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D2)) // sectors
+	_ = e.BccS(m68k.CondEQ, lblStreamZero)
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+8), m68k.Dn(m68k.D3)) // prgDestAddr
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubStreamRemSecs))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D3), m68k.AbsL(scdSubStreamDest))
+	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdSubStreamState)) // StreamActive
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Disp(0, m68k.A0))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D2), m68k.Disp(4, m68k.A0))
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSROMReadN), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.BraW(lblFinish)
+	_ = e.Bind(lblStreamZero)
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubStreamRemSecs))
+	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdSubStreamState)) // StreamDone
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.BraW(lblFinish)
+
+	// 0x0023 StreamPRGPoll -> COMSTAT0=OK, COMSTAT1=status (0=idle,1=active,2=done), COMSTAT2=sectorsRemaining.
+	_ = e.Bind(lblCmdStreamPRGPoll)
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubStreamState), m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubCOMSTAT0+2))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubStreamRemSecs), m68k.AbsL(scdSubCOMSTAT0+4))
+	_ = e.BraW(lblFinish)
+
+	// 0x0024 CopyPRGToWordRAM (CMD1..2=prgSrc, CMD3..4=wordRAMOff, CMD5..6=byteLen):
+	// Copies byteLen bytes from Sub-CPU PRG-RAM into 2M Word RAM using fast longword copies,
+	// then returns Word RAM 2M to Main-CPU (RET = 1).
+	_ = e.Bind(lblCmdCopyPRGToWordRAM)
+	lblCopyPRGDone := e.NewLabel()
+	lblCopyPRGByteOnly := e.NewLabel()
+	lblCopyPRGLongLoop := e.NewLabel()
+	lblCopyPRGTail := e.NewLabel()
+	lblCopyPRGByteLoop := e.NewLabel()
+	_ = e.MoveA(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+2), m68k.A0) // prgSrc
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D1))
+	_ = e.AndI(m68k.SizeL, SegaCDWordRAM2MSize-1, m68k.Dn(m68k.D1))
+	_ = e.AddI(m68k.SizeL, SegaCDWordRAMSub2M, m68k.Dn(m68k.D1))
+	_ = e.MoveA(m68k.SizeL, m68k.Dn(m68k.D1), m68k.A1) // Word RAM dst
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+10), m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondEQ, lblCopyPRGDone)
+	// Fast longword path when both src and dst are even-aligned.
+	_ = e.Move(m68k.SizeL, m68k.An(m68k.A0), m68k.Dn(m68k.D2))
+	_ = e.Or(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Dn(m68k.D2))
+	_ = e.BtstImm(0, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondNE, lblCopyPRGByteOnly)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.Dn(m68k.D2))
+	_ = e.LsrImm(m68k.SizeL, 2, m68k.D2)
+	_ = e.BccS(m68k.CondEQ, lblCopyPRGTail)
+	_ = e.Bind(lblCopyPRGLongLoop)
+	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.A0), m68k.PostInc(m68k.A1))
+	_ = e.SubQ(m68k.SizeL, 1, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondNE, lblCopyPRGLongLoop)
+	_ = e.Bind(lblCopyPRGTail)
+	_ = e.AndI(m68k.SizeL, 0x03, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondEQ, lblCopyPRGDone)
+	_ = e.Bind(lblCopyPRGByteOnly)
+	_ = e.Bind(lblCopyPRGByteLoop)
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.PostInc(m68k.A1))
+	_ = e.SubQ(m68k.SizeL, 1, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondNE, lblCopyPRGByteLoop)
+	_ = e.Bind(lblCopyPRGDone)
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.BsetImm(0, m68k.AbsL(scdSubMemModeByte)) // RET = 1
+	_ = e.BraW(lblFinish)
+
 	// 0x0030 BURAMRead / 0x0031 BURAMWrite via _BURAM ($5F16).
 	// Contract: CMD1=offset, CMD2=length, CMD3..4=Word RAM byte offset (0..$3FFFF).
 	// Stages fixed-filename "_BURAM" record ("CHIBISAV   ") in Word RAM and always returns RET=1.
@@ -769,22 +973,105 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Bind(lblCmdBURAMWrite)
 	lblBURAMWriteErr := e.NewLabel()
 	lblBURAMWriteRet := e.NewLabel()
+	lblBURAMWriteOK := e.NewLabel()
+	lblBURAMWriteDoWrite := e.NewLabel()
+	lblBURAMWriteStageLoop := e.NewLabel()
+	lblBURAMWriteNoPrev := e.NewLabel()
+	lblBURAMWritePrevShiftOK := e.NewLabel()
+	lblBURAMWritePrevClampOK := e.NewLabel()
+	lblBURAMWriteZeroGap := e.NewLabel()
+	lblBURAMWriteZeroLoop := e.NewLabel()
+	lblBURAMWriteGapDone := e.NewLabel()
+	lblBURAMWriteCopyLoop := e.NewLabel()
 	_ = e.Move(m68k.SizeL, m68k.Imm(0x43484942), m68k.AbsL(scdSubScratchParams+0)) // "CHIB"
 	_ = e.Move(m68k.SizeL, m68k.Imm(0x49534156), m68k.AbsL(scdSubScratchParams+4)) // "ISAV"
 	_ = e.Move(m68k.SizeL, m68k.Imm(0x20202000), m68k.AbsL(scdSubScratchParams+8)) // "   \0"
-	_ = e.MoveQ(0, m68k.D2)
-	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+4), m68k.Dn(m68k.D2)) // length
-	_ = e.AddI(m68k.SizeL, 63, m68k.Dn(m68k.D2))
-	_ = e.LsrImm(m68k.SizeL, 6, m68k.D2) // 64-byte _BURAM block count
-	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubScratchParams+12))
+	_ = e.MoveQ(0, m68k.D4)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+2), m68k.Dn(m68k.D4)) // offset
+	_ = e.MoveQ(0, m68k.D5)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+4), m68k.Dn(m68k.D5)) // length
+	_ = e.BccW(m68k.CondEQ, lblBURAMWriteOK)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D4), m68k.Dn(m68k.D2))
+	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D5), m68k.Dn(m68k.D2)) // D2.L = offset + length
+	_ = e.CmpI(m68k.SizeL, 8000, m68k.Dn(m68k.D2))            // 125 * 64-byte _BURAM blocks
+	_ = e.BccW(m68k.CondHI, lblBURAMWriteErr)
 	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D1)) // Word RAM offset
 	_ = e.AndI(m68k.SizeL, SegaCDWordRAM2MSize-1, m68k.Dn(m68k.D1))
 	_ = e.AddI(m68k.SizeL, SegaCDWordRAMSub2M, m68k.Dn(m68k.D1))
+	_ = e.MoveA(m68k.SizeL, m68k.Dn(m68k.D1), m68k.A2)
+	// Fast path when offset == 0: write directly from A2 with D2.L = length.
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D4))
+	_ = e.BccW(m68k.CondEQ, lblBURAMWriteDoWrite)
+	// Non-zero offset: stage src[0:len] in scdSubScratchSector (2048 B), read-modify-write in A2.
+	_ = e.CmpI(m68k.SizeW, 2048, m68k.Dn(m68k.D5))
+	_ = e.BccW(m68k.CondHI, lblBURAMWriteErr)
+	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A0)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A1)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D0))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D0))
+	_ = e.Bind(lblBURAMWriteStageLoop)
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.PostInc(m68k.A1))
+	_ = e.DBcc(m68k.CondRA, m68k.D0, lblBURAMWriteStageLoop)
+	// Read existing "CHIBISAV   " into A2 to preserve [0:offset] and any tail past offset+len.
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD4|m68k.MaskD5|m68k.MaskA2, m68k.PreDec(m68k.SP))
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
-	_ = e.MoveA(m68k.SizeL, m68k.Dn(m68k.D1), m68k.A1)
+	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A1)
+	_ = e.Move(m68k.SizeW, m68k.Imm(buramRead), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubBURAM))
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD4|m68k.MaskD5|m68k.MaskA2)
+	_ = e.BccS(m68k.CondCS, lblBURAMWriteNoPrev)
+	_ = e.MoveQ(0, m68k.D3)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D3))
+	_ = e.LslImm(m68k.SizeL, 5, m68k.D3) // blocks * 32 (flag != 0)
+	_ = e.Tst(m68k.SizeB, m68k.Dn(m68k.D1))
+	_ = e.BccS(m68k.CondNE, lblBURAMWritePrevShiftOK)
+	_ = e.LslImm(m68k.SizeL, 1, m68k.D3) // blocks * 64 (flag == 0)
+	_ = e.Bind(lblBURAMWritePrevShiftOK)
+	_ = e.CmpI(m68k.SizeL, 8000, m68k.Dn(m68k.D3))
+	_ = e.BccS(m68k.CondLS, lblBURAMWritePrevClampOK)
+	_ = e.Move(m68k.SizeL, m68k.Imm(8000), m68k.Dn(m68k.D3))
+	_ = e.Bind(lblBURAMWritePrevClampOK)
+	_ = e.BraS(lblBURAMWriteZeroGap)
+	_ = e.Bind(lblBURAMWriteNoPrev)
+	_ = e.MoveQ(0, m68k.D3)
+	// Zero any unwritten gap [existingBytes : offset].
+	_ = e.Bind(lblBURAMWriteZeroGap)
+	_ = e.Cmp(m68k.SizeL, m68k.Dn(m68k.D4), m68k.D3)
+	_ = e.BccS(m68k.CondHS, lblBURAMWriteGapDone)
+	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A1)
+	_ = e.AddA(m68k.SizeL, m68k.Dn(m68k.D3), m68k.A1)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D4), m68k.Dn(m68k.D0))
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D3), m68k.Dn(m68k.D0))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D0))
+	_ = e.Bind(lblBURAMWriteZeroLoop)
+	_ = e.Clr(m68k.SizeB, m68k.PostInc(m68k.A1))
+	_ = e.DBcc(m68k.CondRA, m68k.D0, lblBURAMWriteZeroLoop)
+	_ = e.Bind(lblBURAMWriteGapDone)
+	// Copy staged src[0:len] into A2 + offset.
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A0)
+	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A1)
+	_ = e.AddA(m68k.SizeL, m68k.Dn(m68k.D4), m68k.A1)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D0))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D0))
+	_ = e.Bind(lblBURAMWriteCopyLoop)
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.PostInc(m68k.A1))
+	_ = e.DBcc(m68k.CondRA, m68k.D0, lblBURAMWriteCopyLoop)
+	// D2.L = max(existingBytes, offset + length).
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D4), m68k.Dn(m68k.D2))
+	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D5), m68k.Dn(m68k.D2))
+	_ = e.Cmp(m68k.SizeL, m68k.Dn(m68k.D2), m68k.D3)
+	_ = e.BccS(m68k.CondLS, lblBURAMWriteDoWrite)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D3), m68k.Dn(m68k.D2))
+	_ = e.Bind(lblBURAMWriteDoWrite)
+	_ = e.AddI(m68k.SizeL, 63, m68k.Dn(m68k.D2))
+	_ = e.LsrImm(m68k.SizeL, 6, m68k.D2) // 64-byte _BURAM block count
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubScratchParams+12))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
+	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A1)
 	_ = e.Move(m68k.SizeW, m68k.Imm(buramWrite), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubBURAM))
 	_ = e.BccS(m68k.CondCS, lblBURAMWriteErr)
+	_ = e.Bind(lblBURAMWriteOK)
 	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
 	_ = e.BraS(lblBURAMWriteRet)
 	_ = e.Bind(lblBURAMWriteErr)
@@ -839,6 +1126,15 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D1))
 	_ = e.LsrImm(m68k.SizeW, 8, m68k.D1)
 	_ = e.AndI(m68k.SizeB, 0x07, m68k.Dn(m68k.D1))
+
+	// Key-off channel D1 first (CDIS bit D1 = 1) before programming channel registers
+	// so the final BCLR guarantees a 1 -> 0 (OFF -> ON) edge on real RF5C164 silicon,
+	// forcing the hardware to reload the ST wave start pointer on every trigger.
+	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubPCMCDISShadow), m68k.Dn(m68k.D2))
+	_ = e.BsetReg(m68k.D1, m68k.Dn(m68k.D2))
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D2), m68k.AbsL(scdSubPCMCDISShadow))
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D2), m68k.AbsL(scdSubPCMCDIS))
+
 	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D1), m68k.Dn(m68k.D2))
 	_ = e.OrI(m68k.SizeB, 0xC0, m68k.Dn(m68k.D2))
 	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D2), m68k.AbsL(scdSubPCMCTRL))
@@ -877,16 +1173,24 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.BraW(lblFinish)
 
 	// 0x0043 PCMLoadDisc (CMD1..2=LBA, CMD3=pcmDestAddr, CMD4=len):
-	// Streams directly from ISO-9660 -> Sub-CPU scratch sector ($7000) -> RF5C164 Wave RAM
-	// in a SINGLE continuous ROMREADN stream (0 per-sector re-seeks!) without touching Word RAM.
+	// Streams directly from ISO-9660 -> Sub-CPU scratch sector ($7000) via DD=5 PRG-RAM
+	// Hardware CDC DMA in a SINGLE continuous ROMREADN stream, then copies to RF5C164
+	// Wave RAM split by 4 KB bank with a 4x-unrolled inner loop (0 per-byte bank checks).
 	_ = e.Bind(lblCmdPCMLoadDisc)
 	lblPCMDiscLoop := e.NewLabel()
 	lblPCMDiscWaitStat := e.NewLabel()
 	lblPCMDiscWaitRead := e.NewLabel()
+	lblPCMDiscWaitEDT := e.NewLabel()
 	lblPCMDiscChunkOK := e.NewLabel()
-	lblPCMDiscCopy := e.NewLabel()
-	lblPCMDiscSameBank := e.NewLabel()
+	lblPCMDiscBankLoop := e.NewLabel()
+	lblPCMDiscBankFit := e.NewLabel()
+	lblPCMDiscUnroll4 := e.NewLabel()
+	lblPCMDiscTailCheck := e.NewLabel()
+	lblPCMDiscTailLoop := e.NewLabel()
+	lblPCMDiscBankNext := e.NewLabel()
 	lblPCMDiscDone := e.NewLabel()
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubStreamState))
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubStreamRemSecs))
 	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+2), m68k.Dn(m68k.D6)) // LBA
 	_ = e.MoveQ(0, m68k.D4)
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D4)) // pcmDestAddr
@@ -898,32 +1202,33 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.AddI(m68k.SizeL, ISOSectorSize-1, m68k.Dn(m68k.D1))
 	_ = e.LsrImm(m68k.SizeL, 8, m68k.D1)
 	_ = e.LsrImm(m68k.SizeL, 3, m68k.D1)
-	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD3|m68k.MaskD4|m68k.MaskD5, m68k.PreDec(m68k.SP))
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD4|m68k.MaskD5, m68k.PreDec(m68k.SP))
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D6), m68k.Disp(0, m68k.A0))
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Disp(4, m68k.A0))
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSROMReadN), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
-	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD3|m68k.MaskD4|m68k.MaskD5)
-	_ = e.MoveQ(-1, m68k.D3) // cached Wave RAM bank = invalid
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD4|m68k.MaskD5)
 	_ = e.Bind(lblPCMDiscLoop)
-	// Pull next contiguous sector from CDC into scdSubScratchSector without re-seeking.
-	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD3|m68k.MaskD4|m68k.MaskD5, m68k.PreDec(m68k.SP))
+	// Pull next contiguous sector via DD=5 PRG-RAM Hardware CDC DMA into scdSubScratchSector ($7000).
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD4|m68k.MaskD5, m68k.PreDec(m68k.SP))
 	_ = e.Bind(lblPCMDiscWaitStat)
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCStat), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
 	_ = e.BccS(m68k.CondCS, lblPCMDiscWaitStat)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x05), m68k.AbsL(scdSubCDCMode))
+	_ = e.Move(m68k.SizeW, m68k.Imm(scdSubScratchSector>>3), m68k.AbsL(scdSubCDCDMAAddr))
 	_ = e.Bind(lblPCMDiscWaitRead)
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
 	_ = e.BccS(m68k.CondCS, lblPCMDiscWaitRead)
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A0)
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchHeader), m68k.A1)
-	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCTrn), m68k.Dn(m68k.D0))
-	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.Bind(lblPCMDiscWaitEDT)
+	_ = e.BtstImm(7, m68k.AbsL(scdSubCDCMode))
+	_ = e.BccS(m68k.CondEQ, lblPCMDiscWaitEDT)
 	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCAck), m68k.Dn(m68k.D0))
 	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
-	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD3|m68k.MaskD4|m68k.MaskD5)
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD4|m68k.MaskD5)
+	// D2 = min(D5, 2048); D5 -= D2.
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D2))
 	_ = e.CmpI(m68k.SizeW, ISOSectorSize, m68k.Dn(m68k.D2))
 	_ = e.BccS(m68k.CondLS, lblPCMDiscChunkOK)
@@ -931,26 +1236,52 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Bind(lblPCMDiscChunkOK)
 	_ = e.Sub(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D5))
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A0)
-	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D2))
-	_ = e.Bind(lblPCMDiscCopy)
+	// Copy D2 bytes split by 4 KB RF5C164 Wave RAM bank boundaries.
+	_ = e.Bind(lblPCMDiscBankLoop)
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D4), m68k.Dn(m68k.D0))
 	_ = e.LsrImm(m68k.SizeW, 8, m68k.D0)
 	_ = e.LsrImm(m68k.SizeW, 4, m68k.D0) // bank = (pcmDestAddr >> 12) & 0x0F
-	_ = e.Cmp(m68k.SizeB, m68k.Dn(m68k.D3), m68k.D0)
-	_ = e.BccS(m68k.CondEQ, lblPCMDiscSameBank)
-	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.Dn(m68k.D3))
-	_ = e.OrI(m68k.SizeB, 0x80, m68k.Dn(m68k.D0)) // ON=1, MOD=0 (wave bank select)
+	_ = e.OrI(m68k.SizeB, 0x80, m68k.Dn(m68k.D0))
 	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.AbsL(scdSubPCMCTRL))
-	_ = e.Bind(lblPCMDiscSameBank)
 	_ = e.MoveQ(0, m68k.D1)
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D4), m68k.Dn(m68k.D1))
-	_ = e.AndI(m68k.SizeL, 0x0FFF, m68k.Dn(m68k.D1))
-	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Dn(m68k.D1)) // odd-byte stride = 2
+	_ = e.AndI(m68k.SizeL, 0x0FFF, m68k.Dn(m68k.D1)) // bankOff
+	// D3 = min(D2, 0x1000 - bankOff).
+	_ = e.Move(m68k.SizeW, m68k.Imm(0x1000), m68k.Dn(m68k.D3))
+	_ = e.Sub(m68k.SizeW, m68k.Dn(m68k.D1), m68k.Dn(m68k.D3))
+	_ = e.Cmp(m68k.SizeW, m68k.Dn(m68k.D2), m68k.D3)
+	_ = e.BccS(m68k.CondLS, lblPCMDiscBankFit)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D3))
+	_ = e.Bind(lblPCMDiscBankFit)
+	_ = e.Add(m68k.SizeW, m68k.Dn(m68k.D3), m68k.Dn(m68k.D4))
+	_ = e.Sub(m68k.SizeW, m68k.Dn(m68k.D3), m68k.Dn(m68k.D2))
+	// A1 = scdSubPCMWaveRAM + (bankOff << 1).
+	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Dn(m68k.D1))
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubPCMWaveRAM), m68k.A1)
 	_ = e.AddA(m68k.SizeL, m68k.Dn(m68k.D1), m68k.A1)
+	// 4x unrolled byte -> odd-byte Wave RAM copy while D3 >= 4.
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D3), m68k.Dn(m68k.D0))
+	_ = e.LsrImm(m68k.SizeW, 2, m68k.D0)
+	_ = e.BccS(m68k.CondEQ, lblPCMDiscTailCheck)
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D0))
+	_ = e.Bind(lblPCMDiscUnroll4)
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.Disp(0, m68k.A1))
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.Disp(2, m68k.A1))
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.Disp(4, m68k.A1))
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.Disp(6, m68k.A1))
+	_ = e.AddQ(m68k.SizeL, 8, m68k.An(m68k.A1))
+	_ = e.DBcc(m68k.CondRA, m68k.D0, lblPCMDiscUnroll4)
+	_ = e.Bind(lblPCMDiscTailCheck)
+	_ = e.AndI(m68k.SizeW, 0x03, m68k.Dn(m68k.D3))
+	_ = e.BccS(m68k.CondEQ, lblPCMDiscBankNext)
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D3))
+	_ = e.Bind(lblPCMDiscTailLoop)
 	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A0), m68k.Ind(m68k.A1))
-	_ = e.AddQ(m68k.SizeW, 1, m68k.Dn(m68k.D4))
-	_ = e.DBcc(m68k.CondRA, m68k.D2, lblPCMDiscCopy)
+	_ = e.AddQ(m68k.SizeL, 2, m68k.An(m68k.A1))
+	_ = e.DBcc(m68k.CondRA, m68k.D3, lblPCMDiscTailLoop)
+	_ = e.Bind(lblPCMDiscBankNext)
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondNE, lblPCMDiscBankLoop)
 	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D5))
 	_ = e.BccW(m68k.CondNE, lblPCMDiscLoop)
 	_ = e.Bind(lblPCMDiscDone)
@@ -966,7 +1297,12 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	//   CMD6 -> $FF8064 (VDotSize)
 	//   CMD7 -> hi byte $FF805C (VCellSize), lo 3 bits $FF8060 (ImageOffset)
 	_ = e.Bind(lblCmdASIC)
+	lblASICWaitWR := e.NewLabel()
 	lblWaitASIC := e.NewLabel()
+	// Wait until Sub-CPU owns 2M Word RAM (RET bit 0 of $FF8003 == 0) before starting ASIC.
+	_ = e.Bind(lblASICWaitWR)
+	_ = e.BtstImm(0, m68k.AbsL(scdSubMemModeByte))
+	_ = e.BccS(m68k.CondNE, lblASICWaitWR)
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+2), m68k.AbsL(scdSubASICBase+0)) // StampDataSize ($FF8058)
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+4), m68k.AbsL(scdSubASICBase+2)) // StampMapBase ($FF805A)
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+14), m68k.Dn(m68k.D0))           // CMD7 = (VCell<<8)|Offset
@@ -979,21 +1315,286 @@ func BuildDefaultSegaCDSPWithHooks(hooks SegaCDSPHooks) ([]byte, error) {
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+10), m68k.AbsL(scdSubASICBase+10)) // HDotSize ($FF8062)
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+12), m68k.AbsL(scdSubASICBase+12)) // VDotSize ($FF8064)
 	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+8), m68k.AbsL(scdSubASICBase+14))  // TraceTableBase ($FF8066, starts ASIC)
+	lblASICDone := e.NewLabel()
 	_ = e.Bind(lblWaitASIC)
 	_ = e.Tst(m68k.SizeW, m68k.AbsL(scdSubASICBase))
 	_ = e.BccS(m68k.CondMI, lblWaitASIC)
+	_ = e.Bind(lblASICDone)
 	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
 	// Return Word RAM 2M to Main-CPU (RET = 1).
 	_ = e.BsetImm(0, m68k.AbsL(scdSubMemModeByte))
+	_ = e.BraW(lblFinish)
 
-	// Lockstep completion: SubFlag = MainFlag (D7.B), wait MainFlag == 0, clear SubFlag.
+	// 0x0051 ASICPerspective: Sub-CPU generates 3D perspective floor trace directly in
+	// 2M Word RAM (12.5 MHz, zero Main-CPU trace math) and runs ASIC.
+	//   CMD1=camX (i16), CMD2=camY (i16), CMD3=camZ (u16), CMD4=scrollY (u16),
+	//   CMD5=HDotSize, CMD6=VDotSize, CMD7=(noRepeat<<15)|((wordRAMBase>>8)&0x03FF).
+	//   When (CMD7&0x7FFF)==0: legacy layout map=$04000, trace=$04800, img=$08000.
+	//   Otherwise: compact 32 KB layout map=base+$4000, trace=base+$4800, img=base+$5000.
+	lblRunStdASIC := e.NewLabel()
+	_ = e.Bind(lblCmdASICPersp)
+	lblPerspWaitWR := e.NewLabel()
+	lblPerspZNonZero := e.NewLabel()
+	lblPerspZClamped := e.NewLabel()
+	lblPerspLoop := e.NewLabel()
+	_ = e.Bind(lblPerspWaitWR)
+	_ = e.BtstImm(0, m68k.AbsL(scdSubMemModeByte))
+	_ = e.BccS(m68k.CondNE, lblPerspWaitWR)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D7), m68k.PreDec(m68k.SP))
+	// A0 = SegaCDWordRAMSub2M + ((COMCMD7 & 0x03FF) << 8) + 0x04800
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+14), m68k.Dn(m68k.D0))
+	_ = e.AndI(m68k.SizeW, 0x03FF, m68k.Dn(m68k.D0))
+	_ = e.LslImm(m68k.SizeL, 8, m68k.D0)
+	_ = e.AddI(m68k.SizeL, SegaCDWordRAMSub2M+0x04800, m68k.Dn(m68k.D0))
+	_ = e.MoveA(m68k.SizeL, m68k.Dn(m68k.D0), m68k.A0)
+	// D1.L = int32(camX) << 3
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+2), m68k.Dn(m68k.D1))
+	_ = e.ExtL(m68k.D1)
+	_ = e.AslImm(m68k.SizeL, 3, m68k.D1)
+	// D2.L = (int32(camY) + int32(uint16(scrollY))) << 3
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+4), m68k.Dn(m68k.D2))
+	_ = e.ExtL(m68k.D2)
+	_ = e.Clr(m68k.SizeL, m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+8), m68k.Dn(m68k.D0))
+	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D0), m68k.Dn(m68k.D2))
+	_ = e.AslImm(m68k.SizeL, 3, m68k.D2)
+	// D3.L = uint32(clamp(camZ, 1..2047)) << 8
+	_ = e.Clr(m68k.SizeL, m68k.Dn(m68k.D3))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D3))
+	_ = e.BccS(m68k.CondNE, lblPerspZNonZero)
+	_ = e.Move(m68k.SizeW, m68k.Imm(48), m68k.Dn(m68k.D3))
+	_ = e.Bind(lblPerspZNonZero)
+	_ = e.CmpI(m68k.SizeW, 2047, m68k.Dn(m68k.D3))
+	_ = e.BccS(m68k.CondLS, lblPerspZClamped)
+	_ = e.Move(m68k.SizeW, m68k.Imm(2047), m68k.Dn(m68k.D3))
+	_ = e.Bind(lblPerspZClamped)
+	_ = e.LslImm(m68k.SizeL, 8, m68k.D3)
+	// D4.W = halfW = HDotSize >> 1 (COMCMD5), D5.W = 16 (denom), D6.W = VDotSize (COMCMD6)
+	lblPerspEmpty := e.NewLabel()
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+10), m68k.Dn(m68k.D4))
+	_ = e.LsrImm(m68k.SizeW, 1, m68k.D4)
+	_ = e.Move(m68k.SizeW, m68k.Imm(16), m68k.Dn(m68k.D5))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+12), m68k.Dn(m68k.D6))
+	_ = e.BccS(m68k.CondEQ, lblPerspEmpty)
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D6))
+	_ = e.Bind(lblPerspLoop)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D3), m68k.Dn(m68k.D0))
+	_ = e.DivU(m68k.Dn(m68k.D5), m68k.D0)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D7))
+	_ = e.MulU(m68k.Dn(m68k.D4), m68k.D7)
+	_ = e.LsrImm(m68k.SizeL, 8, m68k.D7)
+	_ = e.Neg(m68k.SizeL, m68k.Dn(m68k.D7))
+	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Dn(m68k.D7))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D7), m68k.PostInc(m68k.A0)) // StartX
+	_ = e.Clr(m68k.SizeL, m68k.Dn(m68k.D7))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D7))
+	_ = e.LsrImm(m68k.SizeW, 1, m68k.D7)
+	_ = e.Add(m68k.SizeL, m68k.Dn(m68k.D2), m68k.Dn(m68k.D7))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D7), m68k.PostInc(m68k.A0)) // StartY
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.PostInc(m68k.A0)) // DeltaX
+	_ = e.Clr(m68k.SizeW, m68k.PostInc(m68k.A0))                    // DeltaY = 0
+	_ = e.AddQ(m68k.SizeW, 1, m68k.Dn(m68k.D5))
+	_ = e.DBcc(m68k.CondRA, m68k.D6, lblPerspLoop)
+	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D7))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+10), m68k.Dn(m68k.D5)) // HDotSize
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+12), m68k.Dn(m68k.D6)) // VDotSize
+	_ = e.BraW(lblRunStdASIC)
+	_ = e.Bind(lblPerspEmpty)
+	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D7))
+	_ = e.BraW(lblASICDone)
+
+	// 0x0052 ASICAffine: Sub-CPU computes sin/cos + 2D affine trace at $084800 and runs ASIC.
+	//   CMD1=centerX (i16), CMD2=centerY (i16), CMD3=scaleX (u16 8.8), CMD4=scaleY (u16 8.8),
+	//   CMD5=(angle<<8)|VDotSize, CMD6=HDotSize.
+	lblSubSin511 := e.NewLabel()
+	lblQSinTbl := e.NewLabel()
+	_ = e.Bind(lblCmdASICAffine)
+	lblAffWaitWR := e.NewLabel()
+	lblAffLoop := e.NewLabel()
+	_ = e.Bind(lblAffWaitWR)
+	_ = e.BtstImm(0, m68k.AbsL(scdSubMemModeByte))
+	_ = e.BccS(m68k.CondNE, lblAffWaitWR)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D7), m68k.PreDec(m68k.SP))
+	// Compute sinA (D1.W) and cosA (D2.W) in 5.11 fixed-point via Sub-CPU quarter-wave LUT.
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+10), m68k.Dn(m68k.D5))
+	_ = e.LsrImm(m68k.SizeW, 8, m68k.D5) // D5.W = angle (0..255)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D0))
+	_ = e.BsrW(lblSubSin511)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D1)) // D1.W = sinA
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D0))
+	_ = e.AddI(m68k.SizeW, 64, m68k.Dn(m68k.D0))
+	_ = e.BsrW(lblSubSin511)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D2)) // D2.W = cosA
+	// dxdx = (cosA * scaleX) >> 8 -> D3.W; dydx = (sinA * scaleX) >> 8 -> D4.W
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D3))
+	_ = e.MulS(m68k.AbsL(scdSubCOMCMD0+6), m68k.D3)
+	_ = e.AsrImm(m68k.SizeL, 8, m68k.D3)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.Dn(m68k.D4))
+	_ = e.MulS(m68k.AbsL(scdSubCOMCMD0+6), m68k.D4)
+	_ = e.AsrImm(m68k.SizeL, 8, m68k.D4)
+	// dxdy = (-sinA * scaleY) >> 8 -> A1 (sign-ext 32); dydy = (cosA * scaleY) >> 8 -> A2
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.Dn(m68k.D7))
+	_ = e.Neg(m68k.SizeW, m68k.Dn(m68k.D7))
+	_ = e.MulS(m68k.AbsL(scdSubCOMCMD0+8), m68k.D7)
+	_ = e.AsrImm(m68k.SizeL, 8, m68k.D7)
+	_ = e.MoveA(m68k.SizeW, m68k.Dn(m68k.D7), m68k.A1)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D7))
+	_ = e.MulS(m68k.AbsL(scdSubCOMCMD0+8), m68k.D7)
+	_ = e.AsrImm(m68k.SizeL, 8, m68k.D7)
+	_ = e.MoveA(m68k.SizeW, m68k.Dn(m68k.D7), m68k.A2)
+	// A0 = trace table ($080000 + base + $04800), D6.W = VDotSize,
+	// D5.W = halfX = HDotSize >> 1, D0.W = halfY = VDotSize >> 1.
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+14), m68k.Dn(m68k.D0))
+	_ = e.AndI(m68k.SizeW, 0x03FF, m68k.Dn(m68k.D0))
+	_ = e.LslImm(m68k.SizeL, 8, m68k.D0)
+	_ = e.AddI(m68k.SizeL, SegaCDWordRAMSub2M+0x04800, m68k.Dn(m68k.D0))
+	_ = e.MoveA(m68k.SizeL, m68k.Dn(m68k.D0), m68k.A0)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+12), m68k.Dn(m68k.D5))
+	_ = e.LsrImm(m68k.SizeW, 1, m68k.D5)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+10), m68k.Dn(m68k.D6))
+	_ = e.AndI(m68k.SizeW, 0x00FF, m68k.Dn(m68k.D6))
+	_ = e.BccW(m68k.CondEQ, lblPerspEmpty)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D6), m68k.Dn(m68k.D0))
+	_ = e.LsrImm(m68k.SizeW, 1, m68k.D0)
+	// D1.L = (int32(centerX)<<11) - halfX*dxdx - halfY*dxdy
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+2), m68k.Dn(m68k.D1))
+	_ = e.ExtL(m68k.D1)
+	_ = e.AslImm(m68k.SizeL, 8, m68k.D1)
+	_ = e.AslImm(m68k.SizeL, 3, m68k.D1)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D7))
+	_ = e.MulS(m68k.Dn(m68k.D3), m68k.D7)
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D7), m68k.Dn(m68k.D1))
+	_ = e.Move(m68k.SizeW, m68k.An(m68k.A1), m68k.Dn(m68k.D7))
+	_ = e.MulS(m68k.Dn(m68k.D0), m68k.D7)
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D7), m68k.Dn(m68k.D1))
+	// D2.L = (int32(centerY)<<11) - halfX*dydx - halfY*dydy
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+4), m68k.Dn(m68k.D2))
+	_ = e.ExtL(m68k.D2)
+	_ = e.AslImm(m68k.SizeL, 8, m68k.D2)
+	_ = e.AslImm(m68k.SizeL, 3, m68k.D2)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.Dn(m68k.D7))
+	_ = e.MulS(m68k.Dn(m68k.D4), m68k.D7)
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D7), m68k.Dn(m68k.D2))
+	_ = e.Move(m68k.SizeW, m68k.An(m68k.A2), m68k.Dn(m68k.D7))
+	_ = e.MulS(m68k.Dn(m68k.D0), m68k.D7)
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D7), m68k.Dn(m68k.D2))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D6))
+	_ = e.Bind(lblAffLoop)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Dn(m68k.D7))
+	_ = e.AsrImm(m68k.SizeL, 8, m68k.D7)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D7), m68k.PostInc(m68k.A0)) // StartX
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D2), m68k.Dn(m68k.D7))
+	_ = e.AsrImm(m68k.SizeL, 8, m68k.D7)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D7), m68k.PostInc(m68k.A0)) // StartY
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D3), m68k.PostInc(m68k.A0)) // DeltaX
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D4), m68k.PostInc(m68k.A0)) // DeltaY
+	_ = e.Add(m68k.SizeL, m68k.An(m68k.A1), m68k.Dn(m68k.D1))
+	_ = e.Add(m68k.SizeL, m68k.An(m68k.A2), m68k.Dn(m68k.D2))
+	_ = e.DBcc(m68k.CondRA, m68k.D6, lblAffLoop)
+	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D7))
+	// D5.W = HDotSize (CMD6), D6.W = VDotSize (CMD5 & 0xFF)
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+12), m68k.Dn(m68k.D5))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+10), m68k.Dn(m68k.D6))
+	_ = e.AndI(m68k.SizeW, 0x00FF, m68k.Dn(m68k.D6))
+
+	// Shared ASIC trigger (D5.W=HDotSize, D6.W=VDotSize, COMCMD7=(noRepeat<<15)|(base>>8)):
+	//   StampDataSize=$0001 (RPT=1) or $0000 (RPT=0 when COMCMD7 bit 15 == 1).
+	//   Legacy (base==0): Map=$04000, Trace=$04800, Img=$08000.
+	//   Compact 2M (base!=0): Map=base+$4000, Trace=base+$4800, Img=base+$5000.
+	_ = e.Bind(lblRunStdASIC)
+	lblStdNoRpt := e.NewLabel()
+	lblStdStampWr := e.NewLabel()
+	lblStdImgCompact := e.NewLabel()
+	lblStdImgWr := e.NewLabel()
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+14), m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondMI, lblStdNoRpt)
+	_ = e.Move(m68k.SizeW, m68k.Imm(0x0001), m68k.Dn(m68k.D0))
+	_ = e.BraS(lblStdStampWr)
+	_ = e.Bind(lblStdNoRpt)
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.Bind(lblStdStampWr)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubASICBase+0)) // StampDataSize ($FF8058)
+	_ = e.AndI(m68k.SizeW, 0x03FF, m68k.Dn(m68k.D2))
+	_ = e.LslImm(m68k.SizeW, 6, m68k.D2) // D2.W = wordRAMBase >> 2
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D0))
+	_ = e.AddI(m68k.SizeW, 0x1000, m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubASICBase+2)) // StampMapBase ((base+$04000)>>2)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D6), m68k.Dn(m68k.D0))
+	_ = e.LsrImm(m68k.SizeW, 3, m68k.D0)
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubASICBase+4)) // VCellSize ($FF805C)
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondNE, lblStdImgCompact)
+	_ = e.Move(m68k.SizeW, m68k.Imm(0x2000), m68k.Dn(m68k.D0)) // Legacy ImageBufferBase ($08000>>2)
+	_ = e.BraS(lblStdImgWr)
+	_ = e.Bind(lblStdImgCompact)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D0))
+	_ = e.AddI(m68k.SizeW, 0x1400, m68k.Dn(m68k.D0)) // Compact 2M ImageBufferBase ((base+$05000)>>2)
+	_ = e.Bind(lblStdImgWr)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubASICBase+6))
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubASICBase+8)) // ImageOffset = 0
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D5), m68k.AbsL(scdSubASICBase+10))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D6), m68k.AbsL(scdSubASICBase+12))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D0))
+	_ = e.AddI(m68k.SizeW, 0x1200, m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubASICBase+14)) // TraceTableBase ((base+$04800)>>2, starts ASIC)
+	_ = e.BraW(lblWaitASIC)
+
+	// Completion: acknowledge SubFlag = MainFlag (D7.B).
+	// For async fire-and-forget commands (D7.B >= 0x80), return directly to lblPoll
+	// without waiting for MainFlag == 0. For lockstep commands (0x02..0x7F), wait for
+	// MainFlag == 0 and clear SubFlag = 0.
 	_ = e.Bind(lblFinish)
 	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D7), m68k.AbsL(scdSubCommSubFlag))
+	_ = e.Tst(m68k.SizeB, m68k.Dn(m68k.D7))
+	_ = e.BccW(m68k.CondMI, lblPoll)
 	_ = e.Bind(lblWaitMainClear)
 	_ = e.Tst(m68k.SizeB, m68k.AbsL(scdSubCommMainFlag))
 	_ = e.BccS(m68k.CondNE, lblWaitMainClear)
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubCommSubFlag))
 	_ = e.BraW(lblPoll)
+
+	// Subroutine lblSubSin511: D0.B = angle (0..255) -> D0.W = signed 5.11 sine (-2048..2048).
+	// Clobbers D0, D7, A3.
+	_ = e.Bind(lblSubSin511)
+	lblSinNoMirror := e.NewLabel()
+	lblSinDone := e.NewLabel()
+	_ = e.AndI(m68k.SizeW, 0x00FF, m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D7))
+	_ = e.AndI(m68k.SizeW, 63, m68k.Dn(m68k.D0))
+	_ = e.BtstImm(6, m68k.Dn(m68k.D7))
+	_ = e.BccS(m68k.CondEQ, lblSinNoMirror)
+	_ = e.Neg(m68k.SizeW, m68k.Dn(m68k.D0))
+	_ = e.AddI(m68k.SizeW, 64, m68k.Dn(m68k.D0))
+	_ = e.Bind(lblSinNoMirror)
+	_ = e.Add(m68k.SizeW, m68k.Dn(m68k.D0), m68k.Dn(m68k.D0))
+	_ = e.LeaPC(lblQSinTbl, m68k.A3)
+	_ = e.AddA(m68k.SizeW, m68k.Dn(m68k.D0), m68k.A3)
+	_ = e.Move(m68k.SizeW, m68k.Ind(m68k.A3), m68k.Dn(m68k.D0))
+	_ = e.BtstImm(7, m68k.Dn(m68k.D7))
+	_ = e.BccS(m68k.CondEQ, lblSinDone)
+	_ = e.Neg(m68k.SizeW, m68k.Dn(m68k.D0))
+	_ = e.Bind(lblSinDone)
+	_ = e.Rts()
+
+	// 65-entry quarter-wave 5.11 sine LUT (angles 0..64 -> 0..90 deg, 130 bytes).
+	_ = e.Bind(lblQSinTbl)
+	qSin511 := [65]uint16{
+		0, 50, 100, 151, 201, 251, 301, 350,
+		400, 449, 498, 546, 595, 642, 690, 737,
+		784, 830, 876, 921, 965, 1009, 1053, 1096,
+		1138, 1179, 1220, 1260, 1299, 1338, 1375, 1412,
+		1448, 1483, 1517, 1551, 1583, 1615, 1645, 1674,
+		1703, 1730, 1757, 1782, 1806, 1829, 1851, 1872,
+		1892, 1911, 1928, 1945, 1960, 1974, 1987, 1998,
+		2009, 2018, 2026, 2033, 2038, 2042, 2046, 2047,
+		2048,
+	}
+	for _, w := range qSin511 {
+		_ = e.EmitWord(w)
+	}
 
 	code, err := e.Bytes()
 	if err != nil {
@@ -1317,4 +1918,471 @@ func emitWRAMHBlankISR(targetAddr uint32) ([]byte, error) {
 	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD0|m68k.MaskD1|m68k.MaskA0|m68k.MaskA1)
 	_ = e.Rte()
 	return e.Bytes()
+}
+
+type scdDualSubBootStub struct {
+	bytes        []byte
+	cacheBaseOff int
+	cacheEndOff  int
+	bssBaseOff   int
+	bssCountOff  int
+	entryOff     int
+}
+
+// emitSegaCDDualSubBootStub emits the compact Sub-68K boot stub at $008080 for SUB.BIN.
+// It switches SP to $080000 (8 KB+ PRG-RAM stack), records free PRG-RAM cache bounds at
+// $008040/$008044/$008048, zeroes .bss, enables interrupts, and calls Go main().
+func emitSegaCDDualSubBootStub(hasBSS bool) (*scdDualSubBootStub, error) {
+	e := m68k.NewEmitter()
+	s := &scdDualSubBootStub{}
+
+	_ = e.MoveToSR(m68k.Imm(0x2700))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(SegaCDDualSubStackTop), m68k.SP)
+
+	s.cacheBaseOff = e.PC() + 2
+	_ = e.Move(m68k.SizeL, m68k.Imm(0), m68k.AbsL(SegaCDSubCacheBaseAddr))
+	s.cacheEndOff = e.PC() + 2
+	_ = e.Move(m68k.SizeL, m68k.Imm(0), m68k.AbsL(SegaCDSubCacheEndAddr))
+	_ = e.Move(m68k.SizeL, m68k.Imm(SegaCDSubHeaderMagic), m68k.AbsL(SegaCDSubHeaderMagicAddr))
+
+	if hasBSS {
+		bssLoop := e.NewLabel()
+		s.bssBaseOff = e.PC() + 2
+		_ = e.MoveA(m68k.SizeL, m68k.Imm(0), m68k.A1)
+		s.bssCountOff = e.PC() + 2
+		_ = e.Move(m68k.SizeL, m68k.Imm(0), m68k.Dn(m68k.D0))
+		_ = e.Bind(bssLoop)
+		_ = e.Clr(m68k.SizeW, m68k.PostInc(m68k.A1))
+		_ = e.SubQ(m68k.SizeL, 1, m68k.Dn(m68k.D0))
+		_ = e.BccS(m68k.CondNE, bssLoop)
+	}
+
+	_ = e.MoveToSR(m68k.Imm(0x2000))
+	s.entryOff = e.PC() + 2
+	_ = e.Jsr(m68k.AbsL(0))
+
+	haltLoop := e.NewLabel()
+	_ = e.Bind(haltLoop)
+	_ = e.MoveToSR(m68k.Imm(0x2700))
+	_ = e.Stop(0x2700)
+	_ = e.BraS(haltLoop)
+
+	e.Align2()
+	code, err := e.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("rom: Sega CD Dual-CPU Sub boot stub encode error: %w", err)
+	}
+	s.bytes = code
+	return s, nil
+}
+
+// BuildDualCPUSegaCDSP builds the compact Dual-CPU Sub-CPU Boot SP (~1.2 KB at $006000)
+// that fits inside the 30 KB Sega CD System Area (LBA 1..15) alongside BuildDefaultSegaCDIP.
+//
+// Boot lifecycle:
+//  1. Serves IP's FindFile("MAIN.BIN") + ReadSectors into 2M Word RAM ($080000 -> RET=1),
+//     caching ISO-9660 root directory sector 0 at $007840..$00803F.
+//  2. Serves WRAM-resident MAIN.BIN's CmdBootSub (0x0004, COMCMD1=initial Word RAM mode):
+//     locates "SUB.BIN" in the cached root dir, streams it directly into Sub PRG-RAM
+//     at SegaCDDualSubBase ($008080) via Hardware CDC DMA (DD=5), configures Word RAM
+//     1M/1M or 2M mode, completes lockstep ack, sets SubFlag=0xFE (DualFlagBooting),
+//     and jumps to $008080.
+//  3. Keeps SP_INT2 resident to count Main->Sub INT2 interrupts at $00804C.
+func BuildDualCPUSegaCDSP() ([]byte, error) {
+	e := m68k.NewEmitter()
+
+	// Standard 32-byte Sega CD SP module header at $006000..$00601F.
+	_ = e.EmitBytes([]byte("MAIN       \x00"))
+	_ = e.EmitWord(0x0100)
+	_ = e.EmitWord(0x0000)
+	_ = e.EmitLong(0x00000000)
+	_ = e.EmitLong(0x00000000)
+	_ = e.EmitLong(0x00000020)
+	_ = e.EmitLong(0x00000000)
+
+	tableOff := e.PC()
+	_ = e.EmitWord(0) // SP_INIT
+	_ = e.EmitWord(0) // SP_MAIN
+	_ = e.EmitWord(0) // SP_INT2
+	_ = e.EmitWord(0) // SP_USER
+	_ = e.EmitWord(0) // Terminator
+
+	lblInit := e.NewLabel()
+	lblMain := e.NewLabel()
+	lblInt2 := e.NewLabel()
+	lblUser := e.NewLabel()
+
+	// --- SP_INIT ---
+	_ = e.Bind(lblInit)
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubCommSubFlag))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdSubCOMSTAT0+4))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdSubCOMSTAT0+8))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdSubCOMSTAT0+12))
+	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdSubPCMCDISShadow))
+	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdSubPCMCDIS))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubDirCacheState))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(SegaCDSubINT2CountAddr))
+	_ = e.Rts()
+
+	// --- SP_INT2 (kept resident for Dual-CPU Main->Sub INT2 doorbells) ---
+	_ = e.Bind(lblInt2)
+	_ = e.AddQ(m68k.SizeL, 1, m68k.AbsL(SegaCDSubINT2CountAddr))
+	_ = e.Rts()
+
+	// --- SP_USER ---
+	_ = e.Bind(lblUser)
+	_ = e.Rts()
+
+	// --- Helper: lblReadSub(D1.L=LBA, D2.W=count, A2=dst) -> D0.W=0 ---
+	lblReadSub := e.NewLabel()
+	lblReadDone := e.NewLabel()
+	lblReadModePRGDMA := e.NewLabel()
+	lblReadModeCDCTRN := e.NewLabel()
+	lblReadModeReady := e.NewLabel()
+	lblReadLoop := e.NewLabel()
+	lblWaitCDCStat := e.NewLabel()
+	lblReadUseTrn := e.NewLabel()
+	lblWaitDMARead := e.NewLabel()
+	lblWaitDMAEDT := e.NewLabel()
+	lblWaitTrnRead := e.NewLabel()
+	lblReadAck := e.NewLabel()
+
+	_ = e.Bind(lblReadSub)
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD1|m68k.MaskD2|m68k.MaskD3|m68k.MaskD4|m68k.MaskA0|m68k.MaskA1|m68k.MaskA2, m68k.PreDec(m68k.SP))
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D2))
+	_ = e.BccW(m68k.CondEQ, lblReadDone)
+
+	_ = e.Move(m68k.SizeL, m68k.An(m68k.A2), m68k.Dn(m68k.D0))
+	_ = e.AndI(m68k.SizeL, 0x07, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondNE, lblReadModeCDCTRN)
+	_ = e.CmpA(m68k.SizeL, m68k.Imm(SegaCDWordRAMSub2M), m68k.A2)
+	_ = e.BccS(m68k.CondLO, lblReadModePRGDMA)
+	_ = e.MoveQ(0x07, m68k.D4) // DD=7: 2M Word RAM Hardware CDC DMA
+	_ = e.BraS(lblReadModeReady)
+	_ = e.Bind(lblReadModePRGDMA)
+	_ = e.MoveQ(0x05, m68k.D4) // DD=5: Sub-CPU PRG-RAM Hardware CDC DMA
+	_ = e.BraS(lblReadModeReady)
+	_ = e.Bind(lblReadModeCDCTRN)
+	_ = e.MoveQ(0x03, m68k.D4) // DD=3: CDCTRN fallback
+	_ = e.Bind(lblReadModeReady)
+
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchParams), m68k.A0)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.Disp(0, m68k.A0))
+	_ = e.MoveQ(0, m68k.D3)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.Dn(m68k.D3))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D3), m68k.Disp(4, m68k.A0))
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSROMReadN), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D2))
+	_ = e.Bind(lblReadLoop)
+	_ = e.Bind(lblWaitCDCStat)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCStat), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblWaitCDCStat)
+
+	_ = e.CmpI(m68k.SizeB, 0x03, m68k.Dn(m68k.D4))
+	_ = e.BccS(m68k.CondEQ, lblReadUseTrn)
+
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D4), m68k.AbsL(scdSubCDCMode))
+	_ = e.Move(m68k.SizeL, m68k.An(m68k.A2), m68k.Dn(m68k.D0))
+	_ = e.LsrImm(m68k.SizeL, 3, m68k.D0)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubCDCDMAAddr))
+	_ = e.Bind(lblWaitDMARead)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblWaitDMARead)
+	_ = e.Bind(lblWaitDMAEDT)
+	_ = e.BtstImm(7, m68k.AbsL(scdSubCDCMode))
+	_ = e.BccS(m68k.CondEQ, lblWaitDMAEDT)
+	_ = e.BraS(lblReadAck)
+
+	_ = e.Bind(lblReadUseTrn)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x03), m68k.AbsL(scdSubCDCMode))
+	_ = e.Bind(lblWaitTrnRead)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCRead), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+	_ = e.BccS(m68k.CondCS, lblWaitTrnRead)
+	_ = e.MoveA(m68k.SizeL, m68k.An(m68k.A2), m68k.A0)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchHeader), m68k.A1)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCTrn), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+
+	_ = e.Bind(lblReadAck)
+	_ = e.Move(m68k.SizeW, m68k.Imm(cdBIOSCDCAck), m68k.Dn(m68k.D0))
+	_ = e.Jsr(m68k.AbsL(scdSubCDBIOS))
+
+	_ = e.AddA(m68k.SizeL, m68k.Imm(ISOSectorSize), m68k.A2)
+	_ = e.DBcc(m68k.CondRA, m68k.D2, lblReadLoop)
+
+	_ = e.Bind(lblReadDone)
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD1|m68k.MaskD2|m68k.MaskD3|m68k.MaskD4|m68k.MaskA0|m68k.MaskA1|m68k.MaskA2)
+	_ = e.Rts()
+
+	// --- Helper: lblFindNameSub() -> D0.W=status, D1.L=LBA, D2.L=size ---
+	// Target 12-byte uppercase name must already be in scdSubScratchName.
+	lblFindNameSub := e.NewLabel()
+	lblFindNotFound := e.NewLabel()
+	lblFindCold := e.NewLabel()
+	lblFindMultiCached := e.NewLabel()
+	lblFindMultiCold := e.NewLabel()
+	lblFindSecLoop := e.NewLabel()
+	lblFindScanBuf := e.NewLabel()
+	lblFindNextSec := e.NewLabel()
+	lblFindRecLoop := e.NewLabel()
+	lblFindCmpLoop := e.NewLabel()
+	lblFindNextRec := e.NewLabel()
+	lblFindMatched := e.NewLabel()
+	lblFindRet := e.NewLabel()
+
+	_ = e.Bind(lblFindNameSub)
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD3|m68k.MaskD4|m68k.MaskD5|m68k.MaskD6|m68k.MaskA2|m68k.MaskA3|m68k.MaskA4|m68k.MaskA5|m68k.MaskA6, m68k.PreDec(m68k.SP))
+	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubDirCacheState), m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondEQ, lblFindCold)
+	_ = e.CmpI(m68k.SizeB, 1, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondNE, lblFindMultiCached)
+	_ = e.Move(m68k.SizeW, m68k.Imm(1), m68k.AbsL(scdSubScratchDirRem))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubDirCacheBuf), m68k.A3)
+	_ = e.BraW(lblFindScanBuf)
+
+	_ = e.Bind(lblFindMultiCached)
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubDirCacheLBA), m68k.AbsL(scdSubScratchDirLBA))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubDirCacheSecs), m68k.AbsL(scdSubScratchDirRem))
+	_ = e.BraS(lblFindSecLoop)
+
+	_ = e.Bind(lblFindCold)
+	_ = e.MoveQ(ISOPVDSector, m68k.D1)
+	_ = e.MoveQ(1, m68k.D2)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A2)
+	_ = e.BsrW(lblReadSub)
+
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubScratchSector+162), m68k.Dn(m68k.D1))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.AbsL(scdSubDirCacheLBA))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.AbsL(scdSubScratchDirLBA))
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubScratchSector+170), m68k.Dn(m68k.D2))
+	_ = e.BccW(m68k.CondEQ, lblFindNotFound)
+	_ = e.AddI(m68k.SizeL, ISOSectorSize-1, m68k.Dn(m68k.D2))
+	_ = e.LsrImm(m68k.SizeL, 8, m68k.D2)
+	_ = e.LsrImm(m68k.SizeL, 3, m68k.D2)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubDirCacheSecs))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D2), m68k.AbsL(scdSubScratchDirRem))
+	_ = e.CmpI(m68k.SizeW, 1, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondNE, lblFindMultiCold)
+	_ = e.MoveQ(1, m68k.D2)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubDirCacheBuf), m68k.A2)
+	_ = e.BsrW(lblReadSub)
+	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdSubDirCacheState))
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubDirCacheBuf), m68k.A3)
+	_ = e.BraS(lblFindScanBuf)
+
+	_ = e.Bind(lblFindMultiCold)
+	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdSubDirCacheState))
+
+	_ = e.Bind(lblFindSecLoop)
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubScratchDirLBA), m68k.Dn(m68k.D1))
+	_ = e.MoveQ(1, m68k.D2)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A2)
+	_ = e.BsrW(lblReadSub)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchSector), m68k.A3)
+
+	_ = e.Bind(lblFindScanBuf)
+	_ = e.Lea(m68k.Disp(ISOSectorSize, m68k.A3), m68k.A6)
+	_ = e.Bind(lblFindRecLoop)
+	_ = e.CmpA(m68k.SizeL, m68k.An(m68k.A6), m68k.A3)
+	_ = e.BccW(m68k.CondHS, lblFindNextSec)
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.Move(m68k.SizeB, m68k.Ind(m68k.A3), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblFindNextSec)
+	_ = e.BtstImm(1, m68k.Disp(25, m68k.A3))
+	_ = e.BccS(m68k.CondNE, lblFindNextRec)
+
+	_ = e.Lea(m68k.Disp(33, m68k.A3), m68k.A4)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(scdSubScratchName), m68k.A5)
+	_ = e.MoveQ(0, m68k.D3)
+	_ = e.Move(m68k.SizeB, m68k.Disp(32, m68k.A3), m68k.Dn(m68k.D3))
+	_ = e.MoveQ(11, m68k.D4)
+	_ = e.Bind(lblFindCmpLoop)
+	lblUseSpace := e.NewLabel()
+	lblHaveRecChar := e.NewLabel()
+	lblHaveTargetChar := e.NewLabel()
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D3))
+	_ = e.BccS(m68k.CondEQ, lblUseSpace)
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A4), m68k.Dn(m68k.D5))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.Dn(m68k.D3))
+	_ = e.CmpI(m68k.SizeB, ';', m68k.Dn(m68k.D5))
+	_ = e.BccS(m68k.CondNE, lblHaveRecChar)
+	_ = e.MoveQ(0, m68k.D3)
+	_ = e.Bind(lblUseSpace)
+	_ = e.MoveQ(' ', m68k.D5)
+	_ = e.Bind(lblHaveRecChar)
+	_ = e.Move(m68k.SizeB, m68k.PostInc(m68k.A5), m68k.Dn(m68k.D6))
+	_ = e.BccS(m68k.CondNE, lblHaveTargetChar)
+	_ = e.MoveQ(' ', m68k.D6)
+	_ = e.Bind(lblHaveTargetChar)
+	_ = e.Cmp(m68k.SizeB, m68k.Dn(m68k.D6), m68k.D5)
+	_ = e.BccS(m68k.CondNE, lblFindNextRec)
+	_ = e.DBcc(m68k.CondRA, m68k.D4, lblFindCmpLoop)
+	_ = e.BraS(lblFindMatched)
+
+	_ = e.Bind(lblFindNextRec)
+	_ = e.AddA(m68k.SizeL, m68k.Dn(m68k.D0), m68k.A3)
+	_ = e.BraW(lblFindRecLoop)
+
+	_ = e.Bind(lblFindNextSec)
+	_ = e.AddQ(m68k.SizeL, 1, m68k.AbsL(scdSubScratchDirLBA))
+	_ = e.SubQ(m68k.SizeW, 1, m68k.AbsL(scdSubScratchDirRem))
+	_ = e.BccW(m68k.CondNE, lblFindSecLoop)
+	_ = e.BraS(lblFindNotFound)
+
+	_ = e.Bind(lblFindMatched)
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.Move(m68k.SizeL, m68k.Disp(6, m68k.A3), m68k.Dn(m68k.D1))
+	_ = e.Move(m68k.SizeL, m68k.Disp(14, m68k.A3), m68k.Dn(m68k.D2))
+	_ = e.BraS(lblFindRet)
+
+	_ = e.Bind(lblFindNotFound)
+	_ = e.Move(m68k.SizeW, m68k.Imm(uint32(SCDStatusErrNotFound)), m68k.Dn(m68k.D0))
+	_ = e.MoveQ(0, m68k.D1)
+	_ = e.MoveQ(0, m68k.D2)
+
+	_ = e.Bind(lblFindRet)
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD3|m68k.MaskD4|m68k.MaskD5|m68k.MaskD6|m68k.MaskA2|m68k.MaskA3|m68k.MaskA4|m68k.MaskA5|m68k.MaskA6)
+	_ = e.Rts()
+
+	// --- SP_MAIN: Boot IPC loop ---
+	_ = e.Bind(lblMain)
+	lblPoll := e.NewLabel()
+	lblFinish := e.NewLabel()
+	lblWaitMainClear := e.NewLabel()
+	lblCmdPing := e.NewLabel()
+	lblCmdFindFile := e.NewLabel()
+	lblCmdReadSec := e.NewLabel()
+	lblCmdBootSub := e.NewLabel()
+
+	_ = e.Bind(lblPoll)
+	_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubCommMainFlag), m68k.Dn(m68k.D7))
+	_ = e.BccS(m68k.CondEQ, lblPoll)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x01), m68k.AbsL(scdSubCommSubFlag))
+
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0), m68k.Dn(m68k.D0))
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdPing), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdPing)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdFindFile), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdFindFile)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdReadSectors), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdReadSec)
+	_ = e.CmpI(m68k.SizeW, uint32(SCDCmdBootSub), m68k.Dn(m68k.D0))
+	_ = e.BccW(m68k.CondEQ, lblCmdBootSub)
+
+	_ = e.Move(m68k.SizeW, m68k.Imm(uint32(SCDStatusErrUnknownCmd)), m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.BraW(lblFinish)
+
+	// 0x0001 Ping
+	_ = e.Bind(lblCmdPing)
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.Move(m68k.SizeW, m68k.Imm(uint32(SCDPingReply)), m68k.AbsL(scdSubCOMSTAT0+2))
+	_ = e.BraW(lblFinish)
+
+	// 0x0021 FindFile
+	_ = e.Bind(lblCmdFindFile)
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+2), m68k.AbsL(scdSubScratchName))
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+6), m68k.AbsL(scdSubScratchName+4))
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+10), m68k.AbsL(scdSubScratchName+8))
+	_ = e.BsrW(lblFindNameSub)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.AbsL(scdSubCOMSTAT0+2))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D2), m68k.AbsL(scdSubCOMSTAT0+6))
+	_ = e.BraW(lblFinish)
+
+	// 0x0020 ReadSectors (for IP loading MAIN.BIN into 2M Word RAM $080000 -> RET=1)
+	_ = e.Bind(lblCmdReadSec)
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+2), m68k.Dn(m68k.D1))
+	_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+6), m68k.Dn(m68k.D2))
+	_ = e.Move(m68k.SizeL, m68k.AbsL(scdSubCOMCMD0+8), m68k.Dn(m68k.D4))
+	_ = e.AndI(m68k.SizeL, SegaCDWordRAM2MSize-1, m68k.Dn(m68k.D4))
+	_ = e.AddI(m68k.SizeL, SegaCDWordRAMSub2M, m68k.Dn(m68k.D4))
+	_ = e.MoveA(m68k.SizeL, m68k.Dn(m68k.D4), m68k.A2)
+	_ = e.BsrW(lblReadSub)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.BsetImm(0, m68k.AbsL(scdSubMemModeByte))
+	_ = e.BraW(lblFinish)
+
+	// 0x0004 BootSub (CMD1=initial Word RAM mode: 0=2M, 1=1M/1M):
+	// Finds "SUB.BIN", loads it via DD=5 PRG-RAM CDC DMA into $008080, configures
+	// Word RAM mode, completes lockstep ack, sets SubFlag=0xFE, and jumps to $008080.
+	_ = e.Bind(lblCmdBootSub)
+	lblBootSubErr := e.NewLabel()
+	lblBootSubSet1M := e.NewLabel()
+	lblBootSubModeDone := e.NewLabel()
+	lblBootWaitClear := e.NewLabel()
+	_ = e.Move(m68k.SizeL, m68k.Imm(0x5355422E), m68k.AbsL(scdSubScratchName+0)) // "SUB."
+	_ = e.Move(m68k.SizeL, m68k.Imm(0x42494E20), m68k.AbsL(scdSubScratchName+4)) // "BIN "
+	_ = e.Move(m68k.SizeL, m68k.Imm(0x20202020), m68k.AbsL(scdSubScratchName+8)) // "    "
+	_ = e.BsrW(lblFindNameSub)
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondNE, lblBootSubErr)
+	_ = e.Tst(m68k.SizeL, m68k.Dn(m68k.D2))
+	_ = e.BccS(m68k.CondEQ, lblBootSubErr)
+	// sectors = (size + 2047) >> 11
+	_ = e.AddI(m68k.SizeL, ISOSectorSize-1, m68k.Dn(m68k.D2))
+	_ = e.LsrImm(m68k.SizeL, 8, m68k.D2)
+	_ = e.LsrImm(m68k.SizeL, 3, m68k.D2)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(SegaCDDualSubBase), m68k.A2)
+	_ = e.BsrW(lblReadSub)
+
+	// Configure Word RAM mode requested by COMCMD1 (0=2M with RET=1, non-zero=1M/1M with RET=0).
+	_ = e.Tst(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+2))
+	_ = e.BccS(m68k.CondNE, lblBootSubSet1M)
+	_ = e.BclrImm(2, m68k.AbsL(scdSubMemModeByte)) // MODE = 0 (2M)
+	_ = e.BsetImm(0, m68k.AbsL(scdSubMemModeByte)) // RET = 1 (Main owns 2M until handoff)
+	_ = e.BraS(lblBootSubModeDone)
+	_ = e.Bind(lblBootSubSet1M)
+	_ = e.BsetImm(2, m68k.AbsL(scdSubMemModeByte)) // MODE = 1 (1M/1M)
+	_ = e.BclrImm(0, m68k.AbsL(scdSubMemModeByte)) // RET = 0 (Main=Bank0, Sub=Bank1)
+	_ = e.Bind(lblBootSubModeDone)
+
+	// Acknowledge CmdBootSub cleanly, wait MainFlag==0, mark DualFlagBooting (0xFE), jump to SUB.BIN.
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdSubCOMSTAT0))
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D7), m68k.AbsL(scdSubCommSubFlag))
+	_ = e.Bind(lblBootWaitClear)
+	_ = e.Tst(m68k.SizeB, m68k.AbsL(scdSubCommMainFlag))
+	_ = e.BccS(m68k.CondNE, lblBootWaitClear)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0xFE), m68k.AbsL(scdSubCommSubFlag))
+	_ = e.Jmp(m68k.AbsL(SegaCDDualSubBase))
+
+	_ = e.Bind(lblBootSubErr)
+	_ = e.Move(m68k.SizeW, m68k.Imm(uint32(SCDStatusErrNotFound)), m68k.AbsL(scdSubCOMSTAT0))
+
+	_ = e.Bind(lblFinish)
+	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D7), m68k.AbsL(scdSubCommSubFlag))
+	_ = e.Bind(lblWaitMainClear)
+	_ = e.Tst(m68k.SizeB, m68k.AbsL(scdSubCommMainFlag))
+	_ = e.BccS(m68k.CondNE, lblWaitMainClear)
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdSubCommSubFlag))
+	_ = e.BraW(lblPoll)
+
+	code, err := e.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("rom: dual-CPU Sega CD SP encode error: %w", err)
+	}
+	maxSPSize := int(scdSubScratchSector - SegaCDSPBase)
+	if len(code) > maxSPSize {
+		return nil, fmt.Errorf("rom: dual-CPU Sega CD SP (%d B) exceeds $%X..$%X budget (%d B)", len(code), SegaCDSPBase, scdSubScratchSector-1, maxSPSize)
+	}
+
+	labels := []m68k.Label{lblInit, lblMain, lblInt2, lblUser}
+	for i, lbl := range labels {
+		off, err := e.LabelOffset(lbl)
+		if err != nil {
+			return nil, fmt.Errorf("rom: dual-CPU SP label %d unresolved: %w", i, err)
+		}
+		rel := off - tableOff
+		if rel < 0 || rel > 0x7FFF {
+			return nil, fmt.Errorf("rom: dual-CPU SP user call table offset %d out of range", rel)
+		}
+		binary.BigEndian.PutUint16(code[tableOff+i*2:tableOff+i*2+2], uint16(rel))
+	}
+	return code, nil
 }

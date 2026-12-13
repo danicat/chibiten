@@ -331,8 +331,31 @@ func TestASICHelpersZeroAllocs(t *testing.T) {
 		t.Fatalf("EncodeASICTracePerspective allocated %v times, want 0", allocs)
 	}
 	if allocs := testing.AllocsPerRun(20, func() {
+		_ = EncodeASICTraceAffineRect(traceBuf[:], 0, 80, 64, 128, 128, 0x0100, 0x0100, 32)
+	}); allocs != 0 {
+		t.Fatalf("EncodeASICTraceAffineRect allocated %v times, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(20, func() {
 		_ = BuildASICColumnNametable(ntBuf[:], 32, 28, 1, 1, false)
 	}); allocs != 0 {
 		t.Fatalf("BuildASICColumnNametable allocated %v times, want 0", allocs)
+	}
+}
+
+func TestEncodeASICTraceAffineRectCentering(t *testing.T) {
+	const width, height = 80, 64
+	const centerX, centerY int16 = 128, 128
+	var buf [height * 8]byte
+
+	for _, angle := range []uint8{0, 64, 128, 192} {
+		if err := EncodeASICTraceAffineRect(buf[:], 0, width, height, centerX, centerY, 0x0100, 0x0100, angle); err != nil {
+			t.Fatalf("EncodeASICTraceAffineRect(angle=%d): %v", angle, err)
+		}
+		mid := decodeASICTraceEntry(buf[:], height/2)
+		uCenter := int32(mid.StartX) + (int32(width/2)*int32(mid.DeltaX))>>8
+		vCenter := int32(mid.StartY) + (int32(width/2)*int32(mid.DeltaY))>>8
+		if uCenter != int32(centerX)<<3 || vCenter != int32(centerY)<<3 {
+			t.Fatalf("angle=%d: center (40,32) mapped to (%d,%d), want (%d,%d)", angle, uCenter, vCenter, int32(centerX)<<3, int32(centerY)<<3)
+		}
 	}
 }

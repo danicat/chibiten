@@ -1,0 +1,305 @@
+// Aether Vanguard Intro Theme: "Singularity Alert"
+// Dramatic 16-bit space-opera tension in D Minor (100 BPM, 24 bars, ~57.6s).
+// Narrative arc: Deep-Space Briefing (A/A') -> Colony Alarm Pulse (B/B') -> Catapult Warp Climax (C/C').
+
+import "instruments.cmml"
+
+song "intro_singularity_alert" {
+  tempo = 100
+  time  = 4/4
+  lfo   = 4.5hz
+}
+
+// --- FM1 Bass ---
+
+pattern in_bass_a =
+  (D2:4 R:4 D2:8 R:8 A1:4) |
+  (Bb1:4 R:4 Bb1:8 R:8 F1:4) |
+  (G1:4 R:4 G1:8 R:8 A1:4) |
+  (A1:4 E2:4 A1:4. R:8) |
+
+pattern in_bass_a2 =
+  (D2:8 R:8 D2:8 R:8 D2:8 R:8 A1:8 R:8) |
+  (C2:8 R:8 C2:8 R:8 E2:8 R:8 C2:8 R:8) |
+  (F2:8 R:8 F2:8 R:8 G1:8 R:8 G1:8 R:8) |
+  (A1:4 E2:4 A1:8 E2:8 A1:4) |
+
+pattern in_bass_alarm =
+  (D2:8 D2:8 R:8 A1:8 D2:8 D2:8 F2:8 D2:8) |
+  (Eb2:8 Eb2:8 R:8 Bb1:8 Eb2:8 Eb2:8 G2:8 Eb2:8) |
+  (G1:8 G1:8 R:8 D2:8 G1:8 G1:8 Bb1:8 G1:8) |
+  (A1:8 A1:8 E2:8 A1:8 C#2:8 E2:8 A2:4) |
+
+pattern in_bass_build =
+  (Bb1:8 Bb2:8 Bb1:8 F2:8 Bb1:8 Bb2:8 F2:8 Bb1:8) |
+  (C2:8 C3:8 C2:8 G2:8 C2:8 C3:8 G2:8 C2:8) |
+  (D2:8 D3:8 D2:8 A2:8 E2:8 E3:8 B2:8 G#2:8) |
+  (A1:8 A2:8 E2:8 A2:8 A1:8 C#2:8 E2:8 A2:8) |
+
+pattern in_bass_warp =
+  (D2:8 D3:8 A2:8 D3:8 D2:8 D3:8 A2:8 F2:8) |
+  (Bb1:8 Bb2:8 F2:8 Bb2:8 C2:8 C3:8 G2:8 C3:8) |
+  (D2:8 D3:8 A2:8 F2:8 G1:8 G2:8 D2:8 Bb1:8) |
+  (A1:8 A2:8 E2:8 A2:8 A1:4 E2:4) |
+
+pattern in_bass_climax =
+  (Bb1:8 Bb2:8 F2:8 Bb2:8 C2:8 C3:8 G2:8 C3:8) |
+  (F2:8 F3:8 C3:8 F3:8 D2:8 D3:8 A2:8 F2:8) |
+  (G1:8 G2:8 D2:8 Bb1:8 Bb1:8 Bb2:8 F2:8 D2:8) |
+  (A1:4 E2:4 A1:2) |
+
+// --- FM2 Lead (+ FM4 @delay=3t stereo echo) ---
+
+pattern in_lead_a =
+  R:4 A4:8 D5:8 F5:4 E5:4 |
+  D5:2. R:4 |
+  R:4 Bb4:8 D5:8 G5:4 E5:4 |
+  E5:2. R:4 |
+
+pattern in_lead_a2 =
+  R:4 A5:8 F5:8 D5:4 F5:4 |
+  E5:2. G5:4 |
+  A5:4. F5:8 G5:4 Bb5:4 |
+  A5:2. R:4 |
+
+pattern in_lead_alarm =
+  D5:8 F5:8 A5:4 D5:8 F5:8 A5:4 |
+  Eb5:8 G5:8 Bb5:4 G5:4 Eb5:4 |
+  D5:8 G5:8 Bb5:4 A5:4 G5:4 |
+  A5:4. E5:8 C#5:4 E5:4 |
+
+pattern in_lead_build =
+  F5:4. D5:8 Bb5:4 A5:4 |
+  G5:4. E5:8 C6:4 G5:4 |
+  A5:4 F5:4 B5:4 G#5:4 |
+  A5:4 C#6:4 E6:2 |
+
+pattern in_lead_warp =
+  D6:4. A5:8 F5:8 A5:8 D6:4 |
+  F6:4 D6:4 E6:4 C6:4 |
+  D6:4. A5:8 Bb5:4 G5:4 |
+  A5:2. E5:4 |
+
+pattern in_lead_climax =
+  F5:4. Bb5:8 G5:4 C6:4 |
+  A5:4. C6:8 D6:4 A5:4 |
+  Bb5:4 G5:4 F5:4 D5:4 |
+  E5:2 A5:4 R:4 |
+
+// --- FM3 Special Mode: Dark Symphonic 4-Note Chords ---
+
+pattern in_chords_a =
+  [D3 F3 A3 D4]:1 |
+  [D3 F3 Bb3 D4]:1 |
+  [D3 G3 Bb3 D4]:2. [C#3 E3 A3 C#4]:4 |
+  [C#3 E3 A3 C#4]:2. R:4 |
+
+pattern in_chords_a2 =
+  [D3 F3 A3 D4]:2. R:4 |
+  [C3 E3 G3 C4]:2. R:4 |
+  [C3 F3 A3 C4]:2 [D3 G3 Bb3 D4]:2 |
+  [C#3 E3 A3 C#4]:2. R:4 |
+
+pattern in_chords_alarm =
+  [D3 F3 A3 D4]:8@staccato R:8 [D3 F3 A3 D4]:8@staccato R:8 [D3 F3 A3 D4]:4 R:4 |
+  [Eb3 G3 Bb3 Eb4]:8@staccato R:8 [Eb3 G3 Bb3 Eb4]:8@staccato R:8 [Eb3 G3 Bb3 Eb4]:4 R:4 |
+  [D3 G3 Bb3 D4]:8@staccato R:8 [D3 G3 Bb3 D4]:8@staccato R:8 [D3 G3 Bb3 D4]:4 R:4 |
+  [C#3 E3 A3 C#4]:4 [C#3 E3 A3 C#4]:4 [C#3 E3 A3 C#4]:4 R:4 |
+
+pattern in_chords_build =
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [C3 E3 G3 C4]:2. R:4 |
+  [D3 F3 A3 D4]:2 [E3 G#3 B3 E4]:2 |
+  [E3 A3 C#4 E4]:2. R:4 |
+
+pattern in_chords_warp =
+  [D3 F3 A3 D4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2 [C3 E3 G3 C4]:2 |
+  [D3 F3 A3 D4]:2 [D3 G3 Bb3 D4]:2 |
+  [C#3 E3 A3 C#4]:2. R:4 |
+
+pattern in_chords_climax =
+  [D3 F3 Bb3 D4]:2 [C3 E3 G3 C4]:2 |
+  [C3 F3 A3 C4]:2 [D3 F3 A3 D4]:2 |
+  [D3 G3 Bb3 D4]:2 [D3 F3 Bb3 D4]:2 |
+  [C#3 E3 A3 C#4]:2. R:4 |
+
+// --- FM5 Counter-Melody (chord-locked per section) ---
+
+pattern in_ep_a =
+  D4:8 A4:8 F4:8 A4:8 D4:8 A4:8 F4:8 A4:8 |
+  Bb3:8 F4:8 D4:8 F4:8 Bb3:8 F4:8 D4:8 F4:8 |
+  G3:8 D4:8 Bb3:8 D4:8 G3:8 D4:8 A3:8 E4:8 |
+  A3:8 E4:8 C#4:8 E4:8 A3:4 R:4 |
+
+pattern in_flute_a2 =
+  R:2 F5:4 D5:4 |
+  G5:4 E5:4 C5:2 |
+  R:4 C5:8 F5:8 D5:4 Bb4:4 |
+  C#5:2 E5:4 R:4 |
+
+pattern in_alarm_cnt =
+  R:4 A4:8@staccato R:8 R:4 F4:8@staccato A4:8@staccato |
+  R:4 Bb4:8@staccato R:8 R:4 G4:8@staccato Bb4:8@staccato |
+  R:4 Bb4:8@staccato R:8 R:4 G4:8@staccato R:8 |
+  R:4 E4:8@staccato A4:8@staccato C#5:4 R:4 |
+
+pattern in_ep_build =
+  Bb3:8 F4:8 D4:8 F4:8 Bb3:8 F4:8 D4:8 F4:8 |
+  C4:8 G4:8 E4:8 G4:8 C4:8 G4:8 E4:8 G4:8 |
+  D4:8 A4:8 F4:8 A4:8 E4:8 B4:8 G#4:8 B4:8 |
+  A3:8 E4:8 C#4:8 E4:8 A3:4 R:4 |
+
+pattern in_ep_warp =
+  D4:8 A4:8 F4:8 A4:8 D4:8 A4:8 F4:8 A4:8 |
+  Bb3:8 F4:8 D4:8 F4:8 C4:8 G4:8 E4:8 G4:8 |
+  D4:8 A4:8 F4:8 A4:8 G3:8 D4:8 Bb3:8 D4:8 |
+  A3:8 E4:8 C#4:8 E4:8 A3:4 E4:4 |
+
+pattern in_ep_climax =
+  Bb3:8 F4:8 D4:8 F4:8 C4:8 G4:8 E4:8 G4:8 |
+  F4:8 C5:8 A4:8 C5:8 D4:8 A4:8 F4:8 A4:8 |
+  G3:8 D4:8 Bb3:8 D4:8 Bb3:8 F4:8 D4:8 F4:8 |
+  A3:8 E4:8 C#4:8 E4:8 A3:4 R:4 |
+
+// --- PSG1 & PSG2 (chord-locked per section) ---
+
+pattern in_psg_alarm =
+  D5:8 A5:8 F5:8 A5:8 D5:8 A5:8 F5:8 R:8 |
+  Eb5:8 Bb5:8 G5:8 Bb5:8 Eb5:8 Bb5:8 G5:8 R:8 |
+  G5:8 D6:8 Bb5:8 D6:8 G5:8 D6:8 Bb5:8 R:8 |
+  A4:8 E5:8 C#5:8 E5:8 A5:4 R:4 |
+
+pattern in_psg_build =
+  Bb4:8 F5:8 D5:8 F5:8 Bb4:8 F5:8 D5:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:8 G5:8 E5:8 R:8 |
+  D5:8 A5:8 F5:8 A5:8 E5:8 B5:8 G#5:8 R:8 |
+  A4:8 E5:8 C#5:8 E5:8 A5:4 R:4 |
+
+pattern in_psg_warp =
+  D5:16 F5:16 A5:16 D6:16 A5:16 F5:16 D5:16 F5:16 A5:16 D6:16 A5:16 F5:16 D5:8 R:8 |
+  Bb4:16 D5:16 F5:16 Bb5:16 F5:16 D5:16 Bb4:16 D5:16 C5:16 E5:16 G5:16 C6:16 G5:16 E5:16 C5:8 |
+  D5:16 F5:16 A5:16 D6:16 A5:16 F5:16 D5:16 F5:16 G4:16 Bb4:16 D5:16 G5:16 D5:16 Bb4:16 G4:8 |
+  A4:16 C#5:16 E5:16 A5:16 E5:16 C#5:16 A4:16 C#5:16 E5:4 R:4 |
+
+pattern in_psg_climax =
+  Bb4:16 D5:16 F5:16 Bb5:16 F5:16 D5:16 Bb4:16 D5:16 C5:16 E5:16 G5:16 C6:16 G5:16 E5:16 C5:8 |
+  F5:16 A5:16 C6:16 F6:16 C6:16 A5:16 F5:16 A5:16 D5:16 F5:16 A5:16 D6:16 A5:16 F5:16 D5:8 |
+  G4:16 Bb4:16 D5:16 G5:16 D5:16 Bb4:16 G4:16 Bb4:16 Bb4:16 D5:16 F5:16 Bb5:16 F5:16 D5:16 Bb4:8 |
+  A4:16 C#5:16 E5:16 A5:16 E5:16 C#5:16 A4:16 C#5:16 E5:4 R:4 |
+
+pattern in_psg2_warp =
+  A5:2. R:4 |
+  Bb5:2 G5:2 |
+  A5:2 Bb5:2 |
+  A5:2. R:4 |
+
+pattern in_psg2_climax =
+  Bb5:2 G5:2 |
+  A5:2 F5:2 |
+  G5:2 F5:2 |
+  E5:2. R:4 |
+
+// --- Percussion ---
+
+drums in_beat_pulse l16 {
+  kick: | x . . .  . . . .  o . . .  . . . . |
+  hat:  | . . . .  o . . .  . . . .  o . . . |
+}
+
+drums in_beat_alarm l16 {
+  kick:  | x . . .  . . x .  x . . .  . . x . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  hat:   | x . o .  x . o .  x . o .  x . o . |
+}
+
+drums in_beat_roll l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  x . x .  x x . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums in_beat_warp l16 {
+  kick:  | x . . x  . . x .  x . x .  . . x . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  hat:   | x o x o  x o x o  x o x o  x o x o |
+}
+
+drums in_hats_soft l16 {
+  hat: | . . . .  o . . .  . . . .  o . . . |
+}
+
+drums in_hats_drive l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . o . |
+  hat:      | x o x o  x o x o  x o x o  x o . o |
+}
+
+arrange {
+  @loop
+  section briefing_a (4 bars) {
+    fm1   warm_bass:     in_bass_a @mp
+    fm2   space_bell:    in_lead_a @macro(warm_shimmer) @pan=L @vib(5t,3t,2) @mf
+    fm4   space_bell:    in_lead_a @delay=3t @pan=R @vol=-24
+    fm3   space_strings: in_chords_a @mp
+    fm5   space_epiano:  in_ep_a @pan=R @p
+    fm6   in_beat_pulse: in_beat_pulse*4
+    noise psg_hats:      in_hats_soft*4
+  }
+
+  section briefing_b (4 bars) {
+    fm1   warm_bass:     in_bass_a2 @mf
+    fm2   space_bell:    in_lead_a2 @macro(warm_shimmer) @pan=L @vib(5t,3t,2) @f
+    fm4   space_bell:    in_lead_a2 @delay=3t @pan=R @vol=-24
+    fm3   space_strings: in_chords_a2 @mp
+    fm5   sky_flute:     in_flute_a2 @pan=R @vib(6t,3t,2) @mp
+    fm6   in_beat_pulse: in_beat_pulse*3 in_beat_roll
+    noise psg_hats:      in_hats_soft*4
+  }
+
+  section alarm_c (4 bars) {
+    fm1   slap_bass:     in_bass_alarm @f
+    fm2   hero_brass:    in_lead_alarm @macro(brass_stab) @pan=L @vib(5t,3t,2) @f
+    fm4   hero_brass:    in_lead_alarm @delay=3t @pan=R @vol=-22
+    fm3   space_organ:   in_chords_alarm @mf
+    fm5   alarm_metal:   in_alarm_cnt @pan=R @mp
+    fm6   in_beat_alarm: in_beat_alarm*3 in_beat_roll
+    psg1  psg_sparkle:   in_psg_alarm @p
+    noise psg_hats:      in_hats_drive*4
+  }
+
+  section alarm_d (4 bars) {
+    fm1   slap_bass:     in_bass_build @f
+    fm2   hero_brass:    in_lead_build @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   hero_brass:    in_lead_build @delay=3t @pan=R @vol=-22
+    fm3   space_strings: in_chords_build @mf
+    fm5   space_epiano:  in_ep_build @pan=R @mp
+    fm6   in_beat_alarm: in_beat_alarm*3 in_beat_roll
+    psg1  psg_sparkle:   in_psg_build @mp
+    noise psg_hats:      in_hats_drive*4
+  }
+
+  section warp_e (4 bars) {
+    fm1   slap_bass:     in_bass_warp @ff
+    fm2   saw_lead:      in_lead_warp @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   saw_lead:      in_lead_warp @delay=3t @pan=R @vol=-22
+    fm3   space_strings: in_chords_warp @f
+    fm5   space_epiano:  in_ep_warp @pan=R @mf
+    fm6   in_beat_warp:  in_beat_warp*3 in_beat_roll
+    psg1  psg_sparkle:   in_psg_warp @mp
+    psg2  psg_chime:     in_psg2_warp @p
+    noise psg_hats:      in_hats_drive*4
+  }
+
+  section warp_f (4 bars) {
+    fm1   warm_bass:     in_bass_climax @f
+    fm2   hero_brass:    in_lead_climax @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   hero_brass:    in_lead_climax @delay=3t @pan=R @vol=-22
+    fm3   space_strings: in_chords_climax @f
+    fm5   space_epiano:  in_ep_climax @pan=R @mp
+    fm6   in_beat_warp:  in_beat_warp*3 in_beat_roll
+    psg1  psg_sparkle:   in_psg_climax @p
+    psg2  psg_chime:     in_psg2_climax @p
+    noise psg_hats:      in_hats_soft*4
+  }
+}

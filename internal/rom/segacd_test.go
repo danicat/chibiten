@@ -453,11 +453,11 @@ func TestSegaCDSPIPCHandlers(t *testing.T) {
 		}
 	}
 
-	// Verify RET=1 (BSET #0,$00FF8003) appears in all 5 Word-RAM-handoff SP commands
-	// (ReadSectors, BURAMRead, BURAMWrite, PCMUpload, ASICRender).
+	// Verify RET=1 (BSET #0,$00FF8003) appears in all 6 Word-RAM-handoff SP commands
+	// (ReadSectors, CopyPRGToWordRAM, BURAMRead, BURAMWrite, PCMUpload, ASICRender).
 	retSeq := []byte{0x08, 0xF9, 0x00, 0x00, 0x00, 0xFF, 0x80, 0x03}
-	if got := bytes.Count(sp, retSeq); got != 5 {
-		t.Fatalf("SP RET=1 (BSET #0,$00FF8003) count = %d, want 5 (ReadSectors, BURAMRead, BURAMWrite, PCMUpload, ASICRender)", got)
+	if got := bytes.Count(sp, retSeq); got != 6 {
+		t.Fatalf("SP RET=1 (BSET #0,$00FF8003) count = %d, want 6 (ReadSectors, CopyPRGToWordRAM, BURAMRead, BURAMWrite, PCMUpload, ASICRender)", got)
 	}
 
 	// Verify new IPC commands: WordRAMMode (0x0002), WordRAMSwap (0x0003), CDFade (0x0013), PCMLoadDisc (0x0043).
@@ -555,5 +555,208 @@ func TestBuildDefaultSegaCDSPWithHooks(t *testing.T) {
 		if !bytes.Contains(sp, seq) {
 			t.Fatalf("hooked SP missing %s (% X)", name, seq)
 		}
+	}
+}
+
+func TestBuildDefaultSegaCDSPCDCDMAAndPRGStreaming(t *testing.T) {
+	sp, err := BuildDefaultSegaCDSP()
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDSP: %v", err)
+	}
+	if len(sp) > int(scdSubScratchSector-SegaCDSPBase) {
+		t.Fatalf("SP size %d exceeds $6000..$6FFF budget", len(sp))
+	}
+	for name, sig := range map[string][]byte{
+		"CDC Mode ($FF8004)":         {0x00, 0xFF, 0x80, 0x04},
+		"CDC DMA Addr ($FF800A)":     {0x00, 0xFF, 0x80, 0x0A},
+		"PRG Stream State ($782E)":   {0x00, 0x00, 0x78, 0x2E},
+		"Async Seq Shadow ($782F)":   {0x00, 0x00, 0x78, 0x2F},
+		"PRG Stream RemSecs ($7830)": {0x00, 0x00, 0x78, 0x30},
+		"PRG Stream Dest ($7832)":    {0x00, 0x00, 0x78, 0x32},
+		"CmdStreamPRGStart (0022)":   {0x0C, 0x40, 0x00, 0x22},
+		"CmdStreamPRGPoll (0023)":    {0x0C, 0x40, 0x00, 0x23},
+		"CmdCopyPRGToWordRAM (0024)": {0x0C, 0x40, 0x00, 0x24},
+	} {
+		if !bytes.Contains(sp, sig) {
+			t.Fatalf("SP binary missing %s signature % X", name, sig)
+		}
+	}
+}
+
+func emitSeq(t *testing.T, fn func(e *m68k.Emitter)) []byte {
+	t.Helper()
+	e := m68k.NewEmitter()
+	fn(e)
+	b, err := e.Bytes()
+	if err != nil {
+		t.Fatalf("emitSeq: %v", err)
+	}
+	return b
+}
+
+func TestSegaCDSPPcmPlayKeyOffBeforeKeyOn(t *testing.T) {
+	sp, err := BuildDefaultSegaCDSP()
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDSP: %v", err)
+	}
+
+	// Build exact 68000 machine code sequences for key-off, channel register programming, and key-on.
+	keyOffSeq := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubPCMCDISShadow), m68k.Dn(m68k.D2))
+		_ = e.BsetReg(m68k.D1, m68k.Dn(m68k.D2))
+		_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D2), m68k.AbsL(scdSubPCMCDISShadow))
+		_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D2), m68k.AbsL(scdSubPCMCDIS))
+	})
+	keyOnSeq := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.Move(m68k.SizeB, m68k.AbsL(scdSubPCMCDISShadow), m68k.Dn(m68k.D0))
+		_ = e.BclrReg(m68k.D1, m68k.Dn(m68k.D0))
+		_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.AbsL(scdSubPCMCDISShadow))
+		_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.AbsL(scdSubPCMCDIS))
+	})
+
+	keyOffIdx := bytes.Index(sp, keyOffSeq)
+	if keyOffIdx < 0 {
+		t.Fatalf("SP lblCmdPCMPlay missing CDIS key-off sequence (% X)", keyOffSeq)
+	}
+	keyOnIdx := bytes.Index(sp, keyOnSeq)
+	if keyOnIdx < 0 {
+		t.Fatalf("SP lblCmdPCMPlay missing CDIS key-on sequence (% X)", keyOnSeq)
+	}
+	if keyOffIdx >= keyOnIdx {
+		t.Fatalf("CDIS key-off (off=%d) must precede key-on (off=%d)", keyOffIdx, keyOnIdx)
+	}
+
+	// Every channel register write must happen strictly between key-off and key-on.
+	between := sp[keyOffIdx+len(keyOffSeq) : keyOnIdx]
+	for name, addr := range map[string]uint32{
+		"CTRL": scdSubPCMCTRL,
+		"ENV":  scdSubPCMENV,
+		"ST":   scdSubPCMST,
+		"PAN":  scdSubPCMPAN,
+		"FDL":  scdSubPCMFDL,
+		"FDH":  scdSubPCMFDH,
+		"LSL":  scdSubPCMLSL,
+		"LSH":  scdSubPCMLSH,
+	} {
+		var sig [4]byte
+		binary.BigEndian.PutUint32(sig[:], addr)
+		if !bytes.Contains(between, sig[:]) {
+			t.Fatalf("RF5C164 register %s ($%08X) write not found between CDIS key-off and key-on", name, addr)
+		}
+	}
+}
+
+func TestSegaCDSPASIC2MBaseAndRepeatSupport(t *testing.T) {
+	sp, err := BuildDefaultSegaCDSP()
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDSP: %v", err)
+	}
+
+	// Verify COMCMD7 ($00FF801E) base + noRepeat decoding and compact 2M ImageBufferBase (+0x1400).
+	cmd7Read := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+14), m68k.Dn(m68k.D2))
+	})
+	compactImgAdd := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.AddI(m68k.SizeW, 0x1400, m68k.Dn(m68k.D0))
+	})
+	legacyImgImm := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.Move(m68k.SizeW, m68k.Imm(0x2000), m68k.Dn(m68k.D0))
+	})
+	halfXRead := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.Move(m68k.SizeW, m68k.AbsL(scdSubCOMCMD0+12), m68k.Dn(m68k.D5))
+		_ = e.LsrImm(m68k.SizeW, 1, m68k.D5)
+	})
+
+	for name, seq := range map[string][]byte{
+		"COMCMD7 read in lblRunStdASIC": cmd7Read,
+		"compact 2M img +0x1400":        compactImgAdd,
+		"legacy WRAM img 0x2000":        legacyImgImm,
+		"affine halfX = HDotSize>>1":    halfXRead,
+	} {
+		if !bytes.Contains(sp, seq) {
+			t.Fatalf("SP missing %s (% X)", name, seq)
+		}
+	}
+}
+
+func TestBuildDualCPUSegaCDSPAndSubBinary(t *testing.T) {
+	sp, err := BuildDualCPUSegaCDSP()
+	if err != nil {
+		t.Fatalf("BuildDualCPUSegaCDSP: %v", err)
+	}
+	if len(sp) > int(scdSubScratchSector-SegaCDSPBase) {
+		t.Fatalf("dual-CPU Boot SP size %d exceeds 4 KB budget", len(sp))
+	}
+	if string(sp[0:4]) != "MAIN" {
+		t.Fatalf("SP header magic = %q, want MAIN", string(sp[0:4]))
+	}
+	// Verify SP_INT2 increments SegaCDSubINT2CountAddr ($00804C) and BootSub jumps to $008080.
+	int2Seq := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.AddQ(m68k.SizeL, 1, m68k.AbsL(SegaCDSubINT2CountAddr))
+		_ = e.Rts()
+	})
+	if !bytes.Contains(sp, int2Seq) {
+		t.Fatalf("dual-CPU Boot SP missing SP_INT2 counter increment")
+	}
+	jmpSubSeq := emitSeq(t, func(e *m68k.Emitter) {
+		_ = e.Move(m68k.SizeB, m68k.Imm(0xFE), m68k.AbsL(scdSubCommSubFlag))
+		_ = e.Jmp(m68k.AbsL(SegaCDDualSubBase))
+	})
+	if !bytes.Contains(sp, jmpSubSeq) {
+		t.Fatalf("dual-CPU Boot SP missing DualFlagBooting + JMP $008080 handoff")
+	}
+
+	// Build a >30 KB SUB.BIN (64 KB code + 16 KB BSS) to verify PRG-RAM packaging breaks past LBA 1..15 30 KB limit.
+	code := make([]byte, 64*1024)
+	// Emit RTS at entry offset 0.
+	code[0] = 0x4E
+	code[1] = 0x75
+	subBin, stats, err := BuildSegaCDSubBinary(SegaCDSubConfig{
+		Code:    code,
+		BSSSize: 16 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDSubBinary: %v", err)
+	}
+	if stats.CodeBytes != 64*1024 || stats.BSSBytes != 16*1024 {
+		t.Fatalf("unexpected sub stats: %+v", stats)
+	}
+	if stats.StackBytes != SegaCDDualSubMinStack {
+		t.Fatalf("StackBytes = %d, want %d", stats.StackBytes, SegaCDDualSubMinStack)
+	}
+	if (stats.CacheBase & 7) != 0 {
+		t.Fatalf("CacheBase 0x%X is not 8-byte aligned for CDC DMA DD=5", stats.CacheBase)
+	}
+	if stats.CacheCapacity < 350*1024 {
+		t.Fatalf("CacheCapacity = %d B, expected > 350 KB free PRG-RAM", stats.CacheCapacity)
+	}
+
+	// Package a full Dual-CPU ISO with WRAM MAIN.BIN + 64 KB SUB.BIN and verify both exist in ISO-9660.
+	mainCode := []byte{0x4E, 0x75}
+	mainBin, err := BuildSegaCDMainWRAMBinary(SegaCDMainConfig{Code: mainCode})
+	if err != nil {
+		t.Fatalf("BuildSegaCDMainWRAMBinary: %v", err)
+	}
+	iso, err := BuildSegaCDISO(SegaCDConfig{
+		Title:       "DUAL TEST",
+		MainProgram: mainBin,
+		SubBin:      subBin,
+	})
+	if err != nil {
+		t.Fatalf("BuildSegaCDISO with >30 KB SUB.BIN failed: %v", err)
+	}
+	if !bytes.Contains(iso, []byte("MAIN.BIN;1")) {
+		t.Fatal("ISO missing MAIN.BIN;1 entry")
+	}
+	if !bytes.Contains(iso, []byte("SUB.BIN;1")) {
+		t.Fatal("ISO missing SUB.BIN;1 entry")
+	}
+
+	// Oversized SUB.BIN must fail fast.
+	tooBig := make([]byte, 500*1024)
+	tooBig[0] = 0x4E
+	tooBig[1] = 0x75
+	if _, _, err := BuildSegaCDSubBinary(SegaCDSubConfig{Code: tooBig}); err == nil {
+		t.Fatal("expected PRG-RAM overflow error for 500 KB SUB.BIN")
 	}
 }

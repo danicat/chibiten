@@ -63,3 +63,9 @@ jobs:
             go run ./cmd/chibiten check "./${dir}"
             go run ./cmd/chibiten build -o "build/${name}.md" "./${dir}"
           done
+
+      - name: Check Sega CD examples
+        run: |
+          go run ./cmd/chibiten check -target segacd ./examples/aethervanguard
+          go run ./cmd/chibiten check ./examples/cdbios
+          go run ./cmd/chibiten check -target segacd ./examples/cddemo

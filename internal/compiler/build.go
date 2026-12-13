@@ -43,7 +43,39 @@ const (
 	// Sega CD Main-CPU layout modes for BuildConfig.SegaCDLayout.
 	SegaCDLayout2M   = "2m"   // Execute MAIN.BIN from 256 KB Word RAM 2M ($200000); 2 KB top staging slot reserved
 	SegaCDLayoutWRAM = "wram" // Relocate <= ~63 KB MAIN.BIN into WRAM ($FF0080), leaving all 256 KB Word RAM free for 1M/1M
+
+	// Sega CD execution modes for BuildConfig.SegaCDMode / [segacd].mode.
+	SegaCDModeSingle  = "single-cpu" // Default single-CPU Sega CD build (Main in 2M or WRAM + built-in/extended SP)
+	SegaCDModeDualCPU = "dual-cpu"   // Native Dual-CPU Sega CD build (Main-68K WRAM + Sub-68K PRG-RAM)
+
+	// Sega CD Word RAM modes for Dual-CPU builds (BuildConfig.SegaCDWordRAM / [segacd].word_ram).
+	SegaCDWordRAM1M = "1m" // Default for dual-cpu: 1M/1M pipelined double-buffered Word RAM
+	SegaCDWordRAM2M = "2m" // Opt-in for dual-cpu: contiguous 256 KB 2M Word RAM (heavy Graphics ASIC)
 )
+
+// NormalizeSegaCDMode normalizes and validates a Sega CD architecture mode.
+func NormalizeSegaCDMode(mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "single", SegaCDModeSingle:
+		return SegaCDModeSingle, nil
+	case "dual", SegaCDModeDualCPU:
+		return SegaCDModeDualCPU, nil
+	default:
+		return "", fmt.Errorf("compiler: unsupported Sega CD mode %q (want %q or %q)", mode, SegaCDModeSingle, SegaCDModeDualCPU)
+	}
+}
+
+// NormalizeSegaCDWordRAM normalizes and validates a Dual-CPU Sega CD Word RAM mode.
+func NormalizeSegaCDWordRAM(wordRAM string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(wordRAM)) {
+	case "", SegaCDWordRAM1M, "1m/1m":
+		return SegaCDWordRAM1M, nil
+	case SegaCDWordRAM2M:
+		return SegaCDWordRAM2M, nil
+	default:
+		return "", fmt.Errorf("compiler: unsupported Sega CD word_ram %q (want %q or %q)", wordRAM, SegaCDWordRAM1M, SegaCDWordRAM2M)
+	}
+}
 
 // NormalizeSegaCDLayout normalizes and validates a Sega CD Main-CPU layout mode.
 func NormalizeSegaCDLayout(layout string) (string, error) {
@@ -142,24 +174,56 @@ type BuildConfig struct {
 	SegaCDSecurityBlockPath string   // Path to raw <=0x600-byte region security block
 	SegaCDDataDir           string   // Optional directory of files added to ISO-9660 root alongside MAIN.BIN
 	SegaCDAudioTracks       []string // Optional Red Book CD-DA audio tracks (.wav/.bin) for Track 02..99
-	SegaCDSubPackage        string   // Optional Go package compiled as custom Sega CD Sub-CPU SP
-	SegaCDSubRaw            bool     // When true, -cd-sub replaces the entire $006000 SP; when false, extends built-in SP dispatcher
-	SegaCDLayout            string   // "2m" (default) or "wram" (WRAM-resident 1M/1M double-buffered high-performance mode)
+	SegaCDMode              string   // "" / "single-cpu" (default) or "dual-cpu"
+	SegaCDWordRAM           string   // Dual-CPU Word RAM mode: "1m" (default) or "2m"
+	SegaCDMainPackage       string   // Dual-CPU Main-68K Go package (e.g. "./view")
+	SegaCDSubPackage        string   // Sub-68K Go package ("./sim" in dual-cpu, or optional custom SP in single-cpu)
+	SegaCDSubRaw            bool     // When true, single-CPU -cd-sub replaces the entire $006000 SP; when false, extends built-in SP dispatcher
+	SegaCDLayout            string   // Single-CPU Main layout: "2m" (default) or "wram" (WRAM-resident 1M/1M mode)
+}
+
+// SegaCDCPUProfile holds exact linked memory metrics for a RAM-resident Sega CD
+// 68000 binary (Main-68K WRAM or Sub-68K PRG-RAM).
+type SegaCDCPUProfile struct {
+	CodeBytes     uint32 // Linked .text size in bytes
+	RodataBytes   uint32 // Linked .rodata size in bytes
+	DataBytes     uint32 // Linked .data size in bytes
+	BSSBytes      uint32 // Linked .bss size in bytes
+	StackBytes    uint32 // Estimated worst-case call stack size in bytes (or reserved stack)
+	TotalBytes    uint32 // Linked image bytes (ImageEnd - ImageBase) + StackBytes
+	BudgetBytes   uint32 // Usable RAM budget for this CPU
+	HeadroomBytes int64  // BudgetBytes - TotalBytes (negative if over budget)
+	ImageBase     uint32 // Start address in RAM (e.g. $FF0080 Main WRAM or $008080 Sub PRG-RAM)
+	ImageEnd      uint32 // End address after .bss (dynamic cache may start above this)
+	CacheBase     uint32 // Sub-68K PRG-RAM dynamic asset cache start (8-byte aligned; 0 for Main-68K)
+	CacheBytes    uint32 // Sub-68K PRG-RAM dynamic asset cache capacity in bytes (0 for Main-68K)
 }
 
 // BuildResult holds the compiled console ROM/ISO image and intermediate artifacts.
 type BuildResult struct {
-	Target       string
-	SegaCDLayout string
-	ROM          []byte
-	CUEPath      string
-	WordRAMUsed  int
-	MainBinSize  int
-	CheckResult  *checker.Result
-	Program      *ir.Program
-	CompiledUnit *m68k.CompiledUnit
-	Z80Image     *z80.LinkedImage
-	Z80Images    []*z80.LinkedImage
+	Target           string
+	SegaCDMode       string
+	SegaCDWordRAM    string
+	SegaCDLayout     string
+	ROM              []byte
+	CUEPath          string
+	WordRAMUsed      int
+	MainBinSize      int
+	SubBinSize       int
+	MainWRAMProfile  *SegaCDCPUProfile
+	SubPRGRAMProfile *SegaCDCPUProfile
+	CodeProfile      *CodeProfile
+	SubCodeProfile   *CodeProfile
+	FrameStateName   string
+	FrameStateBytes  uint32
+	CheckResult      *checker.Result
+	SubCheckResult   *checker.Result
+	Program          *ir.Program
+	SubProgram       *ir.Program
+	CompiledUnit     *m68k.CompiledUnit
+	SubCompiledUnit  *m68k.CompiledUnit
+	Z80Image         *z80.LinkedImage
+	Z80Images        []*z80.LinkedImage
 }
 
 // Check loads Go packages for the configured target and runs Strict Hardware Go v1 validation.
@@ -205,13 +269,16 @@ func Check(cfg CheckConfig, patterns ...string) (*checker.Result, error) {
 // Build compiles Go packages into a target console binary image, failing fast on
 // unsupported expansion targets or any validation, lowering, codegen, or link error.
 func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
-	if len(patterns) == 0 {
-		return nil, fmt.Errorf("compiler: at least one package pattern is required")
-	}
-
 	target, err := NormalizeTarget(cfg.Target)
 	if err != nil {
 		return nil, err
+	}
+
+	if len(patterns) == 0 {
+		mode, modeErr := NormalizeSegaCDMode(cfg.SegaCDMode)
+		if !(target == TargetSegaCD && modeErr == nil && mode == SegaCDModeDualCPU && strings.TrimSpace(cfg.SegaCDMainPackage) != "") {
+			return nil, fmt.Errorf("compiler: at least one package pattern is required")
+		}
 	}
 
 	switch target {
@@ -388,6 +455,7 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	return &BuildResult{
 		Target:       target,
 		ROM:          romBytes,
+		CodeProfile:  ProfileM68kUnit(compiled, prog),
 		CheckResult:  checkRes,
 		Program:      prog,
 		CompiledUnit: compiled,

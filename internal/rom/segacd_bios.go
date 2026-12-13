@@ -30,14 +30,44 @@ const (
 	scdBIOSBootMagic byte = 0xA5 // Main/Sub Gate Array COMM boot handshake sentinel
 
 	// Main/Sub BIOS UI command flags (used when embedded Main UI boots Sub-CPU).
-	scdBIOSUIModeReady   byte = 0xB0 // Main sets $B0 before releasing Sub; Sub sets $B0 when ready
-	scdBIOSUICmdPlay     byte = 0xB1 // COMCMD1=track (2..99), COMCMD2=loop (0/1)
-	scdBIOSUICmdStop     byte = 0xB2 // Stop CD-DA
-	scdBIOSUICmdPause    byte = 0xB3 // COMCMD1=1 pause, 0 resume
-	scdBIOSUICmdBoot     byte = 0xB4 // Exit UI loop and boot IP/SP from disc
-	scdBIOSUICmdBURAMDir byte = 0xB5 // Copy 176-byte _BURAM superblock+directory into Word RAM ($080000) and set RET=1
-	scdBIOSUICmdBURAMDel byte = 0xB6 // COMCMD1..6=11-byte name + pad; delete file via _BURAM(BRMDELETE)
-	scdBIOSUICmdBURAMFmt byte = 0xB7 // Format internal Backup RAM via _BURAM(BRMFORMAT)
+	scdBIOSUIModeReady       byte = 0xB0 // Main sets $B0 before releasing Sub; Sub sets $B0 when ready
+	scdBIOSUICmdPlay         byte = 0xB1 // COMCMD1=track (2..99), COMCMD2=loop (0/1)
+	scdBIOSUICmdStop         byte = 0xB2 // Stop CD-DA
+	scdBIOSUICmdPause        byte = 0xB3 // COMCMD1=1 pause, 0 resume
+	scdBIOSUICmdBoot         byte = 0xB4 // Exit UI loop and boot IP/SP from disc
+	scdBIOSUICmdBURAMDir     byte = 0xB5 // Copy 176-byte _BURAM superblock+directory into Word RAM ($080000) and set RET=1
+	scdBIOSUICmdBURAMDel     byte = 0xB6 // COMCMD1..6=11-byte name + pad; delete file via _BURAM(BRMDELETE)
+	scdBIOSUICmdBURAMFmt     byte = 0xB7 // Format internal Backup RAM via _BURAM(BRMFORMAT)
+	scdBIOSUICmdIntro1MStart byte = 0xB8 // COMCMD1=0: enter 1M/1M; COMCMD1=1: cache master frame, build LUTs & fill both 1M banks
+	scdBIOSUICmdIntro1MStep  byte = 0xB9 // Async 1M/1M step: flip RET, ack to $BB (busy), render COMCMD1 frame into Sub bank, restore $B0
+	scdBIOSUICmdIntro1MEnd   byte = 0xBA // Restore 2M Word RAM (MODE=0, RET=1) cleanly when leaving intro
+	scdBIOSUIIntroBusy       byte = 0xBB // SubFlag while async $B9 render runs in parallel with Main-68K CRAM DMA
+
+	// Sub-CPU PRG-RAM scratch map for 1M/1M 60 FPS intro driver ($010000..$01E1FF — free PRG-RAM during UI mode).
+	scdSubWordRAM1MBase    uint32 = 0x000C0000 // Sub-CPU 128 KB 1M Word RAM bank window
+	scdBIOSIntroStrideW    uint32 = 0x00010000 // uint16: StrideWords per scanline
+	scdBIOSIntroVisOffW    uint32 = 0x00010002 // uint16: VisibleOffsetWords per scanline
+	scdBIOSIntroStrideB    uint32 = 0x00010004 // uint16: StrideWords * 2
+	scdBIOSIntroVisOffB    uint32 = 0x00010006 // uint16: VisibleOffsetWords * 2
+	scdBIOSIntroBackdrop   uint32 = 0x00010008 // uint16: BackdropRGB333 (0x0200)
+	scdBIOSIntroActiveW    uint32 = 0x0001000A // uint16: active visible words per scanline (155 or 160)
+	scdBIOSIntroRowBytes   uint32 = 0x0001000C // uint16: ActiveWords * 2
+	scdBIOSIntroInitFlag   uint32 = 0x0001000E // uint16: 1 after $B8 phase 1 completes
+	scdBIOSIntroPrevSweep0 uint32 = 0x00010010 // int16:  last sweepPos drawn into Sub bank slot 0 (RET=0)
+	scdBIOSIntroPrevSweep1 uint32 = 0x00010012 // int16:  last sweepPos drawn into Sub bank slot 1 (RET=1)
+	scdBIOSIntroPrevWave0  uint32 = 0x00010014 // uint16: last aurora waveY (0..127) in Sub bank slot 0
+	scdBIOSIntroPrevWave1  uint32 = 0x00010016 // uint16: last aurora waveY (0..127) in Sub bank slot 1
+	scdBIOSIntroMaster     uint32 = 0x00010100 // 64 rows * up to 160 tagged RGB333 words (20,480 B)
+	scdBIOSIntroLUTCyan    uint32 = 0x00018000 // 4 KB RGB333 LUT: +1R, +7G, +7B (mint-cyan specular fringe)
+	scdBIOSIntroLUTRose    uint32 = 0x00019000 // 4 KB RGB333 LUT: +7R, +2G, +1B (rose-lemon specular fringe)
+	scdBIOSIntroLUTSoft    uint32 = 0x0001A000 // 4 KB RGB333 LUT: +1R, +1G, +1B (soft specular sheen)
+	scdBIOSIntroLUTAurCool uint32 = 0x0001B000 // 4 KB RGB333 LUT: +0R, +1G, +1B (cool aurora curtain)
+	scdBIOSIntroLUTAurPeak uint32 = 0x0001C000 // 4 KB RGB333 LUT: +1R, +1G, +1B (luminous aurora crest)
+	scdBIOSIntroLUTAurWarm uint32 = 0x0001D000 // 4 KB RGB333 LUT: +1R, +0G, +1B (warm rose-violet aurora curtain)
+	scdBIOSIntroLUTLxToDx  uint32 = 0x0001E000 // 161 bytes: logical X (0..160) -> compacted active column dx (0..activeW)
+	scdBIOSIntroBandCat    uint32 = 0x0001E100 // 384 B pre-clamped lx[-128..+255] -> dx for cat crest [60..100] (origin +$80)
+	scdBIOSIntroBandWord   uint32 = 0x0001E300 // 384 B pre-clamped lx[-128..+255] -> dx for CHIBITEN [18..142] (origin +$80)
+	scdBIOSIntroBandAccent uint32 = 0x0001E500 // 384 B pre-clamped lx[-128..+255] -> dx for accent bar [24..136] (origin +$80)
 
 	// Fixed ROM offsets in 128 KB BIOS ($016000-$01FFFF, after 24 KB Sub BIOS) for Main UI helpers.
 	scdBIOSUIHelperInitOff = 0x016000 // JSR $00016000: copy Sub BIOS to PRG-RAM & release Sub-CPU in UI mode
@@ -414,6 +444,8 @@ type subBIOSBuilder struct {
 	lblCDBootStub      m68k.Label
 	lblCDBIOSDispatch  m68k.Label
 	lblBURAMDispatch   m68k.Label
+	lblIntro1MStart    m68k.Label
+	lblIntro1MStep     m68k.Label
 }
 
 func newSubBIOSBuilder() *subBIOSBuilder {
@@ -437,6 +469,8 @@ func newSubBIOSBuilder() *subBIOSBuilder {
 		lblCDBootStub:      e.NewLabel(),
 		lblCDBIOSDispatch:  e.NewLabel(),
 		lblBURAMDispatch:   e.NewLabel(),
+		lblIntro1MStart:    e.NewLabel(),
+		lblIntro1MStep:     e.NewLabel(),
 	}
 }
 
@@ -449,6 +483,7 @@ func buildCleanRoomSubBIOS() ([]byte, error) {
 	b.emitSystemCalls()
 	b.emitCDBIOS()
 	b.emitBURAM()
+	b.emitIntro1MHelpers()
 	return b.assemble()
 }
 
@@ -581,8 +616,7 @@ func emitQueueSimpleCDDCmd(e *m68k.Emitter, cmd uint8, clearState bool) {
 		_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+uint32(i)))
 	}
 	if clearState {
-		_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDCReading))
-		_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDCSecReady))
+		emitResetCDCFIFO(e)
 		_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDState))
 	}
 	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDDPending))

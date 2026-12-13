@@ -161,6 +161,81 @@ func WordRAM1MCellImageAddr(offset uint32) uint32 {
 	return MainWordRAM1MCellImageBase + (offset & (WordRAM1MBankSize - 1))
 }
 
+// WordRAM1MAddrMain converts a 1M Word RAM byte offset (0..$1FFFF) into a
+// Main-CPU 68000 active 1M bank address ($200000..$21FFFF).
+func WordRAM1MAddrMain(offset uint32) uint32 {
+	return MainWordRAM1MBankBase + (offset & (WordRAM1MBankSize - 1))
+}
+
+// WordRAM1MAddrSub converts a 1M Word RAM byte offset (0..$1FFFF) into a
+// Sub-CPU 68000 active 1M bank address ($0C0000..$0DFFFF).
+func WordRAM1MAddrSub(offset uint32) uint32 {
+	return SubWordRAM1MBase + (offset & (WordRAM1MBankSize - 1))
+}
+
+// PackDualCmdWord packs DualCommand.Flags (high byte) and Cmd (low byte) into COMCMD0.
+func PackDualCmdWord(cmd, flags uint8) uint16 {
+	return (uint16(flags) << 8) | uint16(cmd)
+}
+
+// UnpackDualCmdWord unpacks COMCMD0 into (cmd, flags).
+func UnpackDualCmdWord(w uint16) (cmd, flags uint8) {
+	return uint8(w & 0xFF), uint8(w >> 8)
+}
+
+// NextDualSeq advances a Dual-CPU Gate Array handshake sequence byte within DualSeqMin..DualSeqMax.
+func NextDualSeq(cur uint8) uint8 {
+	if cur < DualSeqMin || cur >= DualSeqMax {
+		return DualSeqMin
+	}
+	return cur + 1
+}
+
+// ResolveSubWordRAMDst normalizes a Sub-CPU Word RAM destination (either a relative
+// byte offset < 256 KB or an absolute Sub-68K address in $080000..$0BFFFF or $0C0000..$0DFFFF)
+// against the active Word RAM mode and validates that [dst, dst+byteLen) stays in bounds.
+func ResolveSubWordRAMDst(mode WordRAMMode, dst, byteLen uint32) (uint32, error) {
+	if byteLen == 0 {
+		return 0, ErrInvalidArg
+	}
+	// Absolute 1M Word RAM address ($0C0000..$0DFFFF).
+	if dst >= SubWordRAM1MBase && dst < SubWordRAM1MBase+WordRAM1MBankSize {
+		if mode != WordRAM1M {
+			return 0, ErrInvalidArg
+		}
+		off := dst - SubWordRAM1MBase
+		if byteLen > WordRAM1MBankSize-off {
+			return 0, ErrInvalidArg
+		}
+		return dst, nil
+	}
+	// Absolute 2M Word RAM address ($080000..$0BFFFF).
+	if dst >= SubWordRAM2MBase && dst < SubWordRAM2MBase+WordRAM2MSize {
+		if mode != WordRAM2M {
+			return 0, ErrInvalidArg
+		}
+		off := dst - SubWordRAM2MBase
+		if byteLen > WordRAM2MSize-off {
+			return 0, ErrInvalidArg
+		}
+		return dst, nil
+	}
+	// Relative Word RAM offset.
+	if mode == WordRAM1M {
+		if dst > WordRAM1MBankSize || byteLen > WordRAM1MBankSize-dst {
+			return 0, ErrInvalidArg
+		}
+		return SubWordRAM1MBase + dst, nil
+	}
+	if mode == WordRAM2M {
+		if dst > WordRAM2MSize || byteLen > WordRAM2MSize-dst {
+			return 0, ErrInvalidArg
+		}
+		return SubWordRAM2MBase + dst, nil
+	}
+	return 0, ErrInvalidArg
+}
+
 // BuildASICIPCCommand packs ASICParams into a CmdASICRender IPCCommand packet.
 func BuildASICIPCCommand(params ASICParams) IPCCommand {
 	var cmd IPCCommand
@@ -173,4 +248,15 @@ func BuildASICIPCCommand(params ASICParams) IPCCommand {
 	cmd.Args[5] = params.VDotSize
 	cmd.Args[6] = ((params.VCellSize & 0x00FF) << 8) | (params.ImageOffset & 0x0007)
 	return cmd
+}
+
+// EncodeASIC2MCmd7 packs a 256-byte-aligned 2M Word RAM base offset (0..0x3FF00)
+// and repeat-map flag into COMCMD7 for CmdASICAffine and CmdASICPerspective.
+// Bit 15 = 1 disables stamp-map wrapping (RPT=0); bits 0..9 = (wordRAMBase >> 8).
+func EncodeASIC2MCmd7(wordRAMBase uint32, repeat bool) uint16 {
+	v := uint16((wordRAMBase >> 8) & 0x03FF)
+	if !repeat {
+		v |= 0x8000
+	}
+	return v
 }

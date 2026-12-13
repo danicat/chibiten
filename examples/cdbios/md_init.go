@@ -82,14 +82,20 @@ func biosReadBURAMDir(dst []byte) bool {
 	return mcd.BIOSReadBURAMDir(dst)
 }
 
-func biosWriteBURAMDir(src []byte) {
-	_ = src
+func biosSeedDesktopBURAM(m *buramManager) bool {
+	_ = m
+	return false
 }
 
-func biosDeleteBURAM(name [11]byte) bool {
-	return mcd.BIOSDeleteBURAM(name)
+func biosDeleteBURAMEntry(m *buramManager, idx uint8) bool {
+	if !mcd.BIOSDeleteBURAM(m.entries[idx].name) {
+		return false
+	}
+	m.load()
+	return true
 }
 
-func biosFormatBURAM() bool {
-	return mcd.BIOSFormatBURAM()
+func biosFormatBURAMAll(m *buramManager) {
+	_ = mcd.BIOSFormatBURAM()
+	m.load()
 }

@@ -516,6 +516,282 @@ func TestDesktopZ80HostDriverRingQueueSFXAndRestart(t *testing.T) {
 	}
 }
 
+func TestDesktopZ80SwapBankSwitchesSoundtracksCleanly(t *testing.T) {
+	brassSpec, _ := LookupFMPreset("ym2612_brass")
+	bassSpec, _ := LookupFMPreset("ym2612_slap_bass")
+	patchA := PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	patchB := PackFMPatch("bass", bassSpec.Alg, bassSpec.FB, 0xC0, 0, 0, bassSpec.Ops, 0xFF)
+
+	// Bank A: 1 song (song 0) on FM1 only.
+	bankA := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{patchA},
+		Songs: []Song{{
+			Name:         "act1",
+			ClockMode:    ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [ChannelCount][]byte{
+				0: {OpSetPatch, 0, OpSetVol, 110, OpDurMin + 3, 48, 52, OpLoop, 0xFD, 0xFF},
+			},
+		}},
+	}
+	// Bank B: 2 songs (song 0 and song 1) so PlayBGM(1) ONLY succeeds if SwapBank bound Bank B!
+	bankB := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{patchB},
+		Songs: []Song{
+			{
+				Name:         "act2_a",
+				ClockMode:    ClockTimerB,
+				TimerB:       200,
+				TickDiv:      1,
+				BPM:          126,
+				TicksPerBeat: 12,
+				Tracks: [ChannelCount][]byte{
+					0: {OpSetPatch, 0, OpSetVol, 110, OpDurMin + 3, 53, 57, OpLoop, 0xFD, 0xFF},
+				},
+			},
+			{
+				Name:         "act2_b",
+				ClockMode:    ClockTimerB,
+				TimerB:       195,
+				TickDiv:      1,
+				BPM:          146,
+				TicksPerBeat: 12,
+				Tracks: [ChannelCount][]byte{
+					1: {OpSetPatch, 0, OpSetVol, 115, OpDurMin + 2, 60, 63, OpLoop, 0xFD, 0xFF},
+				},
+			},
+		},
+		SFX: []SFX{{
+			Name:     "ping",
+			Priority: 8,
+			Lanes: []SFXLane{{
+				Class: LaneClassPSGNoise,
+				Data:  []byte{OpPSGSweepSFX, 3, 0x07, 0x40, 0x01, 0x02, 0x00, 0x10, 0x20, 0x10, 0x10, OpEnd},
+			}},
+		}},
+	}
+
+	rawA, err := bankA.Encode()
+	if err != nil {
+		t.Fatalf("encode bankA: %v", err)
+	}
+	rawB, err := bankB.Encode()
+	if err != nil {
+		t.Fatalf("encode bankB: %v", err)
+	}
+
+	var mu sync.Mutex
+	var ymWrites int
+	var psgWrites int
+	z80.SetDesktopWriteObserver(
+		func(_, _, _ uint8) {
+			mu.Lock()
+			ymWrites++
+			mu.Unlock()
+		},
+		func(_ uint8) {
+			mu.Lock()
+			psgWrites++
+			mu.Unlock()
+		},
+	)
+	defer z80.SetDesktopWriteObserver(nil, nil)
+
+	Start(string(rawA))
+	defer Stop()
+
+	PlayBGM(0)
+	if !PlayingBGM() {
+		t.Fatal("expected Bank A song 0 playing")
+	}
+	for f := 0; f < 4; f++ {
+		engine.SyncYM2612Desktop(nil, nil)
+	}
+
+	// SwapBank stops Bank A, binds Bank B, and re-inits cleanly.
+	SwapBank(string(rawB))
+	if PlayingBGM() {
+		t.Fatal("expected PlayingBGM() == false immediately after SwapBank")
+	}
+
+	// Bank B has song 1 (Bank A only had 1 song), proving the new bank is active.
+	PlayBGM(1)
+	if !PlayingBGM() {
+		t.Fatal("expected Bank B song 1 to start after SwapBank")
+	}
+	PlaySFX(0)
+
+	mu.Lock()
+	preYM, prePSG := ymWrites, psgWrites
+	mu.Unlock()
+	for f := 0; f < 6; f++ {
+		engine.SyncYM2612Desktop(nil, nil)
+	}
+	mu.Lock()
+	postYM, postPSG := ymWrites, psgWrites
+	mu.Unlock()
+	if postYM <= preYM || postPSG <= prePSG {
+		t.Fatalf("expected YM+PSG activity from Bank B after SwapBank (ym=%d->%d psg=%d->%d)",
+			preYM, postYM, prePSG, postPSG)
+	}
+}
+
+func TestDesktopZ80SwapBankValidationStopsSFXAndBadMagicInit(t *testing.T) {
+	brassSpec, _ := LookupFMPreset("ym2612_brass")
+	patchA := PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+
+	bankA := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{patchA},
+		Songs: []Song{{
+			Name:         "act1",
+			ClockMode:    ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [ChannelCount][]byte{
+				0: {OpSetPatch, 0, OpSetVol, 110, OpDurMin + 3, 48, 52, OpLoop, 0xFD, 0xFF},
+			},
+		}},
+		SFX: []SFX{
+			{Name: "fm_long", Priority: 8, Lanes: []SFXLane{{Class: LaneClassFMCh3, Data: []byte{
+				OpSetPatch, 0, OpSetPan, 0xC0,
+				OpCh3SweepSFX, 40,
+				0x80, 0x22, 0x90, 0x22, 0xA0, 0x22, 0xB0, 0x22,
+				0x01, 0xFF, 0x01, 0xFF,
+				OpEnd,
+			}}}},
+			{Name: "psg_long", Priority: 8, Lanes: []SFXLane{{Class: LaneClassPSGNoise, Data: []byte{
+				OpPSGSweepSFX, 40, 0x07, 0x40, 0x01, 0x02, 0x00, 0x10, 0x20, 0x10, 0x10,
+				OpEnd,
+			}}}},
+		},
+	}
+	bankB := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{patchA},
+		Songs: []Song{{
+			Name:         "act2",
+			ClockMode:    ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [ChannelCount][]byte{
+				0: {OpSetPatch, 0, OpSetVol, 110, OpDurMin + 3, 55, 59, OpLoop, 0xFD, 0xFF},
+			},
+		}},
+	}
+
+	rawA, err := bankA.Encode()
+	if err != nil {
+		t.Fatalf("encode bankA: %v", err)
+	}
+	rawB, err := bankB.Encode()
+	if err != nil {
+		t.Fatalf("encode bankB: %v", err)
+	}
+
+	var mu sync.Mutex
+	var ymWrites, psgWrites int
+	z80.SetDesktopWriteObserver(
+		func(_, _, _ uint8) {
+			mu.Lock()
+			ymWrites++
+			mu.Unlock()
+		},
+		func(_ uint8) {
+			mu.Lock()
+			psgWrites++
+			mu.Unlock()
+		},
+	)
+	defer z80.SetDesktopWriteObserver(nil, nil)
+
+	Start(string(rawA))
+	defer Stop()
+
+	PlayBGM(0)
+	if !PlayingBGM() {
+		t.Fatal("expected Bank A BGM playing")
+	}
+
+	// SwapBank must reject short or bad-magic banks before touching Z80 state.
+	for _, bad := range []string{"CSB1", "BAD1" + string(make([]byte, HeaderSize))} {
+		panicked := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					panicked = true
+				}
+			}()
+			SwapBank(bad)
+		}()
+		if !panicked {
+			t.Fatalf("expected SwapBank(%q) to panic", bad[:4])
+		}
+		if !PlayingBGM() {
+			t.Fatalf("SwapBank(%q) must not disturb running BGM on validation failure", bad[:4])
+		}
+	}
+
+	// Start long-running FM + PSG SFX, then SwapBank to Bank B and verify SFX are stopped before re-init.
+	PlaySFX(0)
+	PlaySFX(1)
+	engine.SyncYM2612Desktop(nil, nil)
+	SwapBank(string(rawB))
+	if PlayingBGM() {
+		t.Fatal("expected PlayingBGM() == false after SwapBank")
+	}
+	if slotHW[sfxFMSlot] != 0 || slotHW[sfxPSGSlot] != 0 {
+		t.Fatalf("expected SwapBank to clear active SFX slots, got fm=0x%02X psg=0x%02X",
+			slotHW[sfxFMSlot], slotHW[sfxPSGSlot])
+	}
+
+	// Start BGM + SFX on Bank A, then trigger CmdInit on bad magic directly to test initDriver cleanup.
+	SwapBank(string(rawA))
+	PlayBGM(0)
+	PlaySFX(0)
+	PlaySFX(1)
+	engine.SyncYM2612Desktop(nil, nil)
+
+	z80.BindData("NOPE" + string(make([]byte, HeaderSize)))
+	sendCmd(CmdInit, 0, 0, 0)
+	waitMailboxDrained()
+
+	if PlayingBGM() {
+		t.Fatal("expected initDriver on bad magic to clear PlayingBGM()")
+	}
+	if (z80.GetByte(MBStatus) & StatusReady) != 0 {
+		t.Fatal("expected initDriver on bad magic to clear StatusReady")
+	}
+	if slotHW[sfxFMSlot] != 0 || slotHW[sfxPSGSlot] != 0 {
+		t.Fatalf("expected initDriver on bad magic to clear SFX slots, got fm=0x%02X psg=0x%02X",
+			slotHW[sfxFMSlot], slotHW[sfxPSGSlot])
+	}
+
+	// Ensure no stale SFX or BGM writes occur after bad-magic initDriver.
+	mu.Lock()
+	preYM, prePSG := ymWrites, psgWrites
+	mu.Unlock()
+	for f := 0; f < 4; f++ {
+		engine.SyncYM2612Desktop(nil, nil)
+	}
+	mu.Lock()
+	postYM, postPSG := ymWrites, psgWrites
+	mu.Unlock()
+	if postYM != preYM || postPSG != prePSG {
+		t.Fatalf("expected zero YM/PSG writes after bad-magic initDriver, got ym=%d->%d psg=%d->%d",
+			preYM, postYM, prePSG, postPSG)
+	}
+}
+
 func TestEncodeSweepRegFMAndPSG(t *testing.T) {
 	// FM downward 2-octave sweep C5 -> C3 shares one block so step is negative without wrap.
 	fmStart, fmStep := EncodeSweepReg(false, NoteToFreqHz(60), NoteToFreqHz(36), 16)

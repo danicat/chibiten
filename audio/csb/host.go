@@ -45,11 +45,41 @@ func sendCmd(cmd, arg0, arg1, arg2 uint8) {
 	z80.PutByte(MBHead, next)
 }
 
+func waitMailboxDrained() {
+	head := z80.GetByte(MBHead) & 7
+	for w := uint16(0); w < 4096; w++ {
+		if (z80.GetByte(MBTail) & 7) == head {
+			return
+		}
+	}
+}
+
+func validateBankHeader(bank string) {
+	if len(bank) < HeaderSize {
+		panic("audio/csb: bank shorter than 32-byte CSB1 header")
+	}
+	if bank[0] != Magic0 || bank[1] != Magic1 || bank[2] != Magic2 || bank[3] != Magic3 {
+		panic("audio/csb: invalid CSB1 bank magic")
+	}
+}
+
 // Start boots the CSB Z80 sound driver on the audio coprocessor and binds bank.
 func Start(bank string) {
 	z80.Launch(MainLoop)
 	z80.BindData(bank)
 	sendCmd(CmdInit, 0, 0, 0)
+}
+
+// SwapBank cleanly stops active BGM and SFX, binds a new CSB sound bank (such as a
+// CD-streamed multi-act soundtrack staged in Word RAM), and re-initializes
+// the running sound driver without restarting the Z80 coprocessor.
+func SwapBank(bank string) {
+	validateBankHeader(bank)
+	StopAll()
+	waitMailboxDrained()
+	z80.BindData(bank)
+	sendCmd(CmdInit, 0, 0, 0)
+	waitMailboxDrained()
 }
 
 // Stop halts the CSB sound driver cleanly.
@@ -65,6 +95,11 @@ func PlayBGM(id uint8) {
 // StopBGM silences active BGM channels while preserving in-flight SFX.
 func StopBGM() {
 	sendCmd(CmdStopBGM, 0, 0, 0)
+}
+
+// StopAll silences both active BGM and in-flight SFX channels.
+func StopAll() {
+	sendCmd(CmdStopBGM, 1, 0, 0)
 }
 
 // FadeBGM smoothly attenuates active BGM channels to silence.

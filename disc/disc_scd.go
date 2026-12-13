@@ -86,6 +86,9 @@ func platformArenaLoad(a *Arena, name string) (string, error) {
 	if info.Size == 0 {
 		return "", nil
 	}
+	if a.used > a.capacity || info.Size > a.capacity-a.used || info.Size > ^uint32(0)-(halmcd.CDSectorBytes-1) {
+		return "", ErrArenaFull
+	}
 	sectors := (info.Size + halmcd.CDSectorBytes - 1) / halmcd.CDSectorBytes
 	allocBytes := sectors * halmcd.CDSectorBytes
 	if allocBytes > a.capacity || a.used > a.capacity-allocBytes {

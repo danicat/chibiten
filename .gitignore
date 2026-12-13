@@ -5,6 +5,9 @@ build/
 *.bin
 *.gen
 *.smd
+*.iso
+*.cue
+*.chd
 *.test
 *.out
 coverage.out

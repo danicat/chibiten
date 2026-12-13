@@ -1111,6 +1111,12 @@ func (r *VDPRenderer) RenderFrame() {
 	r.CurrentScanline = 0
 	r.inVBlank = false
 
+	directColorHook, rasterHook, shOverrideActive, shOverrideEnabled := snapshotDesktopHooks()
+	highlightShadow := r.HighlightShadow
+	if shOverrideActive {
+		highlightShadow = shOverrideEnabled
+	}
+
 	activeW := r.ActiveScreenWidth()
 	activeH := r.ActiveScreenHeight()
 	if r.Interlace2 {
@@ -1125,6 +1131,9 @@ func (r *VDPRenderer) RenderFrame() {
 		fillRGBASpan(r.FrameRGBA[:], 0, ScreenWidth*ScreenHeight, br, bg, bb, ba)
 		if r.Interlace2 {
 			fillRGBASpan(r.FrameRGBAInterlaced, 0, activeW*activeH, br, bg, bb, ba)
+		}
+		if directColorHook != nil {
+			directColorHook(r)
 		}
 		r.CurrentScanline = ScreenHeight
 		r.inVBlank = true
@@ -1162,7 +1171,7 @@ func (r *VDPRenderer) RenderFrame() {
 		activeCutoff = 0
 	}
 
-	hasHBlank := r.hblankSplitCount > 0 || r.hblankCallback != nil
+	hasHBlank := r.hblankSplitCount > 0 || r.hblankCallback != nil || rasterHook != nil
 	var savedCRAM [4][16]uint16
 	var savedBackdropPal, savedBackdropIdx uint8
 	if hasHBlank {
@@ -1211,6 +1220,9 @@ func (r *VDPRenderer) RenderFrame() {
 			}
 			if r.hblankCallback != nil && visLine > 0 && (visLine%int(r.hblankCallbackInterval)) == 0 {
 				r.hblankCallback(uint8(visLine), r)
+			}
+			if rasterHook != nil {
+				rasterHook(uint8(visLine), r)
 			}
 		}
 
@@ -1403,7 +1415,7 @@ func (r *VDPRenderer) RenderFrame() {
 			finalIdx := r.BackdropIdx
 			shadeLevel := 1 // 0=Shadow, 1=Normal, 2=Highlight
 
-			if !r.HighlightShadow {
+			if !highlightShadow {
 				// Standard Mega Drive VDP priority order:
 				// High Sprite -> High Plane A/W -> High Plane B -> Low Sprite -> Low Plane A/W -> Low Plane B -> Backdrop.
 				switch {
@@ -1450,7 +1462,7 @@ func (r *VDPRenderer) RenderFrame() {
 			}
 
 			cr, cg, cb, ca := BGR333ToRGBA(r.CRAM[finalPal][finalIdx])
-			if r.HighlightShadow {
+			if highlightShadow {
 				switch shadeLevel {
 				case 0:
 					cr >>= 1
@@ -1503,6 +1515,10 @@ func (r *VDPRenderer) RenderFrame() {
 		r.hblankScrollOverride = false
 		r.hblankOverrideHA = 0
 		r.hblankOverrideHB = 0
+	}
+
+	if directColorHook != nil {
+		directColorHook(r)
 	}
 
 	r.CurrentScanline = ScreenHeight

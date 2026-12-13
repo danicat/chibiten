@@ -26,11 +26,18 @@ import (
 	"github.com/danicat/chibiten/internal/rom"
 )
 
+const biosDirectColorBuildTags = "-tags=chibiten_md,chibiten_console,chibiten_target_md,chibiten_cpu_m68k,cdbios_directcolor"
+
 func runBIOS(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "build" {
+		args = args[1:]
+	}
+
 	fs := flag.NewFlagSet("bios", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	outPath := fs.String("o", "chibiten_cd_bios.bin", "output path for the 128 KB clean-room universal Sega CD BIOS ROM")
 	minimal := fs.Bool("minimal", false, "emit minimal headless bootloader without the Chibiten BIOS UI")
+	directColor := fs.Bool("directcolor", false, "enable 512-color Direct Color CRAM DMA boot intro (requires real hardware, BlastEm, Exodus, or jgenesis)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -38,7 +45,11 @@ func runBIOS(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if fs.NArg() != 0 {
-		writeln(stderr, "chibiten bios: unexpected positional arguments (usage: chibiten bios [-o chibiten_cd_bios.bin] [-minimal])")
+		writeln(stderr, "chibiten bios: unexpected positional arguments (usage: chibiten bios [build] [-o chibiten_cd_bios.bin] [-minimal] [-directcolor])")
+		return 1
+	}
+	if *minimal && *directColor {
+		writeln(stderr, "chibiten bios: -directcolor cannot be combined with -minimal (minimal BIOS omits the Chibiten UI)")
 		return 1
 	}
 
@@ -59,16 +70,21 @@ func runBIOS(args []string, stdout, stderr io.Writer) int {
 			writeln(stderr, "chibiten bios: could not locate examples/cdbios in the chibiten repository (run from the chibiten repo or pass -minimal for the headless bootloader)")
 			return 1
 		}
-		res, buildErr := compiler.Build(compiler.BuildConfig{
+		buildCfg := compiler.BuildConfig{
 			Target: compiler.TargetMegaDrive,
 			Dir:    repoRoot,
-		}, "./examples/cdbios")
+		}
+		desc = "clean-room universal Sega CD BIOS with Chibiten UI"
+		if *directColor {
+			buildCfg.BuildFlags = []string{biosDirectColorBuildTags}
+			desc = "clean-room universal Sega CD BIOS with Chibiten UI (512-color Direct Color intro)"
+		}
+		res, buildErr := compiler.Build(buildCfg, "./examples/cdbios")
 		if buildErr != nil {
 			writef(stderr, "chibiten bios: compile examples/cdbios UI: %v\n", buildErr)
 			return 1
 		}
 		bios, err = rom.BuildCleanRoomSegaCDBIOSWithUI(res.CompiledUnit)
-		desc = "clean-room universal Sega CD BIOS with Chibiten UI"
 	} else {
 		bios, err = rom.BuildCleanRoomSegaCDBIOS()
 	}

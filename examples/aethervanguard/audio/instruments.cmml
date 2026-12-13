@@ -1,0 +1,201 @@
+// Shared YM2612 FM + SN76489 PSG instrument bank, macros, and atomic SFX
+// for Aether Vanguard (imported by all 9 multi-act .cmml scores so patch,
+// macro, and SFX IDs remain identical across MUS_MENU, MUS_S1, MUS_S2, MUS_S3).
+
+// --- FM Drum Patches (fixed indices 0..3) ---
+
+inst fm ym2612_kick  { preset = ym2612_kick }
+inst fm ym2612_snare { preset = ym2612_snare }
+inst fm ym2612_tom   { preset = ym2612_tom }
+inst fm ym2612_hat   { preset = ym2612_hat }
+
+// --- FM Melodic & Harmonic Patches (fixed indices 4..15) ---
+
+inst fm warm_bass {
+  preset = ym2612_bass
+  fb     = 5
+}
+
+inst fm slap_bass {
+  preset = ym2612_slap_bass
+  fb     = 6
+  op1 { tl = 20, d1r = 14 }
+}
+
+inst fm hero_brass {
+  preset = ym2612_brass
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm saw_lead {
+  preset = ym2612_saw_lead
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm rock_guitar {
+  preset = ym2612_guitar
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+inst fm space_bell {
+  preset = ym2612_bell
+  fb     = 4
+  ams    = 1
+  pms    = 2
+}
+
+inst fm void_bell {
+  preset = ym2612_bell
+  fb     = 5
+  ams    = 1
+  pms    = 3
+  op1 { dt = 3, mul = 6, tl = 22, d1r = 14, rr = 6 }
+  op3 { dt = 6, mul = 3, tl = 12, d1r = 12, rr = 6 }
+}
+
+inst fm space_epiano {
+  preset = ym2612_epiano
+  fb     = 3
+}
+
+inst fm space_organ {
+  preset = ym2612_organ
+  fb     = 2
+}
+
+inst fm space_strings {
+  preset = ym2612_strings
+  fb     = 4
+}
+
+inst fm sky_flute {
+  preset = ym2612_flute
+  fb     = 3
+  pms    = 2
+}
+
+inst fm alarm_metal {
+  preset = ym2612_metal
+  fb     = 6
+  ams    = 1
+  pms    = 2
+}
+
+// --- SN76489 PSG Patches (fixed indices 0..7) ---
+// Declares psg_hat and psg_snare explicitly so resolvePSGDrum never shifts
+// patch/macro IDs across songs with different noise percussion densities.
+
+inst psg psg_sparkle {
+  preset = psg_arp
+  env    = [11, 8, 6, 4, 2, 1, 0]
+  arp    = [0, 7, 12]
+}
+
+inst psg psg_chime {
+  preset = psg_bell
+  env    = [10, 8, 5, 3, 2, 1, 0]
+}
+
+inst psg psg_lead {
+  preset = psg_square
+  env    = [11, 10, 8, 6, 4, 2, 1, 0]
+}
+
+inst psg psg_hats {
+  preset = psg_hat
+}
+
+inst psg psg_open_hat {
+  preset = psg_open_hat
+}
+
+inst psg psg_swoosh {
+  preset = psg_laser
+}
+
+inst psg psg_hat {
+  preset = psg_hat
+}
+
+inst psg psg_snare {
+  preset = psg_snare
+}
+
+// --- Live YM2612 Modulator TL Macros ---
+
+macro bright_swell {
+  target = op1.tl
+  steps  = [30, 26, 22, 18, 16, 18, 22, 26]
+  rate   = 2t
+  loop   = 0
+}
+
+macro warm_shimmer {
+  target = op1.tl
+  steps  = [28, 26, 24, 22, 24, 26]
+  rate   = 3t
+  loop   = 0
+}
+
+macro brass_stab {
+  target = op1.tl
+  steps  = [12, 16, 20, 24, 28]
+  rate   = 1t
+}
+
+macro void_pulse {
+  target = op1.tl
+  steps  = [34, 30, 26, 22, 18, 22, 26, 30]
+  rate   = 4t
+  loop   = 0
+}
+
+// --- Atomic Multi-Channel Arcade SFX (identical IDs 0..5 in every CSB bank) ---
+
+// ID 0: csbSFXHit — crisp metallic hull impact / damage confirm.
+sfx "hit" {
+  prio = 6
+  fm  ym2612_tom: D3:30ms @ff A2:45ms @f
+  psg psg_swoosh: 480Hz->150Hz:75ms @curve=exp @ff
+}
+
+// ID 1: csbSFXPickup — radiant ascending weapon/powerup chime.
+sfx "pickup" {
+  prio = 8
+  fm  space_bell:  D5:45ms @ff F5:45ms @ff A5:45ms @ff D6:115ms @ff
+  psg psg_sparkle: A5:45ms @f  D6:45ms @f  F6:115ms @ff
+}
+
+// ID 2: csbSFXMenu — crisp futuristic UI cursor / confirm blip.
+sfx "menu" {
+  prio = 7
+  fm  space_bell: A5:35ms @f E6:65ms @ff
+  psg psg_chime:  E6:40ms @f A6:55ms @mf
+}
+
+// ID 3: csbSFXChargeTick — high-tech rising capacitor charge-tier lock chime.
+sfx "charge_tick" {
+  prio = 7
+  fm  space_epiano: E5:40ms @f B5:65ms @ff
+  psg psg_swoosh:   520Hz->1180Hz:95ms @curve=exp @f
+}
+
+// ID 4: csbSFXDisabled — sharp two-tone system denied / weapon locked buzz.
+sfx "disabled" {
+  prio = 6
+  fm  saw_lead:   A3:45ms @f Eb3:85ms @f
+  psg psg_swoosh: 320Hz->140Hz:90ms @curve=exp @mf
+}
+
+// ID 5: csbSFXSiphon — TOZ drone harmonic lock chime.
+sfx "siphon" {
+  prio = 7
+  fm  space_bell: B4:40ms @f E5:40ms @f G5:85ms @ff
+  psg psg_chime:  E5:40ms @f B5:85ms @mf
+}

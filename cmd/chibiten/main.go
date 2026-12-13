@@ -63,6 +63,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAudio(args[1:], stdout, stderr)
 	case "bios":
 		return runBIOS(args[1:], stdout, stderr)
+	case "verify":
+		return runVerifyCmd(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return 0
@@ -80,33 +82,75 @@ func printUsage(w io.Writer) {
 	writeln(w, "  chibiten init [-dir DIR] [-chibiten-path PATH] <name>")
 	writeln(w, "  chibiten run [-target megadrive|segacd] [-emu auto|PATH] [-o out.md|out.iso] <pkg>")
 	writeln(w, "  chibiten doctor [pkg]")
-	writeln(w, "  chibiten check [-target megadrive|z80|segacd] [-profile] <pkg...>")
+	writeln(w, "  chibiten check [-target megadrive|z80|segacd] [-profile] [-top N] [segacd dual-cpu flags] <pkg...>")
 	writeln(w, "  chibiten build [-target megadrive|z80|segacd] [-o out.md|out.iso] [-title TITLE] [-sram] [segacd flags] <pkg...>")
 	writeln(w, "  chibiten bake [-o assets_gen.go] [-pkg PKG] <manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
 	writeln(w, "  chibiten bios [-o chibiten_cd_bios.bin] [-minimal]")
+	writeln(w, "  chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot FRAMES] [-out DIR] [-input SPEC] [-json] <rom-or-cue>")
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd)")
-	profile := fs.Bool("profile", false, "print detailed WRAM breakdown and top symbols")
+	profile := fs.Bool("profile", false, "print detailed WRAM/PRG-RAM breakdown and top symbols")
+	topN := fs.Int("top", 0, "with -profile, print top N .text functions (with 68000 hotspot metrics) and .rodata symbols")
+	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode ('single-cpu' or 'dual-cpu')")
+	cdWordRAM := fs.String("cd-word-ram", "", "Dual-CPU Sega CD Word RAM mode ('1m' or '2m')")
+	cdMain := fs.String("cd-main", "", "Dual-CPU Sega CD Main-68K Go package (overrides [segacd].main_package)")
+	cdSub := fs.String("cd-sub", "", "Dual-CPU Sega CD Sub-68K Go package (overrides [segacd].sub_package)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
+	if *topN < 0 {
+		writef(stderr, "chibiten check: -top must be >= 0 (got %d)\n", *topN)
+		return 1
+	}
+	setFlags := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		setFlags[f.Name] = true
+	})
 	pkgs := fs.Args()
 	if len(pkgs) == 0 {
 		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-target megadrive|z80|segacd] [-profile] <pkg...>)")
 		return 1
 	}
 
-	res, err := compiler.Check(compiler.CheckConfig{Target: *target}, pkgs...)
-	if res != nil {
-		for _, w := range res.WRAMProfile.SpillWarnings {
-			writef(stderr, "WARNING: %s:%d:%d: global %s.%s (%d bytes) spilled to .data because its address was taken at %s:%d:%d (consider //chibiten:rodata or read-only access)\n",
-				w.Pos.Filename, w.Pos.Line, w.Pos.Column, w.Pkg, w.Name, w.Bytes, w.AddrPos.Filename, w.AddrPos.Line, w.AddrPos.Column)
+	manifest, err := loadProjectManifest(pkgs[0])
+	if err != nil {
+		writeln(stderr, err)
+		return 1
+	}
+
+	targetStr := *target
+	if !setFlags["target"] && manifest != nil && manifest.Target != "" {
+		targetStr = manifest.Target
+	}
+	normTarget, err := compiler.NormalizeTarget(targetStr)
+	if err != nil {
+		writeln(stderr, err)
+		return 1
+	}
+
+	modeStr := *cdMode
+	if !setFlags["cd-mode"] && manifest != nil && manifest.SegaCD.Mode != "" {
+		modeStr = manifest.SegaCD.Mode
+	}
+	if normTarget == compiler.TargetSegaCD && strings.TrimSpace(modeStr) != "" {
+		normMode, merr := compiler.NormalizeSegaCDMode(modeStr)
+		if merr != nil {
+			writeln(stderr, merr)
+			return 1
 		}
+		if normMode == compiler.SegaCDModeDualCPU {
+			return runCheckSegaCDDual(manifest, setFlags, *cdWordRAM, *cdMain, *cdSub, *profile, *topN, pkgs, stdout, stderr)
+		}
+	}
+
+	res, err := compiler.Check(compiler.CheckConfig{Target: normTarget}, pkgs...)
+	if res != nil {
+		printSpillWarnings(stderr, res)
 	}
 	if res != nil && res.HasErrors() {
 		for _, d := range res.Diagnostics {
@@ -123,8 +167,166 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		strings.Join(pkgs, " "), len(res.Packages), res.EstWRAMBytes)
 	if *profile {
 		printWRAMProfile(stdout, res)
+		if *topN > 0 {
+			codeProf, profErr := compiler.ProfileCheck(compiler.CheckConfig{Target: normTarget}, pkgs...)
+			if profErr != nil {
+				writeln(stderr, profErr)
+				return 1
+			}
+			printCodeProfile(stdout, "68000", codeProf, *topN)
+		}
 	}
 	return 0
+}
+
+func runCheckSegaCDDual(manifest *compiler.Manifest, setFlags map[string]bool, cdWordRAM, cdMain, cdSub string, profile bool, topN int, pkgs []string, stdout, stderr io.Writer) int {
+	dir := ""
+	wordRAM := cdWordRAM
+	mainPkg := cdMain
+	subPkg := cdSub
+	if manifest != nil {
+		if manifest.Dir != "" {
+			dir = manifest.Dir
+		}
+		if !setFlags["cd-word-ram"] && wordRAM == "" {
+			wordRAM = manifest.SegaCD.WordRAM
+		}
+		if !setFlags["cd-main"] && mainPkg == "" {
+			mainPkg = manifest.SegaCD.MainPackage
+		}
+		if !setFlags["cd-sub"] && subPkg == "" {
+			subPkg = manifest.SegaCD.SubPackage
+		}
+	}
+	if mainPkg == "" && len(pkgs) > 0 {
+		mainPkg = pkgs[0]
+	}
+
+	res, err := compiler.CheckSegaCDDual(compiler.SegaCDDualCheckConfig{
+		Dir:         dir,
+		WordRAM:     wordRAM,
+		MainPackage: mainPkg,
+		SubPackage:  subPkg,
+		Profile:     profile,
+	})
+	hasCheckErr := false
+	if res != nil {
+		if res.MainCheck != nil {
+			printSpillWarnings(stderr, res.MainCheck)
+		}
+		if res.SubCheck != nil {
+			printSpillWarnings(stderr, res.SubCheck)
+		}
+		if res.MainCheck != nil && res.MainCheck.HasErrors() {
+			for _, d := range res.MainCheck.Diagnostics {
+				writeln(stderr, d.Error())
+			}
+			hasCheckErr = true
+		}
+		if res.SubCheck != nil && res.SubCheck.HasErrors() {
+			for _, d := range res.SubCheck.Diagnostics {
+				writeln(stderr, d.Error())
+			}
+			hasCheckErr = true
+		}
+	}
+	if hasCheckErr {
+		return 1
+	}
+	if err != nil {
+		if profile && res != nil && (res.MainWRAMProfile != nil || res.SubPRGRAMProfile != nil) {
+			printSegaCDDualProfile(stdout, res, topN)
+		}
+		writeln(stderr, err)
+		return 1
+	}
+
+	frameInfo := ""
+	if res.FrameStateName != "" {
+		frameInfo = fmt.Sprintf(", FrameState=%s (%d B)", res.FrameStateName, res.FrameStateBytes)
+	}
+	writef(stdout, "OK (segacd/dual-cpu, word_ram=%s): main=%s (%d pkgs, WRAM+stack %d B), sub=%s (%d pkgs, PRG-RAM+stack %d B)%s\n",
+		res.WordRAM, res.MainPackage, len(res.MainCheck.Packages), res.MainCheck.EstWRAMBytes,
+		res.SubPackage, len(res.SubCheck.Packages), res.SubCheck.EstWRAMBytes, frameInfo)
+	if profile {
+		printSegaCDDualProfile(stdout, res, topN)
+	}
+	return 0
+}
+
+func printSpillWarnings(w io.Writer, res *checker.Result) {
+	for _, sw := range res.WRAMProfile.SpillWarnings {
+		writef(w, "WARNING: %s:%d:%d: global %s.%s (%d bytes) spilled to .data because its address was taken at %s:%d:%d (consider //chibiten:rodata or read-only access)\n",
+			sw.Pos.Filename, sw.Pos.Line, sw.Pos.Column, sw.Pkg, sw.Name, sw.Bytes, sw.AddrPos.Filename, sw.AddrPos.Line, sw.AddrPos.Column)
+	}
+}
+
+func printSegaCDDualProfile(w io.Writer, res *compiler.SegaCDDualCheckResult, topN int) {
+	if mp := res.MainWRAMProfile; mp != nil {
+		writef(w, "Main-68K WRAM Profile (MAIN.BIN): .text=%d B, .rodata=%d B, .data=%d B, .bss=%d B, stack~=%d B, total=%d / %d B (headroom=%d B)\n",
+			mp.CodeBytes, mp.RodataBytes, mp.DataBytes, mp.BSSBytes, mp.StackBytes, mp.TotalBytes, mp.BudgetBytes, mp.HeadroomBytes)
+	}
+	if res.MainCheck != nil {
+		printWRAMSymbolsAndStack(w, "Main WRAM", res.MainCheck.WRAMProfile)
+	}
+	if topN > 0 && res.MainCodeProfile != nil {
+		printCodeProfile(w, "Main-68K", res.MainCodeProfile, topN)
+	}
+	if sp := res.SubPRGRAMProfile; sp != nil {
+		writef(w, "Sub-68K PRG-RAM Profile (SUB.BIN): .text=%d B, .rodata=%d B, .data=%d B, .bss=%d B, stack~=%d B, total=%d / %d B (cache headroom=%d B @ 0x%06X)\n",
+			sp.CodeBytes, sp.RodataBytes, sp.DataBytes, sp.BSSBytes, sp.StackBytes, sp.TotalBytes, sp.BudgetBytes, sp.CacheBytes, sp.CacheBase)
+	}
+	if res.SubCheck != nil {
+		printWRAMSymbolsAndStack(w, "Sub PRG-RAM", res.SubCheck.WRAMProfile)
+	}
+	if topN > 0 && res.SubCodeProfile != nil {
+		printCodeProfile(w, "Sub-68K", res.SubCodeProfile, topN)
+	}
+	if res.FrameStateName != "" {
+		writef(w, "Cross-CPU FrameState: %s (%d B)\n", res.FrameStateName, res.FrameStateBytes)
+	}
+}
+
+func printCodeProfile(w io.Writer, label string, prof *compiler.CodeProfile, topN int) {
+	if prof == nil || topN <= 0 {
+		return
+	}
+	if len(prof.Functions) > 0 {
+		limit := topN
+		if limit > len(prof.Functions) {
+			limit = len(prof.Functions)
+		}
+		writef(w, "Top %d %s .text functions (total %d B across %d symbols):\n",
+			limit, label, prof.TotalTextBytes, len(prof.Functions))
+		writef(w, "  %3s  %7s  %6s  %6s  %7s  %5s  %5s  %5s  %s\n",
+			"#", "Bytes", "Share", "Insns", "Mul/Div", "Calls", "Loops", "Stack", "Function")
+		for i := 0; i < limit; i++ {
+			fn := prof.Functions[i]
+			share := 0.0
+			if prof.TotalTextBytes > 0 {
+				share = 100.0 * float64(fn.TextBytes) / float64(prof.TotalTextBytes)
+			}
+			writef(w, "  %2d.  %7d  %5.1f%%  %6d  %7d  %5d  %5d  %5d  %s\n",
+				i+1, fn.TextBytes, share, fn.InsnCount, fn.MulDivOps, fn.CallOps, fn.LoopCount, fn.StackBytes, fn.Name)
+		}
+	}
+	if len(prof.RodataSymbols) > 0 {
+		limit := topN
+		if limit > len(prof.RodataSymbols) {
+			limit = len(prof.RodataSymbols)
+		}
+		writef(w, "Top %d %s .rodata symbols (total %d B across %d symbols):\n",
+			limit, label, prof.TotalRodataBytes, len(prof.RodataSymbols))
+		writef(w, "  %3s  %7s  %6s  %s\n", "#", "Bytes", "Share", "Symbol")
+		for i := 0; i < limit; i++ {
+			ro := prof.RodataSymbols[i]
+			share := 0.0
+			if prof.TotalRodataBytes > 0 {
+				share = 100.0 * float64(ro.Bytes) / float64(prof.TotalRodataBytes)
+			}
+			writef(w, "  %2d.  %7d  %5.1f%%  %s\n", i+1, ro.Bytes, share, ro.Name)
+		}
+	}
 }
 
 func printWRAMProfile(w io.Writer, res *checker.Result) {
@@ -163,6 +365,10 @@ func printWRAMProfile(w io.Writer, res *checker.Result) {
 	writef(w, "ROM Profile: assets=%d B (raw=%d B), rodata~=%d B, limit=%d MB (SSF2=%s)\n",
 		hp.ROM.AssetROMBytes, hp.ROM.RawInputBytes, hp.ROM.EstRodataBytes, limitMB, ssf2Status)
 
+	printWRAMSymbolsAndStack(w, "WRAM", p)
+}
+
+func printWRAMSymbolsAndStack(w io.Writer, label string, p checker.WRAMProfile) {
 	syms := make([]checker.WRAMSymbol, len(p.Symbols))
 	copy(syms, p.Symbols)
 	sort.Slice(syms, func(i, j int) bool {
@@ -179,7 +385,7 @@ func printWRAMProfile(w io.Writer, res *checker.Result) {
 		limit = 15
 	}
 	if limit > 0 {
-		writef(w, "Top %d WRAM symbols:\n", limit)
+		writef(w, "Top %d %s symbols:\n", limit, label)
 		for i := 0; i < limit; i++ {
 			s := syms[i]
 			var tags []string
@@ -198,7 +404,7 @@ func printWRAMProfile(w io.Writer, res *checker.Result) {
 		}
 	}
 	if len(p.TopStackFrames) > 0 {
-		writef(w, "Top %d stack frames:\n", len(p.TopStackFrames))
+		writef(w, "Top %d %s stack frames:\n", len(p.TopStackFrames), label)
 		for i, sf := range p.TopStackFrames {
 			if sf.Pos.Filename != "" {
 				writef(w, "  %2d. %5d B self (%5d B total)  %s.%s (%s:%d)\n",
@@ -210,7 +416,7 @@ func printWRAMProfile(w io.Writer, res *checker.Result) {
 		}
 	}
 	if len(p.MaxStackPath) > 0 {
-		writef(w, "Worst-case stack path (%d B): %s\n", p.EstStackBytes, strings.Join(p.MaxStackPath, " -> "))
+		writef(w, "Worst-case %s stack path (%d B): %s\n", label, p.EstStackBytes, strings.Join(p.MaxStackPath, " -> "))
 	}
 }
 
@@ -226,9 +432,12 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	cdSecurity := fs.String("cd-security", "", "path to raw Sega CD region security block (<= 0x600 bytes)")
 	cdDir := fs.String("cd-dir", "", "directory of extra files to include in Sega CD ISO-9660 root")
 	cdAudio := fs.String("cd-audio", "", "comma-separated Red Book CD-DA audio tracks (.wav/.bin) for Track 02..99")
-	cdSub := fs.String("cd-sub", "", "optional Go package extending built-in Sega CD Sub-CPU SP (use -cd-sub-raw for bare-metal $006000 takeover)")
+	cdSub := fs.String("cd-sub", "", "Sub-CPU Go package (dual-cpu sim package, or single-cpu SP extension)")
 	cdSubRaw := fs.Bool("cd-sub-raw", false, "compile -cd-sub as a bare-metal $006000 Sub-CPU SP replacing the built-in dispatcher")
-	cdLayout := fs.String("cd-layout", "", "Sega CD Main-CPU layout: '2m' (256 KB Word RAM) or 'wram' (<=63 KB WRAM-resident for 1M/1M double buffering)")
+	cdLayout := fs.String("cd-layout", "", "Sega CD single-CPU Main layout: '2m' (256 KB Word RAM) or 'wram' (<=63 KB WRAM-resident)")
+	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode: 'single-cpu' (default) or 'dual-cpu'")
+	cdWordRAM := fs.String("cd-word-ram", "", "Dual-CPU Sega CD Word RAM mode: '1m' (default) or '2m'")
+	cdMain := fs.String("cd-main", "", "Dual-CPU Sega CD Main-68K Go package (overrides [segacd].main_package)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -277,6 +486,9 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		SegaCDSecurityBlockPath: *cdSecurity,
 		SegaCDDataDir:           *cdDir,
 		SegaCDAudioTracks:       splitCSVFlag(*cdAudio),
+		SegaCDMode:              *cdMode,
+		SegaCDWordRAM:           *cdWordRAM,
+		SegaCDMainPackage:       *cdMain,
 		SegaCDSubPackage:        *cdSub,
 		SegaCDSubRaw:            *cdSubRaw,
 		SegaCDLayout:            *cdLayout,
@@ -299,6 +511,15 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	cu := res.CompiledUnit
 	if res.Target == compiler.TargetSegaCD {
+		if res.SegaCDMode == compiler.SegaCDModeDualCPU && res.MainWRAMProfile != nil && res.SubPRGRAMProfile != nil {
+			mp := res.MainWRAMProfile
+			sp := res.SubPRGRAMProfile
+			writef(stdout, "Built %s (%s/dual-cpu/%s): %d bytes, cue=%s (main WRAM=%d/%d B [code=%d rodata=%d data=%d bss=%d stack~=%d headroom=%d B], sub PRG-RAM=%d/%d B [code=%d rodata=%d data=%d bss=%d stack~=%d cache_headroom=%d B])\n",
+				resolvedOut, res.Target, res.SegaCDWordRAM, len(res.ROM), res.CUEPath,
+				mp.TotalBytes, mp.BudgetBytes, mp.CodeBytes, mp.RodataBytes, mp.DataBytes, mp.BSSBytes, mp.StackBytes, mp.HeadroomBytes,
+				sp.TotalBytes, sp.BudgetBytes, sp.CodeBytes, sp.RodataBytes, sp.DataBytes, sp.BSSBytes, sp.StackBytes, sp.CacheBytes)
+			return 0
+		}
 		writef(stdout, "Built %s (%s/%s): %d bytes, cue=%s (main=%d B, wordram=%d/%d B, code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
 			resolvedOut, res.Target, res.SegaCDLayout, len(res.ROM), res.CUEPath, res.MainBinSize,
 			res.WordRAMUsed, checker.DefaultSegaCDWordRAM2MBudget,
@@ -409,8 +630,17 @@ func applyManifestToBuildConfig(cfg *compiler.BuildConfig, m *compiler.Manifest,
 		cfg.Region = m.Region
 		cfg.SegaCDRegion = m.Region
 	}
+	if !setFlags["cd-mode"] && cfg.SegaCDMode == "" && m.SegaCD.Mode != "" {
+		cfg.SegaCDMode = m.SegaCD.Mode
+	}
+	if !setFlags["cd-word-ram"] && cfg.SegaCDWordRAM == "" && m.SegaCD.WordRAM != "" {
+		cfg.SegaCDWordRAM = m.SegaCD.WordRAM
+	}
 	if !setFlags["cd-layout"] && cfg.SegaCDLayout == "" && m.SegaCD.Layout != "" {
 		cfg.SegaCDLayout = m.SegaCD.Layout
+	}
+	if !setFlags["cd-main"] && cfg.SegaCDMainPackage == "" && m.SegaCD.MainPackage != "" {
+		cfg.SegaCDMainPackage = m.SegaCD.MainPackage
 	}
 	if !setFlags["cd-dir"] && cfg.SegaCDDataDir == "" && m.SegaCD.DataDir != "" {
 		cfg.SegaCDDataDir = m.SegaCD.DataDir
@@ -429,5 +659,10 @@ func applyManifestToBuildConfig(cfg *compiler.BuildConfig, m *compiler.Manifest,
 	}
 	if !setFlags["cd-security"] && cfg.SegaCDSecurityBlockPath == "" && m.SegaCD.SecurityBlock != "" {
 		cfg.SegaCDSecurityBlockPath = m.SegaCD.SecurityBlock
+	}
+	if mode, err := compiler.NormalizeSegaCDMode(cfg.SegaCDMode); err == nil && mode == compiler.SegaCDModeDualCPU {
+		if cfg.Dir == "" && m.Dir != "" {
+			cfg.Dir = m.Dir
+		}
 	}
 }

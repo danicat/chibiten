@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package sram
 
@@ -24,6 +24,7 @@ import (
 	"github.com/danicat/chibiten/internal/checker"
 	"github.com/danicat/chibiten/internal/compiler"
 	"github.com/danicat/chibiten/internal/engine"
+	"github.com/danicat/chibiten/target"
 )
 
 func TestSRAMReadWriteClearAndBounds(t *testing.T) {
@@ -176,5 +177,87 @@ func main() {
 		Title:  "SRAM TYPED CHECK",
 	}, "."); err != nil {
 		t.Fatalf("compiler.Build Mega Drive failed:\n%v", err)
+	}
+}
+
+func TestSub68KCompileSRAMDriver(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Dir(wd)
+	modDir := t.TempDir()
+	goMod := "module subsramcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + repoRoot + "\n"
+	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := "//go:build chibiten_md && chibiten_scd\n\npackage main\n\nfunc main() {}\n"
+	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(modDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	subSrc := `//go:build chibiten_scd_sub
+
+package main
+
+import "github.com/danicat/chibiten/sram"
+
+func main() {
+	var buf [8]byte
+	_ = sram.Size()
+	_ = sram.Write(0, buf[:])
+	_ = sram.Read(0, buf[:])
+	_ = sram.WriteUint16(16, 0x1234)
+	_, _ = sram.ReadUint16(16)
+	_ = sram.Clear()
+	_ = sram.Commit()
+}
+`
+	if err := os.WriteFile(filepath.Join(subDir, "main.go"), []byte(subSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compiler.Build(compiler.BuildConfig{
+		Target:           compiler.TargetSegaCD,
+		Dir:              modDir,
+		Title:            "SUB SRAM CHECK",
+		SegaCDSubPackage: "./sub",
+	}, "."); err != nil {
+		t.Fatalf("Sub-68K compile sram driver failed:\n%v", err)
+	}
+}
+
+func TestSRAMDesktopSegaCDClampAndUnrestricted(t *testing.T) {
+	t.Cleanup(func() {
+		_ = target.SetDesktopTarget("md")
+		target.SetUnrestricted(false)
+		engine.ResetDefaultDesktopSRAM()
+	})
+	engine.ResetDefaultDesktopSRAM()
+
+	if err := target.SetDesktopTarget("scd"); err != nil {
+		t.Fatalf("SetDesktopTarget(scd): %v", err)
+	}
+	target.SetUnrestricted(false)
+
+	if got := Size(); got != 8192 {
+		t.Fatalf("Sega CD desktop Size() = %d, want 8192", got)
+	}
+	var scratch [4]byte
+	if err := Write(8192, scratch[:1]); err == nil {
+		t.Fatal("expected Write at offset 8192 to fail on Sega CD desktop")
+	}
+	if err := Read(8191, scratch[:2]); err == nil {
+		t.Fatal("expected Read crossing 8192 to fail on Sega CD desktop")
+	}
+	if err := Write(8188, scratch[:]); err != nil {
+		t.Fatalf("Write within 8192 failed: %v", err)
+	}
+
+	target.SetUnrestricted(true)
+	if got := Size(); got != engine.SRAMSize() {
+		t.Fatalf("Unrestricted Sega CD desktop Size() = %d, want %d", got, engine.SRAMSize())
 	}
 }

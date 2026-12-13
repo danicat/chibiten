@@ -26,10 +26,22 @@ Chibiten builds bootable Mode 1 ISO-9660 disc images (`.iso`) and companion CUE 
 ## 1. CLI workflow and optional `chibiten.toml`
 
 ```bash
-# Check Strict Hardware Go rules and Sega CD WRAM budget
-chibiten check -target segacd -profile .
+# Check Strict Hardware Go rules, WRAM/PRG-RAM budgets, and top 68000 hotspots
+chibiten check -target segacd -profile -top 10 .
 
-# Build a bootable Sega CD .iso + .cue (WRAM-resident 1M/1M layout)
+# Build a Native Dual-CPU Sega CD .iso + .cue (configured via chibiten.toml or flags)
+chibiten build \
+  -target segacd \
+  -cd-mode dual-cpu \
+  -cd-word-ram 1m \
+  -cd-main ./view/cmd \
+  -cd-sub ./sim/cmd \
+  -region us \
+  -cd-dir data \
+  -o build/mygame.iso \
+  .
+
+# Build a single-CPU Sega CD .iso + .cue (WRAM-resident 1M/1M layout)
 chibiten build \
   -target segacd \
   -cd-layout=wram \
@@ -39,6 +51,9 @@ chibiten build \
   -cd-bios /path/to/us_scd2_9306.bin \
   -o build/mygame.iso \
   .
+
+# Verify headlessly in Genesis Plus GX (libretro) with scripted inputs and PNG captures
+chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/mygame.cue
 
 # Build and launch in the detected emulator (ares recommended on macOS/arm64; BlastEm -D can hang on arm64 Sega CD)
 chibiten run -target segacd .
@@ -62,23 +77,28 @@ CHIBITEN_UNRESTRICTED=1 chibiten run .
 
 ### CD-DA audio staging (`-cd-audio`)
 
-- `chibiten build` strictly requires **44.1 kHz, 16-bit little-endian stereo PCM `.wav`** files for `-cd-audio` (or `audio` in `chibiten.toml`).
+- `chibiten build` strictly requires **44.1 kHz, 16-bit little-endian stereo PCM `.wav`** files for `-cd-audio` (or `audio_tracks` in `chibiten.toml`).
 - The builder strips the RIFF header, pads each track to 2352-byte Red Book frames, and emits companion `.bin` audio tracks referenced by the generated `.cue` sheet.
 
 ### Optional `chibiten.toml`
 
-Place a `chibiten.toml` at the project root to avoid repeating disc flags on every `build` or `run`:
+Place a `chibiten.toml` at the project root to avoid repeating disc flags on every `check`, `build`, or `run`. Top-level keys (`title`, `target`, `region`) live outside `[segacd]`:
 
 ```toml
+title = "MY SEGA CD GAME"
+target = "segacd"
+region = "us"                # "us", "eu", or "jp" (top-level key)
+
 [segacd]
-layout = "wram"          # "wram" (1M/1M double-buffered) or "2m" (256 KB Word RAM MAIN.BIN)
-region = "us"            # "us", "eu", or "jp"
-data_dir = "assets/disc" # files packed into the ISO-9660 root directory (8.3 uppercase)
-audio = ["audio/stage1.wav", "audio/boss.wav"]
-sub = "./subcpu"         # optional custom Sub-CPU Go package
+mode = "dual-cpu"            # "dual-cpu" or "single-cpu" (default)
+word_ram = "1m"              # Dual-CPU Word RAM: "1m" (default) or "2m"
+main_package = "./view/cmd"  # Dual-CPU Main-68K Go package
+sub_package = "./sim/cmd"    # Dual-CPU Sub-68K Go package (or single-CPU custom SP)
+data_dir = "assets/disc"     # files packed into the ISO-9660 root directory (8.3 uppercase)
+audio_tracks = ["audio/stage1.wav", "audio/boss.wav"]
 ```
 
-Explicit CLI flags override `chibiten.toml`.
+For single-CPU Sega CD builds, omit `mode`/`word_ram`/`main_package` and set `layout = "wram"` or `layout = "2m"` under `[segacd]`. Explicit CLI flags override `chibiten.toml`.
 
 ---
 
@@ -99,20 +119,29 @@ The Sega CD pairs the Mega Drive Main 68000 (`7.67 MHz`) and Z80 (`3.58 MHz`) wi
 
 ---
 
-## 3. Execution models (`-cd-layout`)
+## 3. Execution models (`-cd-mode` and `-cd-layout`)
 
-Pick the layout that matches your Main-CPU binary size and streaming workload:
+Pick the architecture that matches your CPU workload and memory budget:
 
-### WRAM-resident + 1M/1M Double-Buffered Word RAM (`-cd-layout=wram`)
-The opinionated high-performance path for Sega CD games.
+### Native Dual-CPU (`github.com/danicat/chibiten/segacd`, `-cd-mode=dual-cpu`)
+The recommended architecture for full Sega CD games, splitting work across both 68000s (~20 MHz combined):
+- **`./shared`**: Defines a flat, value-only `FrameState` struct passed across Word RAM.
+- **`./sim` (`segacd.SubApp[F]`)**: Runs on the 12.5 MHz Sub-68K in 512 KB PRG-RAM (gameplay simulation, AI, physics, `disc.Cache`, direct `audio/pcm` RF5C164 SFX, `asic.Viewport`, and `_BURAM` saves).
+- **`./view` (`segacd.MainApp[F]`)**: Runs on the 7.67 MHz Main-68K in 64 KB WRAM (60 FPS VDP rendering, HBlank, pad polling, and Z80 `.csb` audio cues).
+- **Word RAM modes**: Defaults to pipelined **`segacd.Mode1M`** (two 128 KB banks swapped atomically each frame, +1 frame latency, lockstep-free parallelism). Opt into **`segacd.Mode2M`** (contiguous 256 KB Word RAM) or dynamic on-demand `1M -> 2M -> 1M` switching via `SubContext.RequestMode2M` / `RequestMode1M` for Graphics ASIC scenes.
+- **Z80 audio with `MirroredCSBBytes`**: Set `MemoryPlan.MirroredCSBBytes` to mirror identical `.csb` bank bytes at the top of both 1M Word RAM banks so Z80 FM/PSG playback stays glitch-free across VBlank bank flips with zero `BUSREQ` stalls.
+- See `examples/aethervanguard` for a complete Dual-CPU 1M/1M reference game.
+
+### Single-CPU WRAM-resident + 1M/1M Word RAM (`-cd-layout=wram`)
+High-performance single-CPU path when Main-CPU code and data fit in Main WRAM:
 - Main-CPU `.text`, `.rodata`, `.data`, `.bss`, and stack link into Main WRAM (`$FF0080-$FFFBFF`, ~63 KB ceiling).
 - All `256 KB` of Word RAM stay free for `1M/1M` double-buffered banks (`mcd.SetWordRAM1M`, `mcd.SwapWordRAM1M`, `mcd.WordRAM1MCellImageAddr`) or a large `disc.Arena`.
 - Sub-CPU can stream CD sectors or render ASIC frames into its 128 KB bank while Main-CPU runs at 60 FPS with uninterrupted VBlank and HBlank.
 - Keep art, maps, and audio off Main `.rodata` and load them per stage from disc via `disc.Arena` and `mcd.LoadPCMFromDisc`.
 
-### 2M Word RAM `MAIN.BIN` (`-cd-layout=2m`)
-The default fallback when Main-CPU code + data exceeds the ~63 KB WRAM budget.
-- `MAIN.BIN` links at `$200000` in 2M Word RAM. `disc.DefaultStageArenaCapacity` is **120 KB** (`$20000..$3DFFF` offset, `$220000..$23DFFF` on Main-CPU), keeping the top **8 KB** (`$3E000..$3FFFF` / `$23E000..$23FFFF`) reserved for `_BURAM` and single-sector CD staging (`$23F800`, 2 KB).
+### Single-CPU 2M Word RAM `MAIN.BIN` (`-cd-layout=2m`)
+Fallback when a single-CPU Main binary exceeds the ~63 KB WRAM budget.
+- `MAIN.BIN` links at `$200000` in 2M Word RAM. `disc.DefaultStageArenaCapacity` is **32 KB** (`0x08000`: `$20000..$27FFF` offset, `$220000..$227FFF` on Main-CPU). That leaves `$28000..$2FFFF` (32 KB) for `asic.Viewport`, `$30000..$37FFF` (32 KB) for `disc.Prefetcher` stage packs, `$38000..$3DFFF` (24 KB) for persistent music banks, and the top **8 KB** (`$3E000..$3FFFF` / `$23E000..$23FFFF`) for `_BURAM` and single-sector `disc.ReadFile` staging (`$23F800`, 2 KB).
 - Handing Word RAM to Sub-CPU unmaps Main-CPU `.text`, so `SendIPCWithWordRAM` executes out of a WRAM trampoline that masks interrupts (`SR=$0700`) and holds Z80 `BUSREQ` until Sub-CPU returns Word RAM.
 - Restrict disc reads, Backup RAM commits, and ASIC renders to scene transitions or loading screens so gameplay never stalls.
 
@@ -121,7 +150,18 @@ Cartridge ROM at `$000000` paired with Sega CD hardware will give full cartridge
 
 ---
 
-## 4. Zero-WRAM asset streaming (`disc.Arena` and `disc.ReadFile`)
+## 4. Portable Sega CD packages
+
+- **`segacd`**: Native Dual-CPU runtime (`SubApp`, `MainApp`, `MemoryPlan`, `Mode1M`, `Mode2M`, `MirroredCSBBytes`) with identical Desktop/Headless parity.
+- **`disc`**: Zero-WRAM ISO-9660 streaming via `disc.Arena` (`Load`, `Reset`, `Used`, `Capacity`, `Epoch`), `disc.ReadFile` / `disc.FileSize`, `disc.Cache` (Sub-CPU PRG-RAM cache), and `disc.Prefetcher`. Filenames must follow ISO-9660 Level 1 root rules (uppercase 8.3, no subdirectories), enforced on Desktop by default.
+- **`asic`**: Portable `asic.Viewport` for Sega CD Graphics ASIC rotation, scaling, and Mode-7 perspective with a matching Desktop/WASM software rasterizer.
+- **`audio/pcm`**: Tier-1 8-channel stereo RF5C164 PCM SFX bank (`CPCM` v1 format, 256-byte page-aligned sign-magnitude waveforms with `0xFF` stop pads).
+- **`audio/z80sram`**: Self-contained Z80 SRAM-resident FM/PSG music driver (`Z8SR` bank format) that runs inside Z80 RAM without reading Word RAM or cartridge ROM.
+- **`target`**: Compile-time console capability flags (`HasCDDA`, `HasDisc`, `HasPCM`, `HasASIC`, `HasBackupRAM`, `IsSegaCD`, `Unrestricted`).
+- **`hw/mcd`**: Tier-2 opt-in Sega CD Gate Array, Word RAM, COMM IPC, RF5C164 PCM, and Graphics ASIC escape hatch.
+- **`x/palette` & `x/directcolor`**: Experimental opt-in VDP extensions for Shadow/Highlight (~183 shades), CRAM-dot-free HBlank raster palette splits, and 512-color Direct Color CRAM DMA (including zero-WRAM Word RAM 1M/1M surfaces).
+
+### Zero-WRAM asset streaming (`disc.Arena` and `disc.ReadFile`)
 
 Never copy whole tile banks, maps, or sprite sheets into Main WRAM (`64 KB`). Stream them into Word RAM with `disc.Arena`:
 
@@ -132,7 +172,12 @@ Never copy whole tile banks, maps, or sprite sheets into Main WRAM (`64 KB`). St
   - `Used() uint32` and `Capacity() uint32`: inspect arena headroom during development.
 - **`disc.ReadFile` / `disc.FileSize`**:
   - Use for small structured data that must live in a WRAM buffer.
-  - Filenames must follow ISO-9660 Level 1 root rules (uppercase 8.3, no subdirectories). Desktop enforces this by default so bad paths fail early.
+
+### Reference Sega CD examples
+
+- [`examples/aethervanguard`](../../../../examples/aethervanguard): Native Dual-CPU 1M/1M space shooter (`segacd.SubApp`/`MainApp`, `disc.Cache`, `audio/pcm`, `asic.Viewport`, Z80 `.csb` music, `_BURAM`).
+- [`examples/cddemo`](../../../../examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
+- [`examples/cdbios`](../../../../examples/cdbios): Clean-room Universal Sega CD BIOS UI in Strict Hardware Go (`x/palette`, `x/directcolor`, `audio/z80sram`).
 
 ---
 

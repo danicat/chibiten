@@ -36,9 +36,452 @@ import (
 // and $FFFC00 (below the BIOS interrupt jump table).
 const segaCDMainWRAMBudget = rom.SegaCDInitialSSP - rom.SegaCDWRAMDataStart
 
+// segaCDSubPRGRAMBudget is Sub-CPU PRG-RAM available to Dual-CPU Sub-68K Go
+// programs between SegaCDDualSubBase ($008080) and SegaCDDualSubStackTop
+// ($080000, ~480 KB usable for code, data, bss, stack, and dynamic disc.Cache).
+const segaCDSubPRGRAMBudget = rom.SegaCDDualSubStackTop - rom.SegaCDDualSubBase
+
+var (
+	segaCDSingleMainBuildFlags = []string{"-tags=chibiten_md,chibiten_scd,chibiten_console,chibiten_target_scd,chibiten_cpu_m68k"}
+	segaCDDualMainBuildFlags   = []string{"-tags=chibiten_md,chibiten_scd,chibiten_console,chibiten_target_scd,chibiten_cpu_m68k,chibiten_cpu_main68k,chibiten_scd_dual_main"}
+	segaCDDualSubBuildFlags    = []string{"-tags=chibiten_scd_sub,chibiten_console,chibiten_target_scd,chibiten_cpu_sub68k,chibiten_scd_dual_sub"}
+)
+
+// SegaCDDualCheckConfig configures Strict Hardware Go validation, cross-CPU
+// FrameState verification, and optional exact Main-68K WRAM + Sub-68K PRG-RAM
+// size profiling for a Dual-CPU Sega CD project.
+type SegaCDDualCheckConfig struct {
+	Dir         string
+	WordRAM     string // "1m" (default) or "2m"
+	MainPackage string // Main-68K Go package (e.g. "./view")
+	SubPackage  string // Sub-68K Go package (e.g. "./sim")
+	Profile     bool   // When true, also compile and link-check both CPUs for exact RAM profiles
+}
+
+// SegaCDDualCheckResult holds validation results and optional linked RAM
+// profiles for both CPUs in a Dual-CPU Sega CD project.
+type SegaCDDualCheckResult struct {
+	WordRAM          string
+	MainPackage      string
+	SubPackage       string
+	MainCheck        *checker.Result
+	SubCheck         *checker.Result
+	MainWRAMProfile  *SegaCDCPUProfile
+	SubPRGRAMProfile *SegaCDCPUProfile
+	MainCodeProfile  *CodeProfile
+	SubCodeProfile   *CodeProfile
+	FrameStateName   string
+	FrameStateBytes  uint32
+}
+
+// CheckSegaCDDual validates both the Main-68K and Sub-68K packages of a
+// Dual-CPU Sega CD project under their respective hardware build tags and RAM
+// budgets. When cfg.Profile is true, it also lowers and compiles both units to
+// report exact Main WRAM and Sub PRG-RAM footprints (including remaining
+// Sub PRG-RAM asset cache headroom).
+func CheckSegaCDDual(cfg SegaCDDualCheckConfig) (*SegaCDDualCheckResult, error) {
+	wordRAM, err := NormalizeSegaCDWordRAM(cfg.WordRAM)
+	if err != nil {
+		return nil, err
+	}
+	mainPkg := strings.TrimSpace(cfg.MainPackage)
+	subPkg := strings.TrimSpace(cfg.SubPackage)
+	if mainPkg == "" {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu check requires main_package (set [segacd].main_package in chibiten.toml or pass -cd-main)")
+	}
+	if subPkg == "" {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu check requires sub_package (set [segacd].sub_package in chibiten.toml or pass -cd-sub)")
+	}
+
+	res := &SegaCDDualCheckResult{
+		WordRAM:     wordRAM,
+		MainPackage: mainPkg,
+		SubPackage:  subPkg,
+	}
+
+	mainRoots, err := loadPackages(cfg.Dir, segaCDDualMainBuildFlags, mainPkg)
+	if err != nil {
+		return res, fmt.Errorf("compiler: load Sega CD Main-68K package %q: %w", mainPkg, err)
+	}
+	mainCheck, mainErr := checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: segaCDDualMainBuildFlags,
+		WRAMBudget: segaCDMainWRAMBudget,
+	}, mainRoots)
+	res.MainCheck = mainCheck
+
+	subRoots, err := loadPackages(cfg.Dir, segaCDDualSubBuildFlags, subPkg)
+	if err != nil {
+		return res, fmt.Errorf("compiler: load Sega CD Sub-68K package %q: %w", subPkg, err)
+	}
+	subCheck, subErr := checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: segaCDDualSubBuildFlags,
+		WRAMBudget: segaCDSubPRGRAMBudget,
+	}, subRoots)
+	res.SubCheck = subCheck
+
+	if mainErr != nil {
+		return res, fmt.Errorf("compiler: strict hardware go check (segacd dual-cpu main68k %q) failed:\n%w", mainPkg, mainErr)
+	}
+	if subErr != nil {
+		return res, fmt.Errorf("compiler: strict hardware go check (segacd dual-cpu sub68k %q) failed:\n%w", subPkg, subErr)
+	}
+	if !hasMainPackage(mainRoots) {
+		return res, fmt.Errorf("compiler: Sega CD dual-cpu main_package %q must be package main with func main()", mainPkg)
+	}
+	if !hasMainPackage(subRoots) {
+		return res, fmt.Errorf("compiler: Sega CD dual-cpu sub_package %q must be package main with func main()", subPkg)
+	}
+
+	frameName, frameBytes, err := checkSegaCDDualFrameState(mainCheck.Packages, subCheck.Packages)
+	if err != nil {
+		return res, err
+	}
+	res.FrameStateName = frameName
+	res.FrameStateBytes = frameBytes
+
+	if !cfg.Profile {
+		return res, nil
+	}
+
+	mainCompiled, err := compileSegaCDMainUnit(cfg.Dir, segaCDDualMainBuildFlags, mainRoots, mainCheck, true)
+	if err != nil {
+		return res, err
+	}
+	mainProf, err := computeMainWRAMProfile(mainCompiled.compiled, segaCDMainWRAMBudget)
+	if err != nil {
+		return res, err
+	}
+	res.MainWRAMProfile = mainProf
+	res.MainCodeProfile = ProfileM68kUnit(mainCompiled.compiled, mainCompiled.prog)
+
+	subCompiled, err := compileSegaCDDualSubUnit(cfg.Dir, segaCDDualSubBuildFlags, subRoots, subCheck)
+	if err != nil {
+		return res, err
+	}
+	res.SubCodeProfile = ProfileM68kUnit(subCompiled.compiled, subCompiled.prog)
+	_, subStats, subLinkErr := rom.BuildSegaCDSubBinary(rom.SegaCDSubConfig{
+		Unit: subCompiled.compiled,
+	})
+	if subLinkErr != nil {
+		if prof, perr := computeSubPRGRAMProfile(subCompiled.compiled, rom.SegaCDDualSubBase, rom.SegaCDDualSubStackTop, rom.SegaCDDualSubMinStack); perr == nil {
+			res.SubPRGRAMProfile = prof
+		}
+		return res, fmt.Errorf("compiler: Sega CD Sub-68K PRG-RAM link failed: %w", subLinkErr)
+	}
+	subProf := subPRGRAMProfileFromStats(subStats)
+	res.SubPRGRAMProfile = subProf
+
+	if mainProf.HeadroomBytes < 0 {
+		return res, fmt.Errorf("compiler: Sega CD Main-68K WRAM footprint (%d B) exceeds %d B budget by %d B",
+			mainProf.TotalBytes, mainProf.BudgetBytes, -mainProf.HeadroomBytes)
+	}
+	if subProf.HeadroomBytes < 0 {
+		return res, fmt.Errorf("compiler: Sega CD Sub-68K PRG-RAM footprint (%d B) exceeds %d B budget by %d B",
+			subProf.TotalBytes, subProf.BudgetBytes, -subProf.HeadroomBytes)
+	}
+	return res, nil
+}
+
+// checkSegaCDDualFrameState validates the shared FrameState struct across both
+// Main-68K and Sub-68K packages using checker.CheckFrameStateType and confirms
+// bit-for-bit identical 68000 field layouts on both CPUs.
+func checkSegaCDDualFrameState(mainPkgs, subPkgs []*packages.Package) (string, uint32, error) {
+	mainType, mainPos, err := checker.FindSegaCDFrameStateType(mainPkgs)
+	if err != nil {
+		return "", 0, fmt.Errorf("compiler: Sega CD Main-68K FrameState discovery failed: %w", err)
+	}
+	subType, subPos, err := checker.FindSegaCDFrameStateType(subPkgs)
+	if err != nil {
+		return "", 0, fmt.Errorf("compiler: Sega CD Sub-68K FrameState discovery failed: %w", err)
+	}
+	if mainType == nil && subType == nil {
+		return "", 0, nil
+	}
+	if mainType != nil && subType == nil {
+		return "", 0, fmt.Errorf("compiler: Sega CD dual-cpu mismatch: Main-68K uses FrameState %s (%s), but Sub-68K has no segacd.RunSub[F] call", mainType.String(), mainPos)
+	}
+	if mainType == nil && subType != nil {
+		return "", 0, fmt.Errorf("compiler: Sega CD dual-cpu mismatch: Sub-68K uses FrameState %s (%s), but Main-68K has no segacd.RunMain[F] call", subType.String(), subPos)
+	}
+
+	mainLayout, err := checker.CheckFrameStateType(mainType, 0)
+	if err != nil {
+		return "", 0, fmt.Errorf("compiler: invalid Sega CD Main-68K FrameState (%s): %w", mainPos, err)
+	}
+	subLayout, err := checker.CheckFrameStateType(subType, 0)
+	if err != nil {
+		return "", 0, fmt.Errorf("compiler: invalid Sega CD Sub-68K FrameState (%s): %w", subPos, err)
+	}
+	if err := compareFrameLayouts(mainLayout, mainPos.String(), subLayout, subPos.String()); err != nil {
+		return "", 0, err
+	}
+	return mainLayout.TypeName, mainLayout.Size, nil
+}
+
+func compareFrameLayouts(mainL checker.FrameLayout, mainPos string, subL checker.FrameLayout, subPos string) error {
+	if mainL.TypeName != subL.TypeName {
+		return fmt.Errorf("compiler: Sega CD FrameState type mismatch between Main-68K (%s at %s) and Sub-68K (%s at %s)",
+			mainL.TypeName, mainPos, subL.TypeName, subPos)
+	}
+	if mainL.Size != subL.Size || mainL.Align != subL.Align || len(mainL.Fields) != len(subL.Fields) {
+		return fmt.Errorf("compiler: Sega CD FrameState %s 68000 layout mismatch between Main-68K (%d B, align %d, %d fields at %s) and Sub-68K (%d B, align %d, %d fields at %s)",
+			mainL.TypeName, mainL.Size, mainL.Align, len(mainL.Fields), mainPos, subL.Size, subL.Align, len(subL.Fields), subPos)
+	}
+	for i := range mainL.Fields {
+		mf := mainL.Fields[i]
+		sf := subL.Fields[i]
+		if mf != sf {
+			return fmt.Errorf("compiler: Sega CD FrameState %s field #%d layout mismatch between Main-68K (%+v at %s) and Sub-68K (%+v at %s)",
+				mainL.TypeName, i, mf, mainPos, sf, subPos)
+		}
+	}
+	return nil
+}
+
+type compiledMainResult struct {
+	prog      *ir.Program
+	compiled  *m68k.CompiledUnit
+	z80Images []*z80.LinkedImage
+}
+
+type compiledSubResult struct {
+	prog     *ir.Program
+	compiled *m68k.CompiledUnit
+}
+
+func compileSegaCDMainUnit(dir string, flags []string, roots []*packages.Package, checkRes *checker.Result, optimizeForSize bool) (*compiledMainResult, error) {
+	var runtimePkgs []*packages.Package
+	if checkRes.UsesEbitenSubset {
+		var err error
+		runtimePkgs, err = loadPackages(dir, flags, "github.com/danicat/chibiten/internal/ebitenrt")
+		if err != nil {
+			return nil, fmt.Errorf("compiler: failed to load ebiten runtime: %w", err)
+		}
+		for _, rp := range runtimePkgs {
+			if len(rp.Errors) > 0 {
+				return nil, fmt.Errorf("compiler: ebiten runtime package %s load error: %s", rp.PkgPath, rp.Errors[0].Error())
+			}
+		}
+	}
+
+	prog, err := ir.LowerPackages(ir.LowerConfig{
+		Target:        "segacd",
+		Dir:           dir,
+		BuildFlags:    flags,
+		RuntimePkgs:   runtimePkgs,
+		DirectiveBake: checkRes.DirectiveBake,
+	}, roots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: segacd IR lowering failed: %w", err)
+	}
+	if len(prog.Units) < 1 || prog.Units[0] == nil || prog.Units[0].Arch != ir.ArchM68k {
+		return nil, fmt.Errorf("compiler: expected primary Sega CD Main 68000 CPUUnit, got %d units", len(prog.Units))
+	}
+	unit := prog.Units[0]
+	if unit.Entry == nil {
+		return nil, fmt.Errorf("compiler: missing entry function (expected package main with func main())")
+	}
+
+	if optimizeForSize {
+		unit.OptimizeForSize = true
+	}
+	if err := ir.OptimizeProgram(prog); err != nil {
+		return nil, fmt.Errorf("compiler: segacd IR optimization failed: %w", err)
+	}
+
+	z80Images, err := embedSegaCDZ80Units(prog, unit)
+	if err != nil {
+		return nil, err
+	}
+
+	compiled, err := m68k.CompileUnit(unit)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: Sega CD Main 68000 codegen failed: %w", err)
+	}
+	return &compiledMainResult{
+		prog:      prog,
+		compiled:  compiled,
+		z80Images: z80Images,
+	}, nil
+}
+
+func compileSegaCDDualSubUnit(dir string, flags []string, roots []*packages.Package, checkRes *checker.Result) (*compiledSubResult, error) {
+	prog, err := ir.LowerPackages(ir.LowerConfig{
+		Target:        "sub68k",
+		Dir:           dir,
+		BuildFlags:    flags,
+		DirectiveBake: checkRes.DirectiveBake,
+	}, roots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: sub68k IR lowering failed: %w", err)
+	}
+	if len(prog.Units) != 1 || prog.Units[0] == nil || prog.Units[0].Arch != ir.ArchSub68k {
+		return nil, fmt.Errorf("compiler: expected 1 ArchSub68k CPUUnit, got %d", len(prog.Units))
+	}
+	if prog.Units[0].Entry == nil {
+		return nil, fmt.Errorf("compiler: missing Sub-CPU entry function (expected package main with func main())")
+	}
+	if err := ir.OptimizeProgram(prog); err != nil {
+		return nil, fmt.Errorf("compiler: sub68k IR optimization failed: %w", err)
+	}
+	cu, err := m68k.CompileUnit(prog.Units[0])
+	if err != nil {
+		return nil, fmt.Errorf("compiler: sub68k codegen failed: %w", err)
+	}
+	return &compiledSubResult{
+		prog:     prog,
+		compiled: cu,
+	}, nil
+}
+
+func embedSegaCDZ80Units(prog *ir.Program, unit *ir.CPUUnit) ([]*z80.LinkedImage, error) {
+	if len(prog.Units) <= 1 {
+		return nil, nil
+	}
+	roByName := make(map[string]*ir.Global, len(unit.Rodata))
+	for _, g := range unit.Rodata {
+		if g != nil {
+			roByName[g.Name] = g
+		}
+	}
+	var z80Images []*z80.LinkedImage
+	for _, sub := range prog.Units[1:] {
+		if sub == nil || sub.Arch != ir.ArchZ80 {
+			return nil, fmt.Errorf("compiler: unsupported coprocessor CPUUnit %v in Sega CD build", sub)
+		}
+		zcu, err := z80.CompileUnit(sub)
+		if err != nil {
+			return nil, fmt.Errorf("compiler: embedded Z80 unit %s codegen failed: %w", sub.Name, err)
+		}
+		zimg, err := z80.Link(zcu)
+		if err != nil {
+			return nil, fmt.Errorf("compiler: embedded Z80 unit %s link failed: %w", sub.Name, err)
+		}
+		blobGlob := roByName[sub.EmbeddedBlobSym]
+		strGlob := roByName[sub.EmbeddedStrSym]
+		if blobGlob == nil && strGlob == nil {
+			// Dead branch (e.g. z80.Launch guarded by !target.IsSegaCD) was DCE'd.
+			continue
+		}
+		if blobGlob == nil || strGlob == nil {
+			return nil, fmt.Errorf("compiler: missing host .rodata symbols (%s, %s) for embedded Z80 unit %s",
+				sub.EmbeddedBlobSym, sub.EmbeddedStrSym, sub.Name)
+		}
+		blobGlob.InitData = append([]byte(nil), zimg.Binary...)
+		blobGlob.Type = ir.ArrayType(ir.U8Type, uint32(len(zimg.Binary)))
+		if len(strGlob.InitData) < 8 {
+			strGlob.InitData = make([]byte, 8)
+		}
+		binary.BigEndian.PutUint32(strGlob.InitData[4:8], uint32(len(zimg.Binary)))
+		z80Images = append(z80Images, zimg)
+	}
+	if err := ir.LayoutUnit(unit); err != nil {
+		return nil, fmt.Errorf("compiler: re-layout after Z80 embedding failed: %w", err)
+	}
+	return z80Images, nil
+}
+
+func computeMainWRAMProfile(cu *m68k.CompiledUnit, budget uint32) (*SegaCDCPUProfile, error) {
+	var hblankReserve uint32
+	if cu.HBlankSymbol != "" {
+		hblankReserve = 16
+	}
+	linked, err := m68k.LinkWithConfig(cu, m68k.LinkConfig{
+		CodeBase:        rom.SegaCDWRAMDataStart + hblankReserve,
+		SingleRegionRAM: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compiler: profile Main-68K WRAM layout: %w", err)
+	}
+	imageBytes := linked.ImageEnd - rom.SegaCDWRAMDataStart
+	total := imageBytes + cu.StackBytes
+	return &SegaCDCPUProfile{
+		CodeBytes:     uint32(len(linked.Code)),
+		RodataBytes:   uint32(len(linked.Rodata)),
+		DataBytes:     linked.DataSize,
+		BSSBytes:      linked.BSSSize,
+		StackBytes:    cu.StackBytes,
+		TotalBytes:    total,
+		BudgetBytes:   budget,
+		HeadroomBytes: int64(budget) - int64(total),
+		ImageBase:     rom.SegaCDWRAMDataStart,
+		ImageEnd:      linked.ImageEnd,
+	}, nil
+}
+
+func subPRGRAMProfileFromStats(stats rom.SegaCDSubStats) *SegaCDCPUProfile {
+	budget := segaCDSubPRGRAMBudget
+	imageEnd := rom.SegaCDDualSubBase + (stats.TotalBytes - stats.StackBytes)
+	return &SegaCDCPUProfile{
+		CodeBytes:     stats.CodeBytes,
+		RodataBytes:   stats.RodataBytes,
+		DataBytes:     stats.DataBytes,
+		BSSBytes:      stats.BSSBytes,
+		StackBytes:    stats.StackBytes,
+		TotalBytes:    stats.TotalBytes,
+		BudgetBytes:   budget,
+		HeadroomBytes: int64(budget) - int64(stats.TotalBytes),
+		ImageBase:     rom.SegaCDDualSubBase,
+		ImageEnd:      imageEnd,
+		CacheBase:     stats.CacheBase,
+		CacheBytes:    stats.CacheCapacity,
+	}
+}
+
+func computeSubPRGRAMProfile(cu *m68k.CompiledUnit, codeBase, stackTop, minStack uint32) (*SegaCDCPUProfile, error) {
+	linked, err := m68k.LinkWithConfig(cu, m68k.LinkConfig{
+		CodeBase:        codeBase,
+		SingleRegionRAM: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compiler: profile Sub-68K PRG-RAM layout: %w", err)
+	}
+	budget := stackTop - codeBase
+	stackReserve := cu.StackBytes
+	if stackReserve < minStack {
+		stackReserve = minStack
+	}
+	imageBytes := linked.ImageEnd - codeBase
+	total := imageBytes + stackReserve
+	headroom := int64(budget) - int64(total)
+	cacheBase := (linked.ImageEnd + 7) &^ 7
+	cacheEnd := stackTop - stackReserve
+	var cacheBytes uint32
+	if cacheEnd > cacheBase {
+		cacheBytes = cacheEnd - cacheBase
+	}
+	return &SegaCDCPUProfile{
+		CodeBytes:     uint32(len(linked.Code)),
+		RodataBytes:   uint32(len(linked.Rodata)),
+		DataBytes:     linked.DataSize,
+		BSSBytes:      linked.BSSSize,
+		StackBytes:    stackReserve,
+		TotalBytes:    total,
+		BudgetBytes:   budget,
+		HeadroomBytes: headroom,
+		ImageBase:     codeBase,
+		ImageEnd:      linked.ImageEnd,
+		CacheBase:     cacheBase,
+		CacheBytes:    cacheBytes,
+	}, nil
+}
+
 func buildSegaCD(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	if cfg.SegaCDBIOSPath != "" && cfg.SegaCDSecurityBlockPath != "" {
 		return nil, fmt.Errorf("compiler: specify either SegaCDBIOSPath or SegaCDSecurityBlockPath, not both")
+	}
+
+	mode, err := NormalizeSegaCDMode(cfg.SegaCDMode)
+	if err != nil {
+		return nil, err
+	}
+	if mode == SegaCDModeDualCPU {
+		return buildSegaCDDualCPU(cfg, patterns...)
+	}
+	if strings.TrimSpace(cfg.SegaCDMainPackage) != "" {
+		return nil, fmt.Errorf("compiler: SegaCDMainPackage (%q) requires SegaCDMode = %q", cfg.SegaCDMainPackage, SegaCDModeDualCPU)
 	}
 
 	layout, err := NormalizeSegaCDLayout(cfg.SegaCDLayout)
@@ -48,7 +491,7 @@ func buildSegaCD(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 
 	flags := cfg.BuildFlags
 	if len(flags) == 0 {
-		flags = []string{"-tags=chibiten_md,chibiten_scd,chibiten_console,chibiten_target_scd,chibiten_cpu_m68k"}
+		flags = segaCDSingleMainBuildFlags
 	}
 	wramBudget := cfg.WRAMBudget
 	if wramBudget == 0 {
@@ -72,92 +515,21 @@ func buildSegaCD(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 		return nil, fmt.Errorf("compiler: segacd build requires a main package with func main()")
 	}
 
-	var runtimePkgs []*packages.Package
-	if checkRes.UsesEbitenSubset {
-		runtimePkgs, err = loadPackages(cfg.Dir, flags, "github.com/danicat/chibiten/internal/ebitenrt")
-		if err != nil {
-			return nil, fmt.Errorf("compiler: failed to load ebiten runtime: %w", err)
-		}
-		for _, rp := range runtimePkgs {
-			if len(rp.Errors) > 0 {
-				return nil, fmt.Errorf("compiler: ebiten runtime package %s load error: %s", rp.PkgPath, rp.Errors[0].Error())
-			}
-		}
-	}
-
-	prog, err := ir.LowerPackages(ir.LowerConfig{
-		Target:        "segacd",
-		Dir:           cfg.Dir,
-		BuildFlags:    flags,
-		RuntimePkgs:   runtimePkgs,
-		DirectiveBake: checkRes.DirectiveBake,
-	}, roots)
+	mainRes, err := compileSegaCDMainUnit(cfg.Dir, flags, roots, checkRes, layout == SegaCDLayoutWRAM)
 	if err != nil {
-		return nil, fmt.Errorf("compiler: segacd IR lowering failed: %w", err)
+		return nil, err
 	}
-	if len(prog.Units) < 1 || prog.Units[0] == nil || prog.Units[0].Arch != ir.ArchM68k {
-		return nil, fmt.Errorf("compiler: expected primary Sega CD Main 68000 CPUUnit, got %d units", len(prog.Units))
-	}
-	unit := prog.Units[0]
-	if unit.Entry == nil {
-		return nil, fmt.Errorf("compiler: missing entry function (expected package main with func main())")
-	}
-
-	if err := ir.OptimizeProgram(prog); err != nil {
-		return nil, fmt.Errorf("compiler: segacd IR optimization failed: %w", err)
-	}
-
-	// Embed any Z80 coprocessor CPUUnits lowered from z80.Launch(...).
-	var z80Images []*z80.LinkedImage
-	if len(prog.Units) > 1 {
-		roByName := make(map[string]*ir.Global, len(unit.Rodata))
-		for _, g := range unit.Rodata {
-			if g != nil {
-				roByName[g.Name] = g
-			}
-		}
-		for _, sub := range prog.Units[1:] {
-			if sub == nil || sub.Arch != ir.ArchZ80 {
-				return nil, fmt.Errorf("compiler: unsupported coprocessor CPUUnit %v in Sega CD build", sub)
-			}
-			zcu, err := z80.CompileUnit(sub)
-			if err != nil {
-				return nil, fmt.Errorf("compiler: embedded Z80 unit %s codegen failed: %w", sub.Name, err)
-			}
-			zimg, err := z80.Link(zcu)
-			if err != nil {
-				return nil, fmt.Errorf("compiler: embedded Z80 unit %s link failed: %w", sub.Name, err)
-			}
-			blobGlob := roByName[sub.EmbeddedBlobSym]
-			strGlob := roByName[sub.EmbeddedStrSym]
-			if blobGlob == nil && strGlob == nil {
-				// Dead branch (e.g. z80.Launch guarded by !target.IsSegaCD) was DCE'd.
-				continue
-			}
-			if blobGlob == nil || strGlob == nil {
-				return nil, fmt.Errorf("compiler: missing host .rodata symbols (%s, %s) for embedded Z80 unit %s",
-					sub.EmbeddedBlobSym, sub.EmbeddedStrSym, sub.Name)
-			}
-			blobGlob.InitData = append([]byte(nil), zimg.Binary...)
-			blobGlob.Type = ir.ArrayType(ir.U8Type, uint32(len(zimg.Binary)))
-			if len(strGlob.InitData) < 8 {
-				strGlob.InitData = make([]byte, 8)
-			}
-			binary.BigEndian.PutUint32(strGlob.InitData[4:8], uint32(len(zimg.Binary)))
-			z80Images = append(z80Images, zimg)
-		}
-		if err := ir.LayoutUnit(unit); err != nil {
-			return nil, fmt.Errorf("compiler: re-layout after Z80 embedding failed: %w", err)
-		}
-	}
-
-	compiled, err := m68k.CompileUnit(unit)
-	if err != nil {
-		return nil, fmt.Errorf("compiler: Sega CD Main 68000 codegen failed: %w", err)
-	}
+	prog := mainRes.prog
+	compiled := mainRes.compiled
+	z80Images := mainRes.z80Images
 
 	var mainBin []byte
+	var mainWRAMProf *SegaCDCPUProfile
 	if layout == SegaCDLayoutWRAM {
+		mainWRAMProf, err = computeMainWRAMProfile(compiled, wramBudget)
+		if err != nil {
+			return nil, err
+		}
 		mainBin, err = rom.BuildSegaCDMainWRAMBinary(rom.SegaCDMainConfig{
 			Unit: compiled,
 		})
@@ -194,33 +566,7 @@ func buildSegaCD(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 		}
 	}
 
-	romMeta := checkRes.ROMMetadata
-	title := cfg.Title
-	if !cfg.TitleExplicit && title == "" {
-		title = romMeta.Title
-	}
-	overseasTitle := cfg.OverseasTitle
-	if overseasTitle == "" {
-		overseasTitle = romMeta.OverseasTitle
-	}
-	copyright := cfg.Copyright
-	if copyright == "" {
-		copyright = romMeta.Copyright
-	}
-	serial := cfg.Serial
-	if serial == "" {
-		serial = romMeta.Serial
-	}
-	region := cfg.SegaCDRegion
-	if region == "" {
-		region = cfg.Region
-	}
-	if region == "" {
-		region = romMeta.Region
-	}
-	if region == "" {
-		region = "us"
-	}
+	title, overseasTitle, copyright, serial, region := resolveSegaCDMetadata(cfg, checkRes.ROMMetadata)
 
 	isoBytes, err := rom.BuildSegaCDISO(rom.SegaCDConfig{
 		Title:         title,
@@ -250,17 +596,209 @@ func buildSegaCD(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	}
 
 	return &BuildResult{
-		Target:       TargetSegaCD,
-		SegaCDLayout: layout,
-		ROM:          isoBytes,
-		WordRAMUsed:  wordRAMUsed,
-		MainBinSize:  len(mainBin),
-		CheckResult:  checkRes,
-		Program:      prog,
-		CompiledUnit: compiled,
-		Z80Image:     firstZ80,
-		Z80Images:    z80Images,
+		Target:          TargetSegaCD,
+		SegaCDMode:      SegaCDModeSingle,
+		SegaCDLayout:    layout,
+		ROM:             isoBytes,
+		WordRAMUsed:     wordRAMUsed,
+		MainBinSize:     len(mainBin),
+		MainWRAMProfile: mainWRAMProf,
+		CodeProfile:     ProfileM68kUnit(compiled, prog),
+		CheckResult:     checkRes,
+		Program:         prog,
+		CompiledUnit:    compiled,
+		Z80Image:        firstZ80,
+		Z80Images:       z80Images,
 	}, nil
+}
+
+func buildSegaCDDualCPU(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
+	if cfg.SegaCDSubRaw {
+		return nil, fmt.Errorf("compiler: SegaCDSubRaw is not supported in %q mode", SegaCDModeDualCPU)
+	}
+	wordRAM, err := NormalizeSegaCDWordRAM(cfg.SegaCDWordRAM)
+	if err != nil {
+		return nil, err
+	}
+
+	mainPkg := strings.TrimSpace(cfg.SegaCDMainPackage)
+	if mainPkg == "" && len(patterns) > 0 {
+		mainPkg = strings.TrimSpace(patterns[0])
+	}
+	subPkg := strings.TrimSpace(cfg.SegaCDSubPackage)
+	if mainPkg == "" {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu build requires main_package (set [segacd].main_package in chibiten.toml or pass -cd-main)")
+	}
+	if subPkg == "" {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu build requires sub_package (set [segacd].sub_package in chibiten.toml or pass -cd-sub)")
+	}
+
+	mainFlags := cfg.BuildFlags
+	if len(mainFlags) == 0 {
+		mainFlags = segaCDDualMainBuildFlags
+	}
+	wramBudget := cfg.WRAMBudget
+	if wramBudget == 0 {
+		wramBudget = segaCDMainWRAMBudget
+	}
+
+	mainRoots, err := loadPackages(cfg.Dir, mainFlags, mainPkg)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: load Sega CD Main-68K package %q: %w", mainPkg, err)
+	}
+	mainCheck, err := checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: mainFlags,
+		WRAMBudget: wramBudget,
+	}, mainRoots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: strict hardware go check (segacd dual-cpu main68k %q) failed:\n%w", mainPkg, err)
+	}
+	if !hasMainPackage(mainRoots) {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu main_package %q must be package main with func main()", mainPkg)
+	}
+
+	subRoots, err := loadPackages(cfg.Dir, segaCDDualSubBuildFlags, subPkg)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: load Sega CD Sub-68K package %q: %w", subPkg, err)
+	}
+	subCheck, err := checker.CheckPackages(checker.Config{
+		Dir:        cfg.Dir,
+		BuildFlags: segaCDDualSubBuildFlags,
+		WRAMBudget: segaCDSubPRGRAMBudget,
+	}, subRoots)
+	if err != nil {
+		return nil, fmt.Errorf("compiler: strict hardware go check (segacd dual-cpu sub68k %q) failed:\n%w", subPkg, err)
+	}
+	if !hasMainPackage(subRoots) {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu sub_package %q must be package main with func main()", subPkg)
+	}
+
+	frameName, frameBytes, err := checkSegaCDDualFrameState(mainCheck.Packages, subCheck.Packages)
+	if err != nil {
+		return nil, err
+	}
+
+	mainRes, err := compileSegaCDMainUnit(cfg.Dir, mainFlags, mainRoots, mainCheck, true)
+	if err != nil {
+		return nil, err
+	}
+	mainWRAMProf, err := computeMainWRAMProfile(mainRes.compiled, wramBudget)
+	if err != nil {
+		return nil, err
+	}
+	mainBin, err := rom.BuildSegaCDMainWRAMBinary(rom.SegaCDMainConfig{
+		Unit: mainRes.compiled,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu MAIN.BIN WRAM link failed: %w", err)
+	}
+
+	subRes, err := compileSegaCDDualSubUnit(cfg.Dir, segaCDDualSubBuildFlags, subRoots, subCheck)
+	if err != nil {
+		return nil, err
+	}
+	subBin, subStats, err := rom.BuildSegaCDSubBinary(rom.SegaCDSubConfig{
+		Unit: subRes.compiled,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu SUB.BIN PRG-RAM link failed: %w", err)
+	}
+	subPRGProf := subPRGRAMProfileFromStats(subStats)
+
+	var secBlock []byte
+	if strings.TrimSpace(cfg.SegaCDSecurityBlockPath) != "" {
+		secBlock, err = os.ReadFile(cfg.SegaCDSecurityBlockPath)
+		if err != nil {
+			return nil, fmt.Errorf("compiler: read Sega CD security block %q: %w", cfg.SegaCDSecurityBlockPath, err)
+		}
+	}
+
+	var extraFiles []rom.ISOFile
+	if strings.TrimSpace(cfg.SegaCDDataDir) != "" {
+		extraFiles, err = loadSegaCDDataDir(cfg.SegaCDDataDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	title, overseasTitle, copyright, serial, region := resolveSegaCDMetadata(cfg, mainCheck.ROMMetadata)
+	isoBytes, err := rom.BuildSegaCDISO(rom.SegaCDConfig{
+		Title:         title,
+		DomesticTitle: title,
+		OverseasTitle: overseasTitle,
+		Copyright:     copyright,
+		Serial:        serial,
+		Region:        region,
+		MainProgram:   mainBin,
+		SubBin:        subBin,
+		Files:         extraFiles,
+		SecurityBlock: secBlock,
+		BIOSPath:      cfg.SegaCDBIOSPath,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compiler: Sega CD dual-cpu ISO packaging failed: %w", err)
+	}
+
+	var firstZ80 *z80.LinkedImage
+	if len(mainRes.z80Images) > 0 {
+		firstZ80 = mainRes.z80Images[0]
+	}
+
+	return &BuildResult{
+		Target:           TargetSegaCD,
+		SegaCDMode:       SegaCDModeDualCPU,
+		SegaCDWordRAM:    wordRAM,
+		SegaCDLayout:     SegaCDLayoutWRAM,
+		ROM:              isoBytes,
+		WordRAMUsed:      0,
+		MainBinSize:      len(mainBin),
+		SubBinSize:       len(subBin),
+		MainWRAMProfile:  mainWRAMProf,
+		SubPRGRAMProfile: subPRGProf,
+		CodeProfile:      ProfileM68kUnit(mainRes.compiled, mainRes.prog),
+		SubCodeProfile:   ProfileM68kUnit(subRes.compiled, subRes.prog),
+		FrameStateName:   frameName,
+		FrameStateBytes:  frameBytes,
+		CheckResult:      mainCheck,
+		SubCheckResult:   subCheck,
+		Program:          mainRes.prog,
+		SubProgram:       subRes.prog,
+		CompiledUnit:     mainRes.compiled,
+		SubCompiledUnit:  subRes.compiled,
+		Z80Image:         firstZ80,
+		Z80Images:        mainRes.z80Images,
+	}, nil
+}
+
+func resolveSegaCDMetadata(cfg BuildConfig, romMeta checker.ROMMetadata) (title, overseasTitle, copyright, serial, region string) {
+	title = cfg.Title
+	if !cfg.TitleExplicit && title == "" {
+		title = romMeta.Title
+	}
+	overseasTitle = cfg.OverseasTitle
+	if overseasTitle == "" {
+		overseasTitle = romMeta.OverseasTitle
+	}
+	copyright = cfg.Copyright
+	if copyright == "" {
+		copyright = romMeta.Copyright
+	}
+	serial = cfg.Serial
+	if serial == "" {
+		serial = romMeta.Serial
+	}
+	region = cfg.SegaCDRegion
+	if region == "" {
+		region = cfg.Region
+	}
+	if region == "" {
+		region = romMeta.Region
+	}
+	if region == "" {
+		region = "us"
+	}
+	return title, overseasTitle, copyright, serial, region
 }
 
 // buildSegaCDSubProgram compiles a Go package targeting the Sega CD Sub-CPU

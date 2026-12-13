@@ -46,6 +46,8 @@ const (
 	WordRAM1MBankSize          = halmcd.WordRAM1MBankSize
 	CDSectorBytes              = halmcd.CDSectorBytes
 	BackupRAMSize              = halmcd.BackupRAMSize
+	PRGStreamBase              = halmcd.PRGStreamBase
+	PRGStreamEnd               = halmcd.PRGStreamEnd
 	MemModeRET                 = halmcd.MemModeRET
 	MemModeDMNA                = halmcd.MemModeDMNA
 	MemMode1M                  = halmcd.MemMode1M
@@ -68,6 +70,7 @@ var (
 	ErrMainCPUOnly      = halmcd.ErrMainCPUOnly
 	ErrSubCPUOnly       = halmcd.ErrSubCPUOnly
 	ErrIPCTimeout       = halmcd.ErrIPCTimeout
+	ErrIPCBusy          = halmcd.ErrIPCBusy
 	ErrIPCCommandFailed = halmcd.ErrIPCCommandFailed
 	ErrWordRAMTimeout   = halmcd.ErrWordRAMTimeout
 	ErrASICTimeout      = halmcd.ErrASICTimeout
@@ -90,13 +93,19 @@ func TriggerSubINT2() { halmcd.TriggerSubINT2() }
 // HasWordRAMMain reports whether Main-CPU currently owns Word RAM in 2M mode.
 func HasWordRAMMain() bool { return halmcd.HasWordRAMMain() }
 
+// IsWordRAMMainReady reports whether Sub-CPU has returned 2M Word RAM to Main-CPU (RET bit 0 == 1).
+func IsWordRAMMainReady() bool { return halmcd.IsWordRAMMainReady() }
+
+// HandWordRAMToSubAsync sets DMNA=1 without blocking so a WRAM-resident Main-CPU can run in parallel.
+func HandWordRAMToSubAsync() error { return halmcd.HandWordRAMToSubAsync() }
+
 // RequestWordRAMSub hands Word RAM ownership to Sub-CPU (2M) or requests a bank swap (1M).
 func RequestWordRAMSub() error { return halmcd.RequestWordRAMSub() }
 
 // WaitWordRAMMain waits until Sub-CPU returns Word RAM ownership to Main-CPU.
 func WaitWordRAMMain() error { return halmcd.WaitWordRAMMain() }
 
-// SetWordRAMMode validates or requests the target Word RAM mode on Main-CPU.
+// SetWordRAMMode validates or switches to the target Word RAM mode on Main-CPU via Sub-CPU IPC.
 func SetWordRAMMode(mode WordRAMMode) error { return halmcd.SetWordRAMMode(mode) }
 
 // SwapWordRAM hands Word RAM to Sub-CPU and waits until ownership returns to Main-CPU.

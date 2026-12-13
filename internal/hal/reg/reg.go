@@ -107,6 +107,14 @@ func StringDataAddr(s string) uint32 {
 	return uint32(uintptr(unsafe.Pointer(unsafe.StringData(s))))
 }
 
+// BytesDataAddr returns the 32-bit address of the backing byte buffer of b.
+func BytesDataAddr(b []byte) uint32 {
+	if len(b) == 0 {
+		return 0
+	}
+	return uint32(uintptr(unsafe.Pointer(unsafe.SliceData(b))))
+}
+
 // MakeString constructs a string header {ptr: addr, len: length} on 68000 console
 // targets. On desktop/host builds, non-empty calls fail fast because raw 32-bit
 // hardware addresses are not valid Go pointers.

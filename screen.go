@@ -306,6 +306,7 @@ type Screen struct {
 	cram          [md.CRAMPalettes][md.ColorsPerPalette]uint16
 	cramDirtyMask [md.CRAMPalettes]uint16
 	cramAnyDirty  bool
+	winApplied    bool
 
 	fadeTarget [md.CRAMColors]uint16
 	fadeStatus uint8
@@ -476,7 +477,8 @@ func (s *Screen) LastVBlankEndScanline() uint8 {
 }
 
 // VBlankSpillCount returns the cumulative number of active-display frames whose VBlank
-// flush exited VBlank into active display (0 on desktop/headless hosts).
+// flush exceeded VBlank (exited VBlank into active display on Mega Drive hardware, or
+// exceeded the configured VBlank DMA budget on desktop/headless hosts).
 func (s *Screen) VBlankSpillCount() uint32 {
 	return s.vblankSpillCount
 }

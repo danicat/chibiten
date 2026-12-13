@@ -25,15 +25,44 @@ func waitZ80BusGrant() {
 	panic("internal/hal/md: Z80 bus request timeout")
 }
 
+var z80BusPinDepth uint8
+
 // Z80BusRequest writes 0x0100 to Z80BusReq and waits (bounded) until bit 8 clears.
 func Z80BusRequest() {
 	reg.Write16(Z80BusReq, 0x0100)
 	waitZ80BusGrant()
 }
 
-// Z80BusRelease writes 0x0000 to Z80BusReq to return bus control to the Z80.
+// Z80BusRelease writes 0x0000 to Z80BusReq to return bus control to the Z80,
+// unless an outer caller currently holds the bus pinned via Z80BusPin.
 func Z80BusRelease() {
+	if z80BusPinDepth > 0 {
+		return
+	}
 	reg.Write16(Z80BusReq, 0x0000)
+}
+
+// Z80BusPin acquires and pins the Z80 bus so nested Z80BusRelease calls
+// (such as csb.PlaySFX during a pipelined Sega CD 2M Word RAM handoff)
+// cannot release the Z80 until matching Z80BusUnpin calls complete.
+func Z80BusPin() {
+	if z80BusPinDepth == 0 {
+		Z80BusRequest()
+	}
+	if z80BusPinDepth < 0xFF {
+		z80BusPinDepth++
+	}
+}
+
+// Z80BusUnpin decrements the Z80 bus pin count and releases bus control back
+// to the Z80 once no pin or YM2612 bus lock remains held.
+func Z80BusUnpin() {
+	if z80BusPinDepth > 0 {
+		z80BusPinDepth--
+	}
+	if z80BusPinDepth == 0 && ymBusLockDepth == 0 {
+		reg.Write16(Z80BusReq, 0x0000)
+	}
 }
 
 // Z80ResetAssert asserts the Z80 reset line (active low: writes 0x0000 to Z80Reset).
@@ -64,7 +93,8 @@ func z80LoadFinish() {
 	Z80ResetAssert()
 	Z80WaitReset()
 	Z80ResetRelease()
-	Z80BusRelease()
+	z80BusPinDepth = 0
+	reg.Write16(Z80BusReq, 0x0000)
 }
 
 // Z80LoadDriver uploads a custom Z80 driver binary (1..8192 bytes) into Z80 RAM at 0xA00000

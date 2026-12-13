@@ -79,6 +79,12 @@ func BuildASICIPCCommand(params ASICParams) IPCCommand { return halmcd.BuildASIC
 // RunASIC hands Word RAM to Sub-CPU, runs the Graphics ASIC render, and waits for Word RAM return.
 func RunASIC(params ASICParams) error { return halmcd.RunASIC(params) }
 
+// RunASICAsync hands 2M Word RAM to Sub-CPU and runs built-in CmdASICRender asynchronously (WRAM layout).
+func RunASICAsync(params ASICParams) error { return halmcd.RunASICAsync(params) }
+
+// KickASICAsync dispatches a WRAM-mode asynchronous Sub-CPU ASIC command via the zero-wait mailbox.
+func KickASICAsync(cmd, arg1, arg2 uint16) error { return halmcd.KickASICAsync(cmd, arg1, arg2) }
+
 // SubASICStart programs the Graphics ASIC registers and starts rendering (Sub-CPU only).
 func SubASICStart(params ASICParams) error { return halmcd.SubASICStart(params) }
 

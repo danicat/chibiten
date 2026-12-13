@@ -70,17 +70,18 @@ type Program struct {
 // in ROM (.rodata). Globals holds writable RAM globals, split via Segment()
 // into initialized .data and zero-initialized .bss.
 type CPUUnit struct {
-	Name         string
-	Arch         Arch
-	Entry        *Func
-	InitFuncs    []*Func
-	Funcs        []*Func
-	Globals      []*Global
-	Rodata       []*Global
+	Name            string
+	Arch            Arch
+	Entry           *Func
+	InitFuncs       []*Func
+	Funcs           []*Func
+	Globals         []*Global
+	Rodata          []*Global
 	StackBytes      uint32
 	HBlankSymbol    string
 	EmbeddedBlobSym string // Host CPUUnit .rodata symbol patched with this coprocessor's linked binary
 	EmbeddedStrSym  string // Host CPUUnit .rodata string-header symbol pointing to EmbeddedBlobSym
+	OptimizeForSize bool   // Restrict inlining to size-reducing sites (e.g. Sega CD WRAM-resident layout)
 }
 
 // Mailbox models a v2 lock-free SPSC ring-buffer channel connecting two CPUs.

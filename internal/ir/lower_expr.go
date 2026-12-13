@@ -1528,6 +1528,21 @@ func (fb *funcBuilder) tryLowerRegIntrinsic(call *ast.CallExpr) (*Value, bool, e
 		ptr := fb.loadStructField(addr, aggT, 0)
 		return fb.convertIfNeeded(ptr, U32Type), true, nil
 
+	case "BytesDataAddr":
+		if len(call.Args) != 1 {
+			return nil, true, fmt.Errorf("ir: reg.BytesDataAddr expects 1 argument, got %d", len(call.Args))
+		}
+		arg := unwrapASTParen(call.Args[0])
+		addr, aggT, err := fb.lowerAggregatePtr(arg)
+		if err != nil {
+			return nil, true, err
+		}
+		if aggT == nil || aggT.Kind != TypeSlice {
+			return nil, true, fmt.Errorf("ir: reg.BytesDataAddr expects []byte slice, got %v", aggT)
+		}
+		ptr := fb.loadStructField(addr, aggT, 0)
+		return fb.convertIfNeeded(ptr, U32Type), true, nil
+
 	case "MakeString":
 		if len(call.Args) != 2 {
 			return nil, true, fmt.Errorf("ir: reg.MakeString expects 2 arguments, got %d", len(call.Args))
@@ -1710,8 +1725,253 @@ func (fb *funcBuilder) tryLowerZ80Launch(call *ast.CallExpr) ([]*Value, []types.
 	return []*Value{callVal}, nil, true, nil
 }
 
+func (fb *funcBuilder) tryLowerSegaCDRun(call *ast.CallExpr) ([]*Value, []types.Type, bool, error) {
+	fun := unwrapASTParen(call.Fun)
+	switch ex := fun.(type) {
+	case *ast.IndexExpr:
+		fun = unwrapASTParen(ex.X)
+	case *ast.IndexListExpr:
+		fun = unwrapASTParen(ex.X)
+	}
+	var instIdent *ast.Ident
+	switch ex := fun.(type) {
+	case *ast.Ident:
+		instIdent = ex
+	case *ast.SelectorExpr:
+		if fb.pkg.TypesInfo.Selections[ex] == nil {
+			instIdent = ex.Sel
+		}
+	}
+	if instIdent == nil {
+		return nil, nil, false, nil
+	}
+	runFn, ok := fb.pkg.TypesInfo.Uses[instIdent].(*types.Func)
+	if !ok || runFn == nil || runFn.Pkg() == nil || !isPkgSuffix(runFn.Pkg().Path(), "/segacd") {
+		return nil, nil, false, nil
+	}
+
+	var hwName, stepName string
+	var isSub bool
+	switch runFn.Name() {
+	case "Run":
+		return nil, nil, true, fmt.Errorf("ir: segacd.Run is for desktop/headless runs only; console targets must use segacd.RunMain (Main-68K) and segacd.RunSub (Sub-68K)")
+	case "RunMain":
+		if fb.l.arch != ArchM68k {
+			return nil, nil, true, fmt.Errorf("ir: segacd.RunMain is only valid on Main-68K target (got %s)", fb.l.arch.String())
+		}
+		hwName = "runMainHW"
+		stepName = "Draw"
+	case "RunSub":
+		if fb.l.arch != ArchSub68k {
+			return nil, nil, true, fmt.Errorf("ir: segacd.RunSub is only valid on Sub-68K target (got %s)", fb.l.arch.String())
+		}
+		hwName = "runSubHW"
+		stepName = "Update"
+		isSub = true
+	default:
+		return nil, nil, false, nil
+	}
+
+	if len(call.Args) != 2 || call.Ellipsis.IsValid() {
+		return nil, nil, true, fmt.Errorf("ir: segacd.%s expects 2 arguments (app, cfg)", runFn.Name())
+	}
+	inst, ok := fb.pkg.TypesInfo.Instances[instIdent]
+	if !ok || inst.TypeArgs == nil || inst.TypeArgs.Len() < 1 {
+		return nil, nil, true, fmt.Errorf("ir: segacd.%s missing concrete FrameState type argument", runFn.Name())
+	}
+	frameGoT := inst.TypeArgs.At(0)
+	if _, isParam := frameGoT.(*types.TypeParam); isParam {
+		return nil, nil, true, fmt.Errorf("ir: segacd.%s requires a concrete FrameState type argument, got generic type parameter %s", runFn.Name(), frameGoT.String())
+	}
+	frameIR := fb.l.goTypeToIR(frameGoT)
+	LayoutType(fb.l.arch, frameIR)
+
+	hwObj := runFn.Pkg().Scope().Lookup(hwName)
+	hwFn, ok := hwObj.(*types.Func)
+	if !ok {
+		return nil, nil, true, fmt.Errorf("ir: segacd package missing internal %s runtime helper", hwName)
+	}
+	hwIR, err := fb.l.ensureFuncLowered(hwFn)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	if len(hwIR.Params) < 5 {
+		return nil, nil, true, fmt.Errorf("ir: unexpected %s parameter count %d", hwName, len(hwIR.Params))
+	}
+
+	appArg := call.Args[0]
+	appGoT := fb.pkg.TypesInfo.TypeOf(appArg)
+	if appGoT == nil {
+		return nil, nil, true, fmt.Errorf("ir: segacd.%s app argument missing type", runFn.Name())
+	}
+	if _, isIface := appGoT.Underlying().(*types.Interface); isIface {
+		return nil, nil, true, fmt.Errorf("ir: segacd.%s requires a concrete app type, got interface %s", runFn.Name(), appGoT.String())
+	}
+
+	var appPtr *Value
+	var appElemIR *Type
+	if ptrT, isPtr := appGoT.Underlying().(*types.Pointer); isPtr {
+		v, err := fb.lowerExpr(appArg)
+		if err != nil {
+			return nil, nil, true, err
+		}
+		appPtr = fb.convertIfNeeded(v, PtrType(U8Type))
+		appElemIR = fb.l.goTypeToIR(ptrT.Elem())
+	} else {
+		addr, elemT, err := fb.lowerAggregatePtrOrScalarAddr(appArg)
+		if err != nil {
+			return nil, nil, true, err
+		}
+		appPtr = fb.convertIfNeeded(addr, PtrType(U8Type))
+		appElemIR = elemT
+	}
+
+	initObj, initIdx, _ := types.LookupFieldOrMethod(appGoT, true, fb.pkg.Types, "Init")
+	initGoFn, ok := initObj.(*types.Func)
+	if !ok {
+		return nil, nil, true, fmt.Errorf("ir: %s missing Init method for segacd.%s", appGoT.String(), runFn.Name())
+	}
+	stepObj, stepIdx, _ := types.LookupFieldOrMethod(appGoT, true, fb.pkg.Types, stepName)
+	stepGoFn, ok := stepObj.(*types.Func)
+	if !ok {
+		return nil, nil, true, fmt.Errorf("ir: %s missing %s method for segacd.%s", appGoT.String(), stepName, runFn.Name())
+	}
+
+	initIR, err := fb.l.ensureFuncLowered(initGoFn)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	stepIR, err := fb.l.ensureFuncLowered(stepGoFn)
+	if err != nil {
+		return nil, nil, true, err
+	}
+
+	buildRecv := func(b *BasicBlock, rawAppPtr *Value, method *types.Func, idxPath []int) *Value {
+		curPtr := b.NewValue(OpConvert, PtrType(appElemIR), rawAppPtr)
+		curType := appElemIR
+		for i := 0; i < len(idxPath)-1; i++ {
+			f := curType.Fields[idxPath[i]]
+			fp := b.NewValue(OpFieldPtr, PtrType(f.Type), curPtr)
+			fp.AuxInt = int64(f.Offset)
+			curPtr = fp
+			curType = f.Type
+			if curType.Kind == TypePtr {
+				curPtr = b.NewValue(OpLoad, curType, curPtr)
+				curType = curType.Elem
+			}
+		}
+		recvIR := fb.l.goTypeToIR(method.Type().(*types.Signature).Recv().Type())
+		if recvIR.Kind == TypePtr {
+			return b.NewValue(OpConvert, recvIR, curPtr)
+		}
+		if recvIR.IsAggregate() {
+			return b.NewValue(OpConvert, PtrType(recvIR), curPtr)
+		}
+		return b.NewValue(OpLoad, recvIR, curPtr)
+	}
+
+	initFnT := hwIR.Params[3].Type
+	stepFnT := hwIR.Params[4].Type
+	fb.l.litCounter++
+	seqID := fb.l.litCounter
+
+	initWrap := &Func{
+		Name: fmt.Sprintf("__segacd_init_%d", seqID),
+		Params: []Param{
+			{Name: "app", Type: initFnT.Params[0]},
+			{Name: "ctx", Type: initFnT.Params[1]},
+		},
+		Results: []*Type{I32Type},
+	}
+	{
+		b := initWrap.NewBlock("entry")
+		pApp := b.NewValue(OpParam, initFnT.Params[0])
+		pApp.AuxInt = 0
+		pCtx := b.NewValue(OpParam, initFnT.Params[1])
+		pCtx.AuxInt = 1
+		recv := buildRecv(b, pApp, initGoFn, initIdx)
+		res := b.NewValue(OpCall, I32Type, recv, pCtx)
+		res.AuxSymbol = initIR.Name
+		b.Term = Terminator{Kind: TermRet, Results: []*Value{res}}
+		fb.l.unit.Funcs = append(fb.l.unit.Funcs, initWrap)
+	}
+
+	var stepWrap *Func
+	if !isSub {
+		stepWrap = &Func{
+			Name: fmt.Sprintf("__segacd_draw_%d", seqID),
+			Params: []Param{
+				{Name: "app", Type: stepFnT.Params[0]},
+				{Name: "ctx", Type: stepFnT.Params[1]},
+				{Name: "addr", Type: stepFnT.Params[2]},
+			},
+		}
+		b := stepWrap.NewBlock("entry")
+		pApp := b.NewValue(OpParam, stepFnT.Params[0])
+		pApp.AuxInt = 0
+		pCtx := b.NewValue(OpParam, stepFnT.Params[1])
+		pCtx.AuxInt = 1
+		pAddr := b.NewValue(OpParam, stepFnT.Params[2])
+		pAddr.AuxInt = 2
+		recv := buildRecv(b, pApp, stepGoFn, stepIdx)
+		framePtr := b.NewValue(OpConvert, PtrType(frameIR), pAddr)
+		c := b.NewValue(OpCall, VoidType, recv, pCtx, framePtr)
+		c.AuxSymbol = stepIR.Name
+		b.Term = Terminator{Kind: TermRet}
+		fb.l.unit.Funcs = append(fb.l.unit.Funcs, stepWrap)
+	} else {
+		stepWrap = &Func{
+			Name: fmt.Sprintf("__segacd_update_%d", seqID),
+			Params: []Param{
+				{Name: "app", Type: stepFnT.Params[0]},
+				{Name: "ctx", Type: stepFnT.Params[1]},
+				{Name: "in", Type: stepFnT.Params[2]},
+				{Name: "addr", Type: stepFnT.Params[3]},
+			},
+			Results: []*Type{I32Type},
+		}
+		b := stepWrap.NewBlock("entry")
+		pApp := b.NewValue(OpParam, stepFnT.Params[0])
+		pApp.AuxInt = 0
+		pCtx := b.NewValue(OpParam, stepFnT.Params[1])
+		pCtx.AuxInt = 1
+		pIn := b.NewValue(OpParamAddr, PtrType(stepFnT.Params[2]))
+		pIn.AuxInt = 2
+		pAddr := b.NewValue(OpParam, stepFnT.Params[3])
+		pAddr.AuxInt = 3
+		recv := buildRecv(b, pApp, stepGoFn, stepIdx)
+		framePtr := b.NewValue(OpConvert, PtrType(frameIR), pAddr)
+		res := b.NewValue(OpCall, I32Type, recv, pCtx, pIn, framePtr)
+		res.AuxSymbol = stepIR.Name
+		b.Term = Terminator{Kind: TermRet, Results: []*Value{res}}
+		fb.l.unit.Funcs = append(fb.l.unit.Funcs, stepWrap)
+	}
+
+	cfgPtr, _, err := fb.lowerAggregatePtr(call.Args[1])
+	if err != nil {
+		return nil, nil, true, err
+	}
+	initRef := fb.cur.NewValue(OpAddrFunc, initFnT)
+	initRef.AuxSymbol = initWrap.Name
+	stepRef := fb.cur.NewValue(OpAddrFunc, stepFnT)
+	stepRef.AuxSymbol = stepWrap.Name
+
+	callVal := fb.cur.NewValue(OpCall, I32Type,
+		cfgPtr,
+		fb.cur.ConstInt(U32Type, int64(frameIR.Size)),
+		appPtr,
+		initRef,
+		stepRef,
+	)
+	callVal.AuxSymbol = hwIR.Name
+	return []*Value{callVal}, []types.Type{fb.l.errorType}, true, nil
+}
+
 func (fb *funcBuilder) lowerCallValues(call *ast.CallExpr) ([]*Value, []types.Type, error) {
 	if vals, goResTypes, handled, err := fb.tryLowerZ80Launch(call); handled {
+		return vals, goResTypes, err
+	}
+	if vals, goResTypes, handled, err := fb.tryLowerSegaCDRun(call); handled {
 		return vals, goResTypes, err
 	}
 	if vals, goResTypes, handled, err := fb.tryLowerEbitenCall(call); handled {
@@ -1995,18 +2255,25 @@ func truncateToType(val int64, t *Type) int64 {
 }
 
 func resolveCalledFunc(p *packages.Package, call *ast.CallExpr) *types.Func {
-	switch fun := unwrapASTParen(call.Fun).(type) {
+	fun := unwrapASTParen(call.Fun)
+	switch ex := fun.(type) {
+	case *ast.IndexExpr:
+		fun = unwrapASTParen(ex.X)
+	case *ast.IndexListExpr:
+		fun = unwrapASTParen(ex.X)
+	}
+	switch f := fun.(type) {
 	case *ast.Ident:
-		if fn, ok := p.TypesInfo.Uses[fun].(*types.Func); ok {
+		if fn, ok := p.TypesInfo.Uses[f].(*types.Func); ok {
 			return fn
 		}
 	case *ast.SelectorExpr:
-		if sel, ok := p.TypesInfo.Selections[fun]; ok {
+		if sel, ok := p.TypesInfo.Selections[f]; ok {
 			if fn, ok := sel.Obj().(*types.Func); ok {
 				return fn
 			}
 		}
-		if fn, ok := p.TypesInfo.Uses[fun.Sel].(*types.Func); ok {
+		if fn, ok := p.TypesInfo.Uses[f.Sel].(*types.Func); ok {
 			return fn
 		}
 	}

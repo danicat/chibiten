@@ -1,0 +1,339 @@
+// Aether Vanguard Act 2A Theme: "Blue Horizon — Earth Orbital Defense"
+// Soaring, uplifting 126 BPM F-Major / D-Minor Macross Plus high-altitude flight theme (28 bars, ~53.3s).
+// Form: Orbit A -> Orbit A' -> Stratosphere B (rel. D minor) -> B' -> Royal Road Bridge C -> C' -> Blue Sky Chorus D.
+
+import "instruments.cmml"
+
+song "s2_earth_orbital_defense" {
+  tempo = 126
+  time  = 4/4
+  lfo   = 5.2hz
+}
+
+// --- FM1 Bass ---
+
+pattern ea_bass_a =
+  (F2:8 F3:8 R:8 C2:8 F2:8 C2:8 F2:8 A2:8) |
+  (E2:8 E3:8 R:8 C2:8 E2:8 C2:8 G2:8 E2:8) |
+  (D2:8 D3:8 R:8 A1:8 D2:8 A1:8 F2:8 D2:8) |
+  (Bb1:8 Bb2:8 F2:8 Bb1:8 C2:8 C3:8 G2:8 C2:8) |
+
+pattern ea_bass_a2 =
+  (F2:8 F3:8 R:8 C2:8 F2:8 C2:8 A2:8 F2:8) |
+  (A1:8 A2:8 R:8 E2:8 A1:8 E2:8 G2:8 E2:8) |
+  (Bb1:8 Bb2:8 R:8 F2:8 G1:8 G2:8 D2:8 Bb1:8) |
+  (C2:8 C3:8 G2:8 C2:8 C2:4 G2:4) |
+
+pattern ea_bass_b =
+  (D2:4 R:8 A1:8 D2:4 A1:8 D2:8) |
+  (Bb1:4 R:8 F1:8 Bb1:4 F1:8 Bb1:8) |
+  (C2:4 R:8 G1:8 C2:4 G1:8 C2:8) |
+  (F2:4 C2:4 E2:4 C2:4) |
+
+pattern ea_bass_b2 =
+  (G1:4 R:8 D2:8 G1:4 D2:8 Bb1:8) |
+  (D2:4 R:8 A1:8 D2:4 F2:8 D2:8) |
+  (Bb1:4 R:8 F2:8 Bb1:4 D2:8 Bb1:8) |
+  (C2:8 C3:8 G2:8 C3:8 C2:4 G2:4) |
+
+pattern ea_bass_c =
+  (Bb1:8 Bb2:8 F2:8 Bb2:8 Bb1:8 Bb2:8 F2:8 D2:8) |
+  (C2:8 C3:8 G2:8 C3:8 C2:8 C3:8 G2:8 E2:8) |
+  (A1:8 A2:8 E2:8 A2:8 D2:8 D3:8 A2:8 F2:8) |
+  (G1:8 G2:8 D2:8 Bb1:8 C2:8 C3:8 G2:8 E2:8) |
+
+pattern ea_bass_d =
+  (F2:16 F3:16 F2:16 C3:16 F2:16 F3:16 C3:16 A2:16 Bb1:16 Bb2:16 Bb1:16 F2:16 Bb1:16 Bb2:16 F2:16 D2:16) |
+  (C2:16 C3:16 C2:16 G2:16 C2:16 C3:16 G2:16 E2:16 D2:16 D3:16 D2:16 A2:16 C2:16 C3:16 G2:16 E2:16) |
+  (Bb1:16 Bb2:16 Bb1:16 F2:16 Bb1:16 D2:16 F2:16 Bb2:16 G1:16 G2:16 G1:16 D2:16 G1:16 Bb1:16 D2:16 G2:16) |
+  (C2:16 C3:16 G2:16 C3:16 E2:16 G2:16 C3:16 G2:16 C2:4 G2:4) |
+
+// --- FM2 Sweeping High-Altitude Lead (+ FM4 @delay=3t stereo echo) ---
+
+pattern ea_lead_a =
+  C6:4. A5:8 F5:8 G5:8 A5:8 C6:8 |
+  G5:2. E5:8 G5:8 |
+  A5:4. F5:8 D5:8 F5:8 A5:8 C6:8 |
+  Bb5:4 F5:4 G5:4. R:8 |
+
+pattern ea_lead_a2 =
+  F6:4. C6:8 A5:8 C6:8 D6:8 F6:8 |
+  E6:4. C6:8 A5:4 G5:4 |
+  F5:4. Bb5:8 D6:4 C6:8 Bb5:8 |
+  C6:2. R:4 |
+
+pattern ea_lead_b =
+  A5:4. F5:8 D5:4 F5:8 A5:8 |
+  Bb5:4. F5:8 D5:4 F5:8 Bb5:8 |
+  G5:4. E5:8 C5:4 E5:8 G5:8 |
+  A5:4 F5:4 G5:4 R:4 |
+
+pattern ea_lead_b2 =
+  Bb5:4. G5:8 D5:8 G5:8 Bb5:8 D6:8 |
+  A5:4. F5:8 D5:4 F5:8 A5:8 |
+  D6:4 Bb5:8 F5:8 D6:4 F6:4 |
+  E6:4 C6:4 G5:4. R:8 |
+
+pattern ea_lead_c =
+  D6:4. C6:8 Bb5:8 A5:8 G5:8 F5:8 |
+  E6:4. D6:8 C6:8 Bb5:8 A5:8 G5:8 |
+  C6:4. A5:8 F5:4 A5:8 D6:8 |
+  Bb5:4 D6:4 G5:4. R:8 |
+
+pattern ea_lead_c2 =
+  F6:4. D6:8 Bb5:4 D6:8 F6:8 |
+  E6:4. C6:8 G5:4 C6:8 E6:8 |
+  A5:4 C6:8 E6:8 F6:4 D6:4 |
+  G6:4 D6:4 E6:4. R:8 |
+
+pattern ea_lead_d =
+  F6:4 C6:8 A5:8 F5:8 Bb5:8 D6:8 F6:8 |
+  E6:4 C6:8 G5:8 A5:4 G5:4 |
+  D6:4 Bb5:8 F5:8 Bb5:4 D6:8 G5:8 |
+  E6:4 C6:4 G5:4. R:8 |
+
+// --- FM3 Special Mode: Lush 4-Note Chords ---
+
+pattern ea_chords_a =
+  [C3 F3 A3 C4]:2. R:4 |
+  [C3 E3 G3 C4]:2. R:4 |
+  [D3 F3 A3 C4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2 [C3 E3 G3 C4]:2 |
+
+pattern ea_chords_a2 =
+  [C3 F3 A3 C4]:2. R:4 |
+  [C3 E3 A3 C4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2 [D3 G3 Bb3 D4]:2 |
+  [C3 E3 G3 Bb3]:2. R:4 |
+
+pattern ea_chords_b =
+  [D3 F3 A3 D4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [C3 E3 G3 C4]:2. R:4 |
+  [C3 F3 A3 C4]:2 [C3 E3 G3 C4]:2 |
+
+pattern ea_chords_b2 =
+  [D3 G3 Bb3 D4]:2. R:4 |
+  [D3 F3 A3 D4]:2. R:4 |
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [C3 E3 G3 Bb3]:2 [C3 E3 G3 C4]:4 R:4 |
+
+pattern ea_chords_c =
+  [D3 F3 Bb3 D4]:2. R:4 |
+  [C3 E3 G3 C4]:2. R:4 |
+  [C3 E3 A3 C4]:2 [D3 F3 A3 C4]:2 |
+  [D3 G3 Bb3 D4]:2 [C3 E3 G3 C4]:2 |
+
+pattern ea_chords_d =
+  [C3 F3 A3 C4]:4 R:4 [D3 F3 Bb3 D4]:4 R:4 |
+  [C3 E3 G3 C4]:4 R:4 [D3 F3 A3 D4]:4 [C3 E3 G3 C4]:4 |
+  [D3 F3 Bb3 D4]:2 [D3 G3 Bb3 D4]:2 |
+  [C3 E3 G3 Bb3]:2 [C3 E3 G3 C4]:4 R:4 |
+
+// --- FM5 Counter-Melody (chord-locked per section) ---
+
+pattern ea_ep_a =
+  R:4 A4:8 C5:8 F5:4 C5:4 |
+  R:4 G4:8 C5:8 E5:4 C5:4 |
+  R:4 F4:8 A4:8 D5:4 A4:4 |
+  D5:4 F5:4 E5:4 C5:4 |
+
+pattern ea_ep_a2 =
+  R:4 A4:8 C5:8 F5:4 C5:4 |
+  R:4 E4:8 A4:8 C5:4 A4:4 |
+  R:4 F4:8 Bb4:8 G4:4 D5:4 |
+  E5:4 C5:4 G4:4 R:4 |
+
+pattern ea_ep_b =
+  D4:8 A4:8 F4:8 A4:8 D4:8 A4:8 F4:8 A4:8 |
+  Bb3:8 F4:8 D4:8 F4:8 Bb3:8 F4:8 D4:8 F4:8 |
+  C4:8 G4:8 E4:8 G4:8 C4:8 G4:8 E4:8 G4:8 |
+  F4:8 C5:8 A4:8 C5:8 G4:4 E4:4 |
+
+pattern ea_ep_b2 =
+  G4:8 D5:8 Bb4:8 D5:8 G4:8 D5:8 Bb4:8 D5:8 |
+  D4:8 A4:8 F4:8 A4:8 D4:8 A4:8 F4:8 A4:8 |
+  Bb3:8 F4:8 D4:8 F4:8 Bb3:8 F4:8 D4:8 F4:8 |
+  C4:8 G4:8 E4:8 G4:8 C4:4 G4:4 |
+
+pattern ea_ep_c =
+  Bb4:8 F5:8 D5:8 F5:8 Bb4:8 F5:8 D5:8 F5:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:8 G5:8 E5:8 G5:8 |
+  A4:8 E5:8 C5:8 E5:8 D5:8 A5:8 F5:8 A5:8 |
+  G4:8 D5:8 Bb4:8 D5:8 C5:4 G4:4 |
+
+pattern ea_ep_d =
+  A5:4 F5:8 C5:8 Bb5:4 F5:4 |
+  G5:4 E5:8 C5:8 F5:4 E5:4 |
+  F5:4 D5:8 Bb4:8 G5:4 D5:4 |
+  G5:4 E5:4 C5:4 R:4 |
+
+// --- PSG1 & PSG2 Arps (chord-locked per section) ---
+
+pattern ea_arp_a =
+  F5:8 C6:8 A5:8 C6:8 F5:8 C6:8 A5:8 R:8 |
+  E5:8 C6:8 G5:8 C6:8 E5:8 C6:8 G5:8 R:8 |
+  D5:8 A5:8 F5:8 A5:8 D5:8 A5:8 F5:8 R:8 |
+  Bb4:8 F5:8 D5:8 F5:8 C5:8 G5:8 E5:8 R:8 |
+
+pattern ea_arp_a2 =
+  F5:8 C6:8 A5:8 C6:8 F5:8 C6:8 A5:8 R:8 |
+  E5:8 A5:8 C6:8 A5:8 E5:8 A5:8 C6:8 R:8 |
+  Bb4:8 F5:8 D5:8 F5:8 G4:8 D5:8 Bb4:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:4 R:4 |
+
+pattern ea_arp_b =
+  D5:8 A5:8 F5:8 A5:8 D5:8 A5:8 F5:8 R:8 |
+  Bb4:8 F5:8 D5:8 F5:8 Bb4:8 F5:8 D5:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:8 G5:8 E5:8 R:8 |
+  F5:8 C6:8 A5:8 C6:8 E5:4 R:4 |
+
+pattern ea_arp_b2 =
+  G4:8 D5:8 Bb4:8 D5:8 G4:8 D5:8 Bb4:8 R:8 |
+  D5:8 A5:8 F5:8 A5:8 D5:8 A5:8 F5:8 R:8 |
+  Bb4:8 F5:8 D5:8 F5:8 Bb4:8 F5:8 D5:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:4 R:4 |
+
+pattern ea_arp_c =
+  Bb4:8 F5:8 D5:8 F5:8 Bb4:8 F5:8 D5:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:8 G5:8 E5:8 R:8 |
+  A4:8 E5:8 C5:8 E5:8 D5:8 A5:8 F5:8 R:8 |
+  G4:8 D5:8 Bb4:8 D5:8 C5:8 G5:8 E5:8 R:8 |
+
+pattern ea_arp_d =
+  F5:8 C6:8 A5:8 C6:8 Bb4:8 F5:8 D5:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 D5:8 A5:8 C5:8 G5:8 |
+  Bb4:8 F5:8 D5:8 F5:8 G4:8 D5:8 Bb4:8 R:8 |
+  C5:8 G5:8 E5:8 G5:8 C5:4 R:4 |
+
+pattern ea_psg2_a2 =
+  C6:4 R:4 A5:4 R:4 |
+  A5:4 R:4 E5:4 R:4 |
+  F5:4 R:4 G5:4 R:4 |
+  G5:2. R:4 |
+
+pattern ea_psg2_c =
+  F5:4 R:4 D5:4 R:4 |
+  G5:4 R:4 E5:4 R:4 |
+  A5:4 R:4 F5:4 R:4 |
+  G5:2. R:4 |
+
+pattern ea_psg2_d =
+  C6:4 R:4 F5:4 R:4 |
+  G5:4 R:4 A5:4 G5:4 |
+  F5:4 R:4 G5:4 R:4 |
+  G5:2. R:4 |
+
+// --- Crisp Aerospace Groove Drums ---
+
+drums ea_beat_cruise l16 {
+  kick:  | x . . .  . . x .  x . . .  . . x . |
+  snare: | . . . .  x . . .  . . . .  x . . o |
+  hat:   | x o x o  x o x o  x o x o  x o x o |
+}
+
+drums ea_beat_soft l16 {
+  kick:  | x . . .  . . . .  x . . .  . . . . |
+  snare: | . . . .  o . . .  . . . .  o . . . |
+  hat:   | . . o .  . . o .  . . o .  . . o . |
+}
+
+drums ea_beat_fill l16 {
+  kick:    | x . . .  . . x .  x . . .  . . . . |
+  snare:   | . . . .  x . . .  . . x .  o . . . |
+  tom_hi:  | . . . .  . . . .  . . . .  . x . . |
+  tom_mid: | . . . .  . . . .  . . . .  . . x . |
+  tom_low: | . . . .  . . . .  . . . .  . . . x |
+}
+
+drums ea_hats_drive l16 {
+  open_hat: | . . . .  . . . .  . . . .  . . o . |
+  hat:      | x o x o  x o x o  x o x o  x o . o |
+}
+
+drums ea_hats_soft l16 {
+  hat: | . . o .  . . o .  . . o .  . . o . |
+}
+
+arrange {
+  @loop
+  section orbit_a (4 bars) {
+    fm1   warm_bass:      ea_bass_a @f
+    fm2   hero_brass:     ea_lead_a @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   hero_brass:     ea_lead_a @delay=3t @pan=R @vol=-22
+    fm3   space_strings:  ea_chords_a @mf
+    fm5   space_epiano:   ea_ep_a @pan=R @mf
+    fm6   ea_beat_cruise: ea_beat_cruise*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_a @mp
+    noise psg_hats:       ea_hats_drive*4
+  }
+
+  section orbit_a2 (4 bars) {
+    fm1   warm_bass:      ea_bass_a2 @f
+    fm2   hero_brass:     ea_lead_a2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   hero_brass:     ea_lead_a2 @delay=3t @pan=R @vol=-22
+    fm3   space_strings:  ea_chords_a2 @mf
+    fm5   space_epiano:   ea_ep_a2 @pan=R @mf
+    fm6   ea_beat_cruise: ea_beat_cruise*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_a2 @mp
+    psg2  psg_chime:      ea_psg2_a2 @p
+    noise psg_hats:       ea_hats_drive*4
+  }
+
+  section stratosphere_b (4 bars) {
+    fm1   warm_bass:      ea_bass_b @mf
+    fm2   sky_flute:      ea_lead_b @macro(warm_shimmer) @pan=L @vib(6t,3t,2) @f
+    fm4   sky_flute:      ea_lead_b @delay=3t @pan=R @vol=-24
+    fm3   space_strings:  ea_chords_b @mf
+    fm5   space_epiano:   ea_ep_b @pan=R @mp
+    fm6   ea_beat_soft:   ea_beat_soft*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_b @p
+    noise psg_hats:       ea_hats_soft*4
+  }
+
+  section stratosphere_b2 (4 bars) {
+    fm1   warm_bass:      ea_bass_b2 @f
+    fm2   sky_flute:      ea_lead_b2 @macro(warm_shimmer) @pan=L @vib(6t,3t,2) @f
+    fm4   sky_flute:      ea_lead_b2 @delay=3t @pan=R @vol=-24
+    fm3   space_strings:  ea_chords_b2 @mf
+    fm5   space_epiano:   ea_ep_b2 @pan=R @mp
+    fm6   ea_beat_cruise: ea_beat_cruise*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_b2 @mp
+    noise psg_hats:       ea_hats_drive*4
+  }
+
+  section vanguard_c (4 bars) {
+    fm1   slap_bass:      ea_bass_c @f
+    fm2   hero_brass:     ea_lead_c @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   hero_brass:     ea_lead_c @delay=3t @pan=R @vol=-22
+    fm3   space_epiano:   ea_chords_c @mf
+    fm5   space_epiano:   ea_ep_c @pan=R @mf
+    fm6   ea_beat_cruise: ea_beat_cruise*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_c @mp
+    psg2  psg_chime:      ea_psg2_c @p
+    noise psg_hats:       ea_hats_drive*4
+  }
+
+  section vanguard_c2 (4 bars) {
+    fm1   slap_bass:      ea_bass_c @ff
+    fm2   saw_lead:       ea_lead_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   saw_lead:       ea_lead_c2 @delay=3t @pan=R @vol=-22
+    fm3   space_strings:  ea_chords_c @f
+    fm5   space_epiano:   ea_ep_c @pan=R @mf
+    fm6   ea_beat_cruise: ea_beat_cruise*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_c @mp
+    noise psg_hats:       ea_hats_drive*4
+  }
+
+  section chorus_d (4 bars) {
+    fm1   slap_bass:      ea_bass_d @ff
+    fm2   hero_brass:     ea_lead_d @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
+    fm4   hero_brass:     ea_lead_d @delay=3t @pan=R @vol=-20
+    fm3   space_strings:  ea_chords_d @f
+    fm5   space_epiano:   ea_ep_d @pan=R @mf
+    fm6   ea_beat_cruise: ea_beat_cruise*3 ea_beat_fill
+    psg1  psg_sparkle:    ea_arp_d @mp
+    psg2  psg_chime:      ea_psg2_d @mp
+    noise psg_hats:       ea_hats_drive*4
+  }
+}

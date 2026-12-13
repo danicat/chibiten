@@ -246,6 +246,7 @@ func buildBIOSUIHelpers(origResetPC, defaultRTE, origHInt, origVInt uint32) ([]b
 	_ = be.Tst(m68k.SizeW, m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Move(m68k.SizeW, m68k.Imm(0x8004), m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Move(m68k.SizeW, m68k.Imm(0x8124), m68k.AbsL(scdBIOSMainVDPCtrl))
+	_ = be.Move(m68k.SizeW, m68k.Imm(0x8700), m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Move(m68k.SizeW, m68k.Imm(0x8F02), m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Move(m68k.SizeL, m68k.Imm(0xC0000000), m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Clr(m68k.SizeW, m68k.AbsL(scdBIOSMainVDPData))

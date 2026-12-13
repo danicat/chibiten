@@ -361,12 +361,16 @@ func flushDMAMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
 	}
 	s.lastFrameDMABytes += flushed
 	if consumed < n {
-		rem := n - consumed
-		for i := uint8(0); i < rem; i++ {
-			s.dmaQueue[i] = s.dmaQueue[consumed+i]
-			s.dmaQueue[consumed+i].srcStr = ""
+		if consumed > 0 {
+			rem := n - consumed
+			for i := uint8(0); i < rem; i++ {
+				s.dmaQueue[i] = s.dmaQueue[consumed+i]
+			}
+			for i := rem; i < n; i++ {
+				s.dmaQueue[i].srcStr = ""
+			}
+			s.dmaQueueLen = rem
 		}
-		s.dmaQueueLen = rem
 	} else {
 		s.dmaQueueLen = 0
 	}
@@ -395,12 +399,16 @@ func flushDMABytesMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
 	}
 	s.lastFrameDMABytes += flushed
 	if consumed < n {
-		rem := n - consumed
-		for i := uint8(0); i < rem; i++ {
-			dmaBytesQueue[i] = dmaBytesQueue[consumed+i]
-			dmaBytesQueue[consumed+i].srcBytes = nil
+		if consumed > 0 {
+			rem := n - consumed
+			for i := uint8(0); i < rem; i++ {
+				dmaBytesQueue[i] = dmaBytesQueue[consumed+i]
+			}
+			for i := rem; i < n; i++ {
+				dmaBytesQueue[i].srcBytes = nil
+			}
+			dmaBytesQueueLen = rem
 		}
-		dmaBytesQueueLen = rem
 	} else {
 		dmaBytesQueueLen = 0
 	}
@@ -450,18 +458,36 @@ func loadPlaneBytesDMAPlatform(s *Screen, planeBase uint16, planeBytes []byte) {
 }
 
 func flushCellRangeMD(s *Screen, from, to uint16) {
+	if to > uint16(len(s.cellQueue)) {
+		to = uint16(len(s.cellQueue))
+	}
 	if from >= to {
 		return
 	}
 	md.VDPRegWrite(15, md.VDPReg15AutoInc2)
+	ptr := uint32(uintptr(unsafe.Pointer(&s.cellQueue[from])))
 	nextAddr := uint16(0xFFFF)
-	for i := from; i < to; i++ {
-		c := &s.cellQueue[i]
-		addr := c.vramAddr
-		if addr != nextAddr {
-			reg.Write32(md.VDPControl, md.VRAMWriteCmd(addr))
+	for rem := int16(to-from) - 1; rem >= 0; rem-- {
+		entry := reg.Read32(ptr)
+		ptr += 4
+		addr := uint16(entry >> 16)
+		if addr == nextAddr {
+			reg.Write16(md.VDPData, uint16(entry))
+			nextAddr += 2
+			continue
 		}
-		reg.Write16(md.VDPData, c.cell)
+		var cmd uint32
+		if addr >= 0xC000 {
+			cmd = (entry & 0x3FFF0000) | 0x40000003
+		} else if addr >= 0x8000 {
+			cmd = (entry & 0x3FFF0000) | 0x40000002
+		} else if addr >= 0x4000 {
+			cmd = (entry & 0x3FFF0000) | 0x40000001
+		} else {
+			cmd = (entry & 0x3FFF0000) | 0x40000000
+		}
+		reg.Write32(md.VDPControl, cmd)
+		reg.Write16(md.VDPData, uint16(entry))
 		nextAddr = addr + 2
 	}
 }
@@ -805,6 +831,63 @@ func flushScreenWithSAT(s *Screen, satCount uint8) {
 	}
 }
 
+func flushHScrollCellsMD(s *Screen, writeA, writeBFull, writeBPartial bool) uint32 {
+	hsBase := md.VRAMHScrollBase ^ s.hscrollXor
+	var bytes uint32
+	if writeA {
+		if s.hStripActiveA {
+			srcA := uint32(uintptr(unsafe.Pointer(&s.hStripsA[0])))
+			md.DMACopyVRAMStride(srcA, hsBase, md.ScreenCellRows, 32)
+		} else {
+			md.VDPRegWrite(15, 32)
+			reg.Write32(md.VDPControl, md.VRAMWriteCmd(hsBase))
+			hA := uint16(s.hScrollA)
+			for row := uint8(0); row < md.ScreenCellRows; row += 4 {
+				reg.Write16(md.VDPData, hA)
+				reg.Write16(md.VDPData, hA)
+				reg.Write16(md.VDPData, hA)
+				reg.Write16(md.VDPData, hA)
+			}
+			md.VDPRegWrite(15, md.VDPReg15AutoInc2)
+		}
+		bytes += uint32(md.ScreenCellRows) * 2
+	}
+	if writeBFull {
+		if s.hStripActiveB {
+			srcB := uint32(uintptr(unsafe.Pointer(&s.hStripsB[0])))
+			md.DMACopyVRAMStride(srcB, hsBase+2, md.ScreenCellRows, 32)
+		} else {
+			md.VDPRegWrite(15, 32)
+			reg.Write32(md.VDPControl, md.VRAMWriteCmd(hsBase+2))
+			hB := uint16(s.hScrollB)
+			for row := uint8(0); row < md.ScreenCellRows; row += 4 {
+				reg.Write16(md.VDPData, hB)
+				reg.Write16(md.VDPData, hB)
+				reg.Write16(md.VDPData, hB)
+				reg.Write16(md.VDPData, hB)
+			}
+			md.VDPRegWrite(15, md.VDPReg15AutoInc2)
+		}
+		bytes += uint32(md.ScreenCellRows) * 2
+	} else if writeBPartial {
+		count := s.hStripBMaxDirty - s.hStripBMinDirty
+		dst := hsBase + uint16(s.hStripBMinDirty)*32 + 2
+		if count >= 8 {
+			srcB := uint32(uintptr(unsafe.Pointer(&s.hStripsB[s.hStripBMinDirty])))
+			md.DMACopyVRAMStride(srcB, dst, uint16(count), 32)
+		} else {
+			md.VDPRegWrite(15, 32)
+			reg.Write32(md.VDPControl, md.VRAMWriteCmd(dst))
+			for row := s.hStripBMinDirty; row < s.hStripBMaxDirty; row++ {
+				reg.Write16(md.VDPData, uint16(s.hStripsB[row]))
+			}
+			md.VDPRegWrite(15, md.VDPReg15AutoInc2)
+		}
+		bytes += uint32(count) * 2
+	}
+	return bytes
+}
+
 func flushScrollWinSATMD(s *Screen, satCount uint8) uint32 {
 	var bytes uint32
 	if s.scrollDirty {
@@ -844,55 +927,7 @@ func flushScrollWinSATMD(s *Screen, satCount uint8) uint32 {
 			writeBFull := s.hScrollFullDirty || (s.hScrollBDirty && s.hStripBMaxDirty <= s.hStripBMinDirty)
 			writeBPartial := !writeBFull && s.hScrollBDirty && s.hStripBMaxDirty > s.hStripBMinDirty
 			if writeA || writeBFull || writeBPartial {
-				hsBase := md.VRAMHScrollBase ^ s.hscrollXor
-				md.VDPRegWrite(15, 32)
-				if writeA {
-					reg.Write32(md.VDPControl, md.VRAMWriteCmd(hsBase))
-					if s.hStripActiveA {
-						for row := uint8(0); row < 28; row += 4 {
-							reg.Write16(md.VDPData, uint16(s.hStripsA[row]))
-							reg.Write16(md.VDPData, uint16(s.hStripsA[row+1]))
-							reg.Write16(md.VDPData, uint16(s.hStripsA[row+2]))
-							reg.Write16(md.VDPData, uint16(s.hStripsA[row+3]))
-						}
-					} else {
-						hA := uint16(s.hScrollA)
-						for row := uint8(0); row < 28; row += 4 {
-							reg.Write16(md.VDPData, hA)
-							reg.Write16(md.VDPData, hA)
-							reg.Write16(md.VDPData, hA)
-							reg.Write16(md.VDPData, hA)
-						}
-					}
-					bytes += 56
-				}
-				if writeBFull {
-					reg.Write32(md.VDPControl, md.VRAMWriteCmd(hsBase+2))
-					if s.hStripActiveB {
-						for row := uint8(0); row < 28; row += 4 {
-							reg.Write16(md.VDPData, uint16(s.hStripsB[row]))
-							reg.Write16(md.VDPData, uint16(s.hStripsB[row+1]))
-							reg.Write16(md.VDPData, uint16(s.hStripsB[row+2]))
-							reg.Write16(md.VDPData, uint16(s.hStripsB[row+3]))
-						}
-					} else {
-						hB := uint16(s.hScrollB)
-						for row := uint8(0); row < 28; row += 4 {
-							reg.Write16(md.VDPData, hB)
-							reg.Write16(md.VDPData, hB)
-							reg.Write16(md.VDPData, hB)
-							reg.Write16(md.VDPData, hB)
-						}
-					}
-					bytes += 56
-				} else if writeBPartial {
-					reg.Write32(md.VDPControl, md.VRAMWriteCmd(hsBase+uint16(s.hStripBMinDirty)*32+2))
-					for row := s.hStripBMinDirty; row < s.hStripBMaxDirty; row++ {
-						reg.Write16(md.VDPData, uint16(s.hStripsB[row]))
-					}
-					bytes += uint32(s.hStripBMaxDirty-s.hStripBMinDirty) * 2
-				}
-				md.VDPRegWrite(15, md.VDPReg15AutoInc2)
+				bytes += flushHScrollCellsMD(s, writeA, writeBFull, writeBPartial)
 			}
 		default:
 			if s.hScrollFullDirty || s.hScrollADirty || s.hScrollBDirty {
@@ -926,6 +961,7 @@ func flushScrollWinSATMD(s *Screen, satCount uint8) uint32 {
 	if s.winDirty {
 		md.SetWindow(s.winRight, s.winXCells, s.winDown, s.winYCells)
 		s.winDirty = false
+		s.winApplied = true
 	}
 
 	if s.satDirty {

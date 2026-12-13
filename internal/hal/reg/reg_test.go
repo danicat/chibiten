@@ -170,6 +170,41 @@ func TestStringDataAddr(t *testing.T) {
 	}
 }
 
+func TestBytesDataAddr(t *testing.T) {
+	if got := BytesDataAddr(nil); got != 0 {
+		t.Fatalf("BytesDataAddr(nil) = 0x%X, want 0", got)
+	}
+	if got := BytesDataAddr([]byte{}); got != 0 {
+		t.Fatalf("BytesDataAddr([]byte{}) = 0x%X, want 0", got)
+	}
+	b := []byte("CHIBITEN_DMA_TEST")
+	base := BytesDataAddr(b)
+	if base == 0 {
+		t.Fatalf("BytesDataAddr returned 0 for non-empty slice")
+	}
+	sub := BytesDataAddr(b[4:])
+	if sub-base != 4 {
+		t.Fatalf("BytesDataAddr(b[4:]) - BytesDataAddr(b) = %d, want 4", sub-base)
+	}
+}
+
+func TestMakeString(t *testing.T) {
+	if got := MakeString(0, 0); got != "" {
+		t.Fatalf("MakeString(0, 0) = %q, want empty", got)
+	}
+	if got := MakeString(0x00200000, 0); got != "" {
+		t.Fatalf("MakeString(0x00200000, 0) = %q, want empty", got)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("MakeString with non-zero length did not panic on host build")
+			}
+		}()
+		_ = MakeString(0x00200000, 16)
+	}()
+}
+
 type mockAsmBus struct {
 	words [][]uint16
 	asms  []string

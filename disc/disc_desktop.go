@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package disc
 
@@ -180,11 +180,18 @@ func platformArenaLoad(a *Arena, name string) (string, error) {
 		return "", err
 	}
 	notifyDesktopAccess()
-	size := uint32(fi.Size())
+	rawSize := fi.Size()
+	if rawSize < 0 || rawSize > int64(a.capacity) {
+		return "", ErrArenaFull
+	}
+	size := uint32(rawSize)
 	if size == 0 {
 		return "", nil
 	}
 	const sectorSize uint32 = 2048
+	if a.used > a.capacity || size > a.capacity-a.used || size > ^uint32(0)-(sectorSize-1) {
+		return "", ErrArenaFull
+	}
 	allocBytes := ((size + sectorSize - 1) / sectorSize) * sectorSize
 	if allocBytes > a.capacity || a.used > a.capacity-allocBytes {
 		return "", ErrArenaFull

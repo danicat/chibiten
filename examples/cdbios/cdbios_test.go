@@ -27,37 +27,71 @@ import (
 	"github.com/danicat/chibiten/input"
 	"github.com/danicat/chibiten/internal/compiler"
 	"github.com/danicat/chibiten/internal/rom"
+	"github.com/danicat/chibiten/x/palette"
 )
 
+type rgbKey struct{ r, g, b uint8 }
+
+func cleanupDesktopVDP(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		cleanupIntroDesktopVDP()
+		palette.ClearRasterTable(nil)
+		palette.SetShadowHighlight(nil, false)
+	})
+}
+
+func skipIntroToHome(t *testing.T, host *chibiten.HeadlessHost, g *cdBIOSGame) {
+	t.Helper()
+	if err := host.Step(0, 0); err != nil {
+		t.Fatalf("Step boot intro: %v", err)
+	}
+	if g.activeScreen != screenIntro {
+		t.Fatalf("activeScreen = %d, want screenIntro", g.activeScreen)
+	}
+	if err := host.Step(input.BtnStart, 0); err != nil {
+		t.Fatalf("Step skip intro: %v", err)
+	}
+	if err := host.Step(0, 0); err != nil {
+		t.Fatalf("Step release Start: %v", err)
+	}
+	if g.activeScreen != screenHome {
+		t.Fatalf("activeScreen = %d, want screenHome after Start skip", g.activeScreen)
+	}
+}
+
 func TestCDBIOSHeadlessScreens(t *testing.T) {
+	cleanupDesktopVDP(t)
 	audio.ResetTracks()
 	audio.RegisterTrackWAV(2, track02WAV)
 
 	var g cdBIOSGame
 	host := chibiten.NewHeadlessHost(&g)
 
-	// Step 0: Home / Splash screen renders 3-palette Chibiten logo + menu.
-	if err := host.Step(0, 0); err != nil {
-		t.Fatalf("Step 0: %v", err)
-	}
-	if g.activeScreen != screenHome {
-		t.Fatalf("activeScreen = %d, want screenHome", g.activeScreen)
+	// Boot enters screenIntro, then Start transitions cleanly into screenHome.
+	skipIntroToHome(t, host, &g)
+
+	// Let the 64-frame logo warp settle so the full 3-palette Chibiten logo sits centered.
+	for i := 0; i < biosIntroFrames; i++ {
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("Step home settle %d: %v", i, err)
+		}
 	}
 
 	// Verify non-blank logo pixels and multi-color palette output inside logo area.
-	type rgb struct{ r, g, b uint8 }
-	colors := make(map[rgb]struct{})
+	colors := make(map[rgbKey]struct{})
 	nonBg := 0
-	bgR := host.VDP.FrameRGBA[0]
-	bgG := host.VDP.FrameRGBA[1]
-	bgB := host.VDP.FrameRGBA[2]
 	for y := 8; y < 136; y++ {
+		bgOff := (y * chibiten.ScreenWidth) * 4
+		bgR := host.VDP.FrameRGBA[bgOff]
+		bgG := host.VDP.FrameRGBA[bgOff+1]
+		bgB := host.VDP.FrameRGBA[bgOff+2]
 		for x := 8; x < 312; x++ {
 			off := (y*chibiten.ScreenWidth + x) * 4
 			r := host.VDP.FrameRGBA[off]
 			gr := host.VDP.FrameRGBA[off+1]
 			b := host.VDP.FrameRGBA[off+2]
-			colors[rgb{r, gr, b}] = struct{}{}
+			colors[rgbKey{r, gr, b}] = struct{}{}
 			if r != bgR || gr != bgG || b != bgB {
 				nonBg++
 			}
@@ -79,7 +113,7 @@ func TestCDBIOSHeadlessScreens(t *testing.T) {
 	}
 	_ = host.Step(0, 0)
 
-	// Navigate to CD PLAYER (Down + A).
+	// Navigate to CD PLAYER (Down + Start).
 	_ = host.Step(input.BtnDown, 0)
 	_ = host.Step(0, 0)
 	_ = host.Step(input.BtnStart, 0)
@@ -224,6 +258,99 @@ func TestCDBIOSHeadlessScreens(t *testing.T) {
 	}
 }
 
+func TestCDBIOSIntroSkipButtons(t *testing.T) {
+	buttons := []struct {
+		name string
+		btn  input.Button
+	}{
+		{"Start", input.BtnStart},
+		{"A", input.BtnA},
+		{"B", input.BtnB},
+		{"C", input.BtnC},
+	}
+	for _, tc := range buttons {
+		t.Run(tc.name, func(t *testing.T) {
+			cleanupDesktopVDP(t)
+			var g cdBIOSGame
+			host := chibiten.NewHeadlessHost(&g)
+			if err := host.Step(0, 0); err != nil {
+				t.Fatalf("Step 0: %v", err)
+			}
+			if g.activeScreen != screenIntro {
+				t.Fatalf("activeScreen = %d, want screenIntro", g.activeScreen)
+			}
+			if err := host.Step(tc.btn, 0); err != nil {
+				t.Fatalf("Step %s: %v", tc.name, err)
+			}
+			if g.activeScreen != screenHome {
+				t.Fatalf("after pressing %s: activeScreen = %d, want screenHome", tc.name, g.activeScreen)
+			}
+		})
+	}
+}
+
+func TestCDBIOSMenuXPaletteAndDiscBootReset(t *testing.T) {
+	cleanupDesktopVDP(t)
+	audio.ResetTracks()
+	audio.RegisterTrackWAV(2, track02WAV)
+
+	var g cdBIOSGame
+	host := chibiten.NewHeadlessHost(&g)
+	skipIntroToHome(t, host, &g)
+
+	// Let home screen settle.
+	for i := 0; i < biosIntroFrames; i++ {
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("Step home %d: %v", i, err)
+		}
+	}
+
+	// 1. Verify Shadow/Highlight mode is enabled on screenHome.
+	if !palette.IsShadowHighlightEnabled() {
+		t.Fatal("expected palette.IsShadowHighlightEnabled() == true on screenHome")
+	}
+
+	// 2. Verify x/palette HBlank aurora gradient produces multiple distinct vertical backdrop shades along x=0.
+	gradColors := make(map[rgbKey]struct{})
+	for y := 0; y < chibiten.ScreenHeight; y += 8 {
+		off := (y * chibiten.ScreenWidth) * 4
+		gradColors[rgbKey{
+			host.VDP.FrameRGBA[off],
+			host.VDP.FrameRGBA[off+1],
+			host.VDP.FrameRGBA[off+2],
+		}] = struct{}{}
+	}
+	t.Logf("screenHome HBlank aurora gradient unique vertical backdrop shades: %d", len(gradColors))
+	if len(gradColors) < 5 {
+		t.Fatalf("expected rich x/palette HBlank aurora gradient (>= 5 shades), got %d", len(gradColors))
+	}
+
+	// 3. Verify Shadow/Highlight menu cursor highlight (row 20, y=162) is brighter than shadowed row 21 (y=170)
+	// at empty space inside the centered menu pill (x=108, left of text).
+	hiOff := (162*chibiten.ScreenWidth + 108) * 4
+	shOff := (170*chibiten.ScreenWidth + 108) * 4
+	hiSum := int(host.VDP.FrameRGBA[hiOff]) + int(host.VDP.FrameRGBA[hiOff+1]) + int(host.VDP.FrameRGBA[hiOff+2])
+	shSum := int(host.VDP.FrameRGBA[shOff]) + int(host.VDP.FrameRGBA[shOff+1]) + int(host.VDP.FrameRGBA[shOff+2])
+	if hiSum <= shSum+120 {
+		t.Fatalf("expected active Highlight bar (sum=%d) markedly brighter than Shadow bar (sum=%d)", hiSum, shSum)
+	}
+
+	// 4. Verify prepareDiscBootVDP cleanly resets Direct Color, HBlank raster table, and Shadow/Highlight.
+	var scr chibiten.Screen
+	g.prepareDiscBootVDP(&scr)
+	if palette.IsShadowHighlightEnabled() {
+		t.Fatal("expected Shadow/Highlight disabled after prepareDiscBootVDP")
+	}
+	host.VDP.HighlightShadow = false
+	host.VDP.RenderFrame()
+	topR, topG, topB := host.VDP.FrameRGBA[0], host.VDP.FrameRGBA[1], host.VDP.FrameRGBA[2]
+	midOff := (112 * chibiten.ScreenWidth) * 4
+	if host.VDP.FrameRGBA[midOff] != topR || host.VDP.FrameRGBA[midOff+1] != topG || host.VDP.FrameRGBA[midOff+2] != topB {
+		t.Fatalf("expected flat CRAM[0] backdrop after ClearRasterTable, got top=(%d,%d,%d) vs y=112=(%d,%d,%d)",
+			topR, topG, topB, host.VDP.FrameRGBA[midOff], host.VDP.FrameRGBA[midOff+1], host.VDP.FrameRGBA[midOff+2])
+	}
+}
+
 func TestCDBIOSWASMBuild(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "cdbios.wasm")
 	cmd := exec.Command("go", "build", "-o", outPath, ".")
@@ -234,33 +361,53 @@ func TestCDBIOSWASMBuild(t *testing.T) {
 }
 
 func TestCDBIOSBuildMegaDriveFitsBIOSBudget(t *testing.T) {
-	res, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-	}, ".")
-	if err != nil {
-		t.Fatalf("compiler.Build(TargetMegaDrive) failed: %v", err)
-	}
-
 	const (
 		maxMainBIOSROM = 0x10000 // $000000-$00FFFF (512 B header + 63.5 KB Main UI code/rodata)
 		maxWRAM        = 0x10000 // 64 KB Mega Drive WRAM
 	)
-	wramBytes := res.CheckResult.EstWRAMBytes
-	t.Logf("cdbios Mega Drive build: ROM=%d B (limit %d B), WRAM=%d B (limit %d B)",
-		len(res.ROM), maxMainBIOSROM, wramBytes, maxWRAM)
 
-	if len(res.ROM) > maxMainBIOSROM {
-		t.Fatalf("ROM size %d B exceeds 64 KB Main-CPU BIOS slot (%d B)", len(res.ROM), maxMainBIOSROM)
-	}
-	if wramBytes > maxWRAM {
-		t.Fatalf("WRAM size %d B exceeds 64 KB limit (%d B)", wramBytes, maxWRAM)
+	variants := []struct {
+		name       string
+		buildFlags []string
+	}{
+		{
+			name: "default_option1_palette",
+		},
+		{
+			name:       "optin_option2_directcolor",
+			buildFlags: []string{"-tags=chibiten_md,chibiten_console,chibiten_target_md,chibiten_cpu_m68k,cdbios_directcolor"},
+		},
 	}
 
-	bios, err := rom.BuildCleanRoomSegaCDBIOSWithUI(res.CompiledUnit)
-	if err != nil {
-		t.Fatalf("rom.BuildCleanRoomSegaCDBIOSWithUI failed: %v", err)
-	}
-	if len(bios) != rom.SegaCDBIOSExpectedSize {
-		t.Fatalf("BIOS ROM size = %d, want %d", len(bios), rom.SegaCDBIOSExpectedSize)
+	for _, tc := range variants {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := compiler.Build(compiler.BuildConfig{
+				Target:     compiler.TargetMegaDrive,
+				BuildFlags: tc.buildFlags,
+			}, ".")
+			if err != nil {
+				t.Fatalf("compiler.Build(%s) failed: %v", tc.name, err)
+			}
+
+			wramBytes := res.CheckResult.EstWRAMBytes
+			cu := res.CompiledUnit
+			t.Logf("cdbios Mega Drive build (%s): code=%d rodata=%d data=%d total=%d (limit 64256 B), WRAM=%d B (limit %d B)",
+				tc.name, len(cu.Code), len(cu.Rodata), len(cu.Data), len(cu.Code)+len(cu.Rodata)+len(cu.Data), wramBytes, maxWRAM)
+
+			if len(res.ROM) > maxMainBIOSROM {
+				t.Fatalf("%s: ROM size %d B exceeds 64 KB Main-CPU BIOS slot (%d B)", tc.name, len(res.ROM), maxMainBIOSROM)
+			}
+			if wramBytes > maxWRAM {
+				t.Fatalf("%s: WRAM size %d B exceeds 64 KB limit (%d B)", tc.name, wramBytes, maxWRAM)
+			}
+
+			bios, err := rom.BuildCleanRoomSegaCDBIOSWithUI(res.CompiledUnit)
+			if err != nil {
+				t.Fatalf("%s: rom.BuildCleanRoomSegaCDBIOSWithUI failed: %v", tc.name, err)
+			}
+			if len(bios) != rom.SegaCDBIOSExpectedSize {
+				t.Fatalf("%s: BIOS ROM size = %d, want %d", tc.name, len(bios), rom.SegaCDBIOSExpectedSize)
+			}
+		})
 	}
 }

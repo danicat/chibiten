@@ -64,15 +64,23 @@ func clampInt16(v int32) int16 {
 
 // EncodeASICTraceAffine writes lines 8-byte big-endian ASIC trace entries for
 // 2D affine rotation and scaling around (centerX, centerY) in stamp-map pixel
-// coordinates. angle maps 0..255 to 0..360 degrees; scaleX and scaleY are 8.8
-// fixed-point texture step scales (0x0100 = 1.0x). Output entries use 13.3
-// fixed-point StartX/StartY and 5.11 fixed-point DeltaX/DeltaY.
+// coordinates for a square lines x lines viewport. angle maps 0..255 to 0..360
+// degrees; scaleX and scaleY are 8.8 fixed-point texture step scales (0x0100 = 1.0x).
+// Output entries use 13.3 fixed-point StartX/StartY and 5.11 fixed-point DeltaX/DeltaY.
 func EncodeASICTraceAffine(dst []byte, offset uint32, lines uint16, centerX, centerY int16, scaleX, scaleY uint16, angle uint8) error {
-	need := uint32(lines) * 8
+	return EncodeASICTraceAffineRect(dst, offset, lines, lines, centerX, centerY, scaleX, scaleY, angle)
+}
+
+// EncodeASICTraceAffineRect writes height 8-byte big-endian ASIC trace entries for
+// 2D affine rotation and scaling of a width x height viewport, mapping viewport
+// center (width/2, height/2) to (centerX, centerY) in stamp-map pixel coordinates.
+// Matches Sub-CPU CmdASICAffine bit-for-bit.
+func EncodeASICTraceAffineRect(dst []byte, offset uint32, width, height uint16, centerX, centerY int16, scaleX, scaleY uint16, angle uint8) error {
+	need := uint32(height) * 8
 	if offset > uint32(len(dst)) || need > uint32(len(dst))-offset {
 		return ErrInvalidArg
 	}
-	if lines == 0 {
+	if height == 0 {
 		return nil
 	}
 
@@ -88,13 +96,14 @@ func EncodeASICTraceAffine(dst []byte, offset uint32, lines uint16, centerX, cen
 	deltaX := clampInt16(dxdx)
 	deltaY := clampInt16(dydx)
 
-	half := int32(lines) >> 1
-	// Top-left (x=0, y=0) texture coordinates in 5.11 fixed-point so (half, half) maps to (centerX, centerY).
-	curX := (int32(centerX) << 11) - half*dxdx - half*dxdy
-	curY := (int32(centerY) << 11) - half*dydx - half*dydy
+	halfX := int32(width) >> 1
+	halfY := int32(height) >> 1
+	// Top-left (x=0, y=0) texture coordinates in 5.11 fixed-point so (halfX, halfY) maps to (centerX, centerY).
+	curX := (int32(centerX) << 11) - halfX*dxdx - halfY*dxdy
+	curY := (int32(centerY) << 11) - halfX*dydx - halfY*dydy
 
 	pos := offset
-	for i := uint16(0); i < lines; i++ {
+	for i := uint16(0); i < height; i++ {
 		e := ASICTraceEntry{
 			StartX: int16(curX >> 8),
 			StartY: int16(curY >> 8),

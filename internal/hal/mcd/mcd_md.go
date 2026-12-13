@@ -21,21 +21,81 @@ import "github.com/danicat/chibiten/internal/hal/reg"
 const (
 	ipcWaitLimit     uint32 = 0x00100000
 	wordRAMWaitLimit uint32 = 0x00100000
+	asyncSpinLimit   uint32 = 64
 )
 
-var ipcSeq uint8 = IPCSeqMin
+var (
+	ipcSeq   uint8 = IPCSeqMin
+	asyncSeq uint8 = IPCAsyncSeqMin
+)
 
 func nextIPCSeq() uint8 {
 	s := ipcSeq
-	if s < IPCSeqMin {
+	if s < IPCSeqMin || s > IPCSeqMax {
 		s = IPCSeqMin
 	}
-	if s == 0xFF {
+	if s == IPCSeqMax {
 		ipcSeq = IPCSeqMin
 	} else {
 		ipcSeq = s + 1
 	}
 	return s
+}
+
+func nextAsyncSeq() uint8 {
+	s := asyncSeq
+	if s < IPCAsyncSeqMin {
+		s = IPCAsyncSeqMin
+	}
+	if s == 0xFF {
+		asyncSeq = IPCAsyncSeqMin
+	} else {
+		asyncSeq = s + 1
+	}
+	return s
+}
+
+// drainAsyncBeforeLockstep ensures any previously fired async command (MainFlag >= 0x80)
+// has been acknowledged by Sub-CPU and resets MainFlag to 0 so lockstep IPC can proceed.
+func drainAsyncBeforeLockstep() error {
+	prev := reg.Read8(RegCommMainFlag)
+	if prev < IPCAsyncSeqMin {
+		return nil
+	}
+	acked := false
+	for i := uint32(0); i < ipcWaitLimit; i++ {
+		if reg.Read8(RegCommSubFlag) == prev {
+			acked = true
+			break
+		}
+		reg.Nop()
+	}
+	reg.Write8(RegCommMainFlag, IPCFlagIdle)
+	if !acked {
+		return ErrIPCTimeout
+	}
+	return nil
+}
+
+// asyncMailboxReady checks non-blockingly whether the COMM mailbox is free for a
+// zero-wait async fire-and-forget write. Returns false immediately when Sub-CPU is
+// busy executing a command or a lockstep command is in flight.
+func asyncMailboxReady() bool {
+	for i := uint32(0); i < asyncSpinLimit; i++ {
+		mf := reg.Read8(RegCommMainFlag)
+		sf := reg.Read8(RegCommSubFlag)
+		if mf == IPCFlagIdle && sf == IPCFlagIdle {
+			return true
+		}
+		if mf >= IPCAsyncSeqMin && sf == mf {
+			return true
+		}
+		if sf == IPCFlagBusy || (mf != IPCFlagIdle && mf < IPCAsyncSeqMin) {
+			return false
+		}
+		reg.Nop()
+	}
+	return false
 }
 
 // InitGateArray configures the Main-CPU Gate Array reset, bus request, INT2, and PRG bank state.
@@ -79,6 +139,131 @@ func HasWordRAMMain() bool {
 	return (reg.Read8(RegMemModeByte) & uint8(MemModeRET)) != 0
 }
 
+// IsWordRAMMainReady reports whether Sub-CPU has returned 2M Word RAM to Main-CPU (RET bit 0 == 1).
+func IsWordRAMMainReady() bool {
+	return HasWordRAMMain()
+}
+
+// MainWordRAMMode returns the active hardware Word RAM mode from bit 2 of $A12003.
+func MainWordRAMMode() WordRAMMode {
+	if (reg.Read8(RegMemModeByte) & uint8(MemMode1M)) != 0 {
+		return WordRAM1M
+	}
+	return WordRAM2M
+}
+
+// MainWordRAMBank returns bit 0 (RET) of $A12003 (0 or 1).
+func MainWordRAMBank() uint8 {
+	return reg.Read8(RegMemModeByte) & uint8(MemModeRET)
+}
+
+// DualMainReadStatus reads Sub-CPU's latest Dual-CPU completion packet from COMSTAT0..6.
+func DualMainReadStatus() DualStatus {
+	return DualStatus{
+		Status:         reg.Read16(RegCOMSTATBase + 0),
+		Flags:          reg.Read16(RegCOMSTATBase + 2),
+		TileStageUsed:  reg.Read16(RegCOMSTATBase + 4),
+		MirroredCSBLen: reg.Read16(RegCOMSTATBase + 6),
+		AudioCueCmd:    reg.Read16(RegCOMSTATBase + 8),
+		AudioCueArg:    reg.Read16(RegCOMSTATBase + 10),
+		FrameSeqAck:    reg.Read16(RegCOMSTATBase + 12),
+	}
+}
+
+// DualBootSub commands the Dual-CPU Boot SP to load SUB.BIN into Sub PRG-RAM ($008080),
+// switch Word RAM to initialMode, jump to SUB.BIN, and waits for SUB.BIN to finish
+// SubApp.Init (SubFlag == DualFlagReady).
+func DualBootSub(initialMode WordRAMMode) (DualStatus, error) {
+	var cmd IPCCommand
+	cmd.Cmd = CmdBootSub
+	if initialMode == WordRAM1M {
+		cmd.Args[0] = 1
+	}
+	resp, err := SendIPCCommand(cmd)
+	if err != nil {
+		return DualStatus{}, err
+	}
+	if resp.Status != IPCStatusOK {
+		return DualStatus{}, ErrIPCCommandFailed
+	}
+	// In Mode2M, hand 2M Word RAM to Sub-CPU during SubApp.Init so Init can zero FrameState,
+	// write mirrored .CSB banks, or preload ASIC stamps before returning RET=1 + DualFlagReady.
+	if initialMode == WordRAM2M {
+		_ = HandWordRAMToSubAsync()
+	}
+	// Wait for SUB.BIN to finish SubApp.Init and signal DualFlagReady (0xFF).
+	const bootWaitLimit uint32 = 0x04000000
+	for i := uint32(0); i < bootWaitLimit; i++ {
+		if reg.Read8(RegCommSubFlag) == DualFlagReady {
+			if initialMode == WordRAM2M {
+				if err := WaitWordRAMMain(); err != nil {
+					return DualStatus{}, err
+				}
+			}
+			return DualMainReadStatus(), nil
+		}
+		reg.Nop()
+	}
+	return DualStatus{}, ErrIPCTimeout
+}
+
+// DualMainSubFlag returns the current Gate Array SubFlag byte ($A1200F).
+func DualMainSubFlag() uint8 {
+	return reg.Read8(RegCommSubFlag)
+}
+
+// DualMainSendCommand writes cmd into COMCMD0..4, publishes seq via MainFlag ($A1200E),
+// and asserts IFL2 (Sub-CPU Level 2 interrupt) to wake Sub-CPU immediately.
+func DualMainSendCommand(seq uint8, cmd DualCommand) {
+	reg.Write16(RegCOMCMDBase+0, PackDualCmdWord(cmd.Cmd, cmd.Flags))
+	reg.Write16(RegCOMCMDBase+2, cmd.Pad0)
+	reg.Write16(RegCOMCMDBase+4, cmd.Pad1)
+	reg.Write16(RegCOMCMDBase+6, cmd.FrameSeq)
+	reg.Write16(RegCOMCMDBase+8, cmd.FrameSize)
+	reg.Write8(RegCommMainFlag, seq)
+	TriggerSubINT2()
+}
+
+// DualMainWaitAck waits until Sub-CPU acknowledges seq via SubFlag ($A1200F) and reads COMSTAT0..6.
+func DualMainWaitAck(seq uint8) (DualStatus, error) {
+	for i := uint32(0); i < ipcWaitLimit; i++ {
+		if reg.Read8(RegCommSubFlag) == seq {
+			return DualMainReadStatus(), nil
+		}
+		reg.Nop()
+	}
+	return DualStatus{}, ErrIPCTimeout
+}
+
+// DualMainWaitBankFlip spins (~1 us in 1M/1M mode) until Sub-CPU toggles RET bit 0 of $A12003.
+func DualMainWaitBankFlip(oldBank uint8) (uint8, error) {
+	for i := uint32(0); i < wordRAMWaitLimit; i++ {
+		cur := MainWordRAMBank()
+		if cur != oldBank {
+			return cur, nil
+		}
+		reg.Nop()
+	}
+	return oldBank, ErrWordRAMTimeout
+}
+
+// DualMainWaitWordRAMMode spins (~1-2 us) until Gate Array MODE bit 2 of $A12003 matches want.
+func DualMainWaitWordRAMMode(want WordRAMMode) error {
+	for i := uint32(0); i < wordRAMWaitLimit; i++ {
+		if MainWordRAMMode() == want {
+			return nil
+		}
+		reg.Nop()
+	}
+	return ErrWordRAMTimeout
+}
+
+// HandWordRAMToSubAsync sets DMNA (bit 1 of 0xA12003) to hand 2M Word RAM to Sub-CPU
+// without blocking, allowing a WRAM-resident Main-CPU to run 60 Hz gameplay in parallel.
+func HandWordRAMToSubAsync() error {
+	return RequestWordRAMSub()
+}
+
 // RequestWordRAMSub sets DMNA (bit 1 of 0xA12003) to hand Word RAM ownership to Sub-CPU
 // in 2M mode or request a bank swap in 1M mode.
 func RequestWordRAMSub() error {
@@ -98,17 +283,32 @@ func WaitWordRAMMain() error {
 	return ErrWordRAMTimeout
 }
 
-// SetWordRAMMode validates or waits for the requested Word RAM mode on Main-CPU.
+// SetWordRAMMode validates or switches to the requested Word RAM mode on Main-CPU.
 // Note: MODE bit (bit 2) is read-only on Main-CPU and controlled by Sub-CPU ($FF8003).
 func SetWordRAMMode(mode WordRAMMode) error {
 	if mode == WordRAM2M {
+		if MainWordRAMMode() != WordRAM2M {
+			var cmd IPCCommand
+			cmd.Cmd = CmdWordRAMMode
+			cmd.Args[0] = 0
+			resp, err := SendIPCCommand(cmd)
+			if err != nil {
+				return err
+			}
+			if resp.Status != IPCStatusOK {
+				return ErrIPCCommandFailed
+			}
+		}
 		if !HasWordRAMMain() {
 			return WaitWordRAMMain()
 		}
 		return nil
 	}
 	if mode == WordRAM1M {
-		return RequestWordRAMSub()
+		if MainWordRAMMode() == WordRAM1M {
+			return nil
+		}
+		return SetWordRAM1M()
 	}
 	return ErrInvalidArg
 }
@@ -153,6 +353,9 @@ func SwapWordRAM1M() (uint8, error) {
 // SendIPCCommand executes one lockstep Main->Sub COMM command via 0xA1200E-0xA1202F.
 func SendIPCCommand(cmd IPCCommand) (IPCResponse, error) {
 	var resp IPCResponse
+	if err := drainAsyncBeforeLockstep(); err != nil {
+		return resp, err
+	}
 	// 1. Wait for Sub-CPU idle (SubFlag == 0).
 	idle := false
 	for i := uint32(0); i < ipcWaitLimit; i++ {
@@ -214,6 +417,9 @@ func callWordRAMTrampoline() {
 // trampoline, and returns COMSTAT0..7 after Word RAM ownership returns to Main-CPU.
 func SendIPCWithWordRAM(cmd IPCCommand) (IPCResponse, error) {
 	var resp IPCResponse
+	if err := drainAsyncBeforeLockstep(); err != nil {
+		return resp, err
+	}
 	// 1. Wait for Sub-CPU idle (SubFlag == 0) while Main-CPU still owns Word RAM.
 	idle := false
 	for i := uint32(0); i < ipcWaitLimit; i++ {
@@ -395,6 +601,75 @@ func ReadCDSector(req CDSectorRequest, dst []byte) error {
 	return nil
 }
 
+// StartStreamPRG starts a non-blocking background CD-ROM stream into Sub-CPU PRG-RAM
+// ($010000..$07FFFF). prgDestAddr must be 8-byte aligned and fit within PRG-RAM.
+func StartStreamPRG(lba uint32, sectors uint16, prgDestAddr uint32) error {
+	if prgDestAddr < PRGStreamBase || prgDestAddr >= PRGStreamEnd || (prgDestAddr&7) != 0 {
+		return ErrInvalidArg
+	}
+	totalBytes := uint32(sectors) * CDSectorBytes
+	if totalBytes > PRGStreamEnd-prgDestAddr {
+		return ErrInvalidArg
+	}
+	var cmd IPCCommand
+	cmd.Cmd = CmdStreamPRGStart
+	cmd.Args[0] = uint16(lba >> 16)
+	cmd.Args[1] = uint16(lba)
+	cmd.Args[2] = sectors
+	cmd.Args[3] = uint16(prgDestAddr >> 16)
+	cmd.Args[4] = uint16(prgDestAddr)
+	resp, err := SendIPCCommand(cmd)
+	if err != nil {
+		return err
+	}
+	if resp.Status != IPCStatusOK {
+		return ErrIPCCommandFailed
+	}
+	return nil
+}
+
+// PollStreamPRG queries the Sub-CPU background PRG-RAM CD stream status and remaining sectors.
+func PollStreamPRG() (StreamStatus, uint16, error) {
+	resp, err := SendIPCCommand(IPCCommand{Cmd: CmdStreamPRGPoll})
+	if err != nil {
+		return StreamIdle, 0, err
+	}
+	if resp.Status != IPCStatusOK {
+		return StreamIdle, 0, ErrIPCCommandFailed
+	}
+	return StreamStatus(resp.Data[0] & 0xFF), resp.Data[1], nil
+}
+
+// CopyPRGToWordRAM copies byteLen bytes from Sub-CPU PRG-RAM (prgSrc) into 2M Word RAM
+// at wordRAMOff and returns Word RAM ownership to Main-CPU.
+func CopyPRGToWordRAM(prgSrc uint32, wordRAMOff uint32, byteLen uint32) error {
+	if byteLen == 0 {
+		return ErrInvalidArg
+	}
+	if prgSrc < PRGStreamBase || prgSrc >= PRGStreamEnd || byteLen > PRGStreamEnd-prgSrc {
+		return ErrInvalidArg
+	}
+	if wordRAMOff > WordRAM2MSize || byteLen > WordRAM2MSize-wordRAMOff {
+		return ErrInvalidArg
+	}
+	var cmd IPCCommand
+	cmd.Cmd = CmdCopyPRGToWordRAM
+	cmd.Args[0] = uint16(prgSrc >> 16)
+	cmd.Args[1] = uint16(prgSrc)
+	cmd.Args[2] = uint16(wordRAMOff >> 16)
+	cmd.Args[3] = uint16(wordRAMOff)
+	cmd.Args[4] = uint16(byteLen >> 16)
+	cmd.Args[5] = uint16(byteLen)
+	resp, err := SendIPCWithWordRAM(cmd)
+	if err != nil {
+		return err
+	}
+	if resp.Status != IPCStatusOK {
+		return ErrIPCCommandFailed
+	}
+	return nil
+}
+
 // ReadBURAM reads length bytes from Sega CD internal Backup RAM (8 KB) at offset via Sub-CPU _BURAM.
 // Uses Word RAM at wordRAMOffset as the transfer staging buffer.
 func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {
@@ -460,7 +735,7 @@ func WriteBURAM(offset uint16, wordRAMOffset uint32, src []byte) error {
 // to copy them into RF5C164 PCM Wave RAM starting at pcmDestAddr.
 func UploadPCM(pcmDestAddr uint16, wordRAMOffset uint32, src []byte) error {
 	n := uint32(len(src))
-	if n == 0 || uint32(pcmDestAddr)+n > PCMWaveRAMTotalSize {
+	if n == 0 || n > 0xFFFF || uint32(pcmDestAddr)+n > PCMWaveRAMTotalSize {
 		return ErrInvalidArg
 	}
 	if wordRAMOffset > WordRAM2MSize || n > WordRAM2MSize-wordRAMOffset {
@@ -506,6 +781,25 @@ func PlayPCM(ch PCMChannel) error {
 	if resp.Status != IPCStatusOK {
 		return ErrIPCCommandFailed
 	}
+	return nil
+}
+
+// PlayPCMAsync triggers one RF5C164 PCM channel (0..7) via the zero-wait async doorbell
+// mailbox (MainFlag $80..$FF) without spinning on 4-step lockstep IPC.
+// Returns ErrIPCBusy immediately if Sub-CPU is currently executing another command.
+func PlayPCMAsync(ch PCMChannel) error {
+	if ch.Channel >= PCMChannelCount {
+		return ErrInvalidArg
+	}
+	if !asyncMailboxReady() {
+		return ErrIPCBusy
+	}
+	reg.Write16(RegCOMCMDBase, CmdPCMPlay)
+	reg.Write16(RegCOMCMDBase+2, (uint16(ch.Channel)<<8)|uint16(ch.Env))
+	reg.Write16(RegCOMCMDBase+4, (uint16(ch.Pan)<<8)|uint16(ch.StartMSB))
+	reg.Write16(RegCOMCMDBase+6, ch.FreqStep)
+	reg.Write16(RegCOMCMDBase+8, ch.LoopAddr)
+	reg.Write8(RegCommMainFlag, nextAsyncSeq())
 	return nil
 }
 
@@ -566,6 +860,142 @@ func RunASIC(params ASICParams) error {
 	return nil
 }
 
+// RunASICAsync hands 2M Word RAM to Sub-CPU (DMNA=1) and dispatches the built-in
+// Sub-CPU CmdASICRender (0x0050) asynchronously via the zero-wait doorbell mailbox
+// without blocking Main-CPU. Requires WRAM-resident Main-CPU (layout="wram").
+// Sub-CPU renders into Word RAM via $FF8058 and returns Word RAM (RET=1) when done.
+func RunASICAsync(params ASICParams) error {
+	if params.HDotSize == 0 || params.VDotSize == 0 {
+		return ErrInvalidArg
+	}
+	if !asyncMailboxReady() {
+		return ErrIPCBusy
+	}
+	cmd := BuildASICIPCCommand(params)
+	reg.Write16(RegCOMCMDBase, cmd.Cmd)
+	for i := uint32(0); i < 7; i++ {
+		reg.Write16(RegCOMCMDBase+2+i*2, cmd.Args[i])
+	}
+	if err := HandWordRAMToSubAsync(); err != nil {
+		return err
+	}
+	reg.Write8(RegCommMainFlag, nextAsyncSeq())
+	return nil
+}
+
+func dispatchASICAsync7(cmd, a1, a2, a3, a4, a5, a6, a7 uint16) error {
+	if !asyncMailboxReady() {
+		return ErrIPCBusy
+	}
+	reg.Write16(RegCOMCMDBase, cmd)
+	reg.Write16(RegCOMCMDBase+2, a1)
+	reg.Write16(RegCOMCMDBase+4, a2)
+	reg.Write16(RegCOMCMDBase+6, a3)
+	reg.Write16(RegCOMCMDBase+8, a4)
+	reg.Write16(RegCOMCMDBase+10, a5)
+	reg.Write16(RegCOMCMDBase+12, a6)
+	reg.Write16(RegCOMCMDBase+14, a7)
+	_ = HandWordRAMToSubAsync()
+	reg.Write8(RegCommMainFlag, nextAsyncSeq())
+	return nil
+}
+
+// RunASICPerspectiveAsync hands 2M Word RAM to Sub-CPU (DMNA=1) and dispatches
+// built-in Sub-CPU CmdASICPerspective (0x0051) asynchronously so the 12.5 MHz
+// Sub-CPU computes the perspective trace table directly in Word RAM and runs ASIC.
+func RunASICPerspectiveAsync(camX, camY int16, camZ, scrollY, hDot, vDot uint16) error {
+	if hDot == 0 || vDot == 0 {
+		return ErrInvalidArg
+	}
+	return dispatchASICAsync7(CmdASICPerspective, uint16(camX), uint16(camY), camZ, scrollY, hDot, vDot, 0)
+}
+
+// RunASICAffineAsync hands 2M Word RAM to Sub-CPU (DMNA=1) and dispatches
+// built-in Sub-CPU CmdASICAffine (0x0052) asynchronously so the 12.5 MHz
+// Sub-CPU computes sin/cos and the affine trace table directly in Word RAM and runs ASIC.
+func RunASICAffineAsync(centerX, centerY int16, scaleX, scaleY uint16, angle uint8, hDot, vDot uint16) error {
+	if hDot == 0 || vDot == 0 || vDot > 255 {
+		return ErrInvalidArg
+	}
+	return dispatchASICAsync7(CmdASICAffine, uint16(centerX), uint16(centerY), scaleX, scaleY, (uint16(angle)<<8)|(vDot&0xFF), hDot, 0)
+}
+
+// RunASICPerspective2M synchronously runs Sub-CPU CmdASICPerspective (0x0051)
+// via the WRAM-resident Word RAM handoff trampoline (safe in layout="2m" and "wram").
+// wordRAMBase must be 256-byte aligned; when non-zero, uses the compact 32 KB ASIC
+// layout (stamps +0x0000, map +0x4000, trace +0x4800, img +0x5000).
+func RunASICPerspective2M(wordRAMBase uint32, camX, camY int16, camZ, scrollY, hDot, vDot uint16) error {
+	if hDot == 0 || vDot == 0 || vDot > 256 || (wordRAMBase&0xFF) != 0 {
+		return ErrInvalidArg
+	}
+	if wordRAMBase != 0 && wordRAMBase > WordRAM2MSize-ASIC2MWindowSize {
+		return ErrInvalidArg
+	}
+	var cmd IPCCommand
+	cmd.Cmd = CmdASICPerspective
+	cmd.Args[0] = uint16(camX)
+	cmd.Args[1] = uint16(camY)
+	cmd.Args[2] = camZ
+	cmd.Args[3] = scrollY
+	cmd.Args[4] = hDot
+	cmd.Args[5] = vDot
+	cmd.Args[6] = EncodeASIC2MCmd7(wordRAMBase, true)
+	resp, err := SendIPCWithWordRAM(cmd)
+	if err != nil {
+		return err
+	}
+	if resp.Status != IPCStatusOK {
+		return ErrIPCCommandFailed
+	}
+	return nil
+}
+
+// RunASICAffine2M synchronously runs Sub-CPU CmdASICAffine (0x0052) via the
+// WRAM-resident Word RAM handoff trampoline (safe in layout="2m" and "wram").
+// wordRAMBase must be 256-byte aligned; when non-zero, uses the compact 32 KB ASIC
+// layout (stamps +0x0000, map +0x4000, trace +0x4800, img +0x5000).
+// Setting repeat=false disables stamp-map wrapping (RPT=0) so out-of-bounds
+// texels render transparent dot 0.
+func RunASICAffine2M(wordRAMBase uint32, centerX, centerY int16, scaleX, scaleY uint16, angle uint8, hDot, vDot uint16, repeat bool) error {
+	if hDot == 0 || vDot == 0 || vDot > 255 || (wordRAMBase&0xFF) != 0 {
+		return ErrInvalidArg
+	}
+	if wordRAMBase != 0 && wordRAMBase > WordRAM2MSize-ASIC2MWindowSize {
+		return ErrInvalidArg
+	}
+	var cmd IPCCommand
+	cmd.Cmd = CmdASICAffine
+	cmd.Args[0] = uint16(centerX)
+	cmd.Args[1] = uint16(centerY)
+	cmd.Args[2] = scaleX
+	cmd.Args[3] = scaleY
+	cmd.Args[4] = (uint16(angle) << 8) | (vDot & 0xFF)
+	cmd.Args[5] = hDot
+	cmd.Args[6] = EncodeASIC2MCmd7(wordRAMBase, repeat)
+	resp, err := SendIPCWithWordRAM(cmd)
+	if err != nil {
+		return err
+	}
+	if resp.Status != IPCStatusOK {
+		return ErrIPCCommandFailed
+	}
+	return nil
+}
+
+// KickASICAsync dispatches an asynchronous Sub-CPU command (typically a custom 0x8000+
+// WRAM-mode Graphics ASIC render command) via the zero-wait async doorbell mailbox
+// without blocking Main-CPU. Pair with HandWordRAMToSubAsync() and IsWordRAMMainReady().
+func KickASICAsync(cmd, arg1, arg2 uint16) error {
+	if !asyncMailboxReady() {
+		return ErrIPCBusy
+	}
+	reg.Write16(RegCOMCMDBase, cmd)
+	reg.Write16(RegCOMCMDBase+2, arg1)
+	reg.Write16(RegCOMCMDBase+4, arg2)
+	reg.Write8(RegCommMainFlag, nextAsyncSeq())
+	return nil
+}
+
 // Sub-CPU direct MMIO entry points fail fast when compiled for Main-CPU.
 
 // SubSetLEDs is only valid on Sub-CPU.
@@ -580,9 +1010,77 @@ func SubReturnWordRAM() error { return ErrSubCPUOnly }
 // SubHasWordRAM is only valid on Sub-CPU.
 func SubHasWordRAM() bool { return false }
 
+// SubWordRAMMode is only valid on Sub-CPU.
+func SubWordRAMMode() WordRAMMode { return WordRAM2M }
+
+// SubWordRAMBank is only valid on Sub-CPU.
+func SubWordRAMBank() uint8 { return 0 }
+
+// SubWordRAMBase is only valid on Sub-CPU.
+func SubWordRAMBase() uint32 { return 0 }
+
 // SubSetWordRAMMode is only valid on Sub-CPU.
 func SubSetWordRAMMode(mode WordRAMMode) error {
 	_ = mode
+	return ErrSubCPUOnly
+}
+
+// SubPRGCacheRange is only valid on Sub-CPU.
+func SubPRGCacheRange() (uint32, uint32) { return 0, 0 }
+
+// SubReadSectors is only valid on Sub-CPU.
+func SubReadSectors(lba uint32, count uint16, dstAddr uint32) error {
+	_, _, _ = lba, count, dstAddr
+	return ErrSubCPUOnly
+}
+
+// SubFindISOFile is only valid on Sub-CPU.
+func SubFindISOFile(name string) (ISOFileInfo, error) {
+	_ = name
+	return ISOFileInfo{}, ErrSubCPUOnly
+}
+
+// SubCopyToWordRAM is only valid on Sub-CPU.
+func SubCopyToWordRAM(srcAddr, wordRAMDstAddr, byteLen uint32) error {
+	_, _, _ = srcAddr, wordRAMDstAddr, byteLen
+	return ErrSubCPUOnly
+}
+
+// SubWriteWordRAM2M is only valid on Sub-CPU.
+func SubWriteWordRAM2M(offset uint32, src string) {
+	_, _ = offset, src
+}
+
+// SubReadBURAM is only valid on Sub-CPU.
+func SubReadBURAM(offset uint16, dst []byte) error {
+	_, _ = offset, dst
+	return ErrSubCPUOnly
+}
+
+// SubWriteBURAM is only valid on Sub-CPU.
+func SubWriteBURAM(offset uint16, src []byte) error {
+	_, _ = offset, src
+	return ErrSubCPUOnly
+}
+
+// SubPlayCDDATrack is only valid on Sub-CPU.
+func SubPlayCDDATrack(track uint8, loop bool) error {
+	_, _ = track, loop
+	return ErrSubCPUOnly
+}
+
+// SubStopCDDA is only valid on Sub-CPU.
+func SubStopCDDA() error { return ErrSubCPUOnly }
+
+// SubPauseCDDA is only valid on Sub-CPU.
+func SubPauseCDDA(paused bool) error {
+	_ = paused
+	return ErrSubCPUOnly
+}
+
+// SubFadeCDDA is only valid on Sub-CPU.
+func SubFadeCDDA(level, rate uint16) error {
+	_, _ = level, rate
 	return ErrSubCPUOnly
 }
 
@@ -591,6 +1089,12 @@ func SubPCMInit() error { return ErrSubCPUOnly }
 
 // SubPCMWriteWaveRAM is only valid on Sub-CPU.
 func SubPCMWriteWaveRAM(addr uint16, data []byte) error {
+	_, _ = addr, data
+	return ErrSubCPUOnly
+}
+
+// SubPCMWriteWaveRAMString is only valid on Sub-CPU.
+func SubPCMWriteWaveRAMString(addr uint16, data string) error {
 	_, _ = addr, data
 	return ErrSubCPUOnly
 }
@@ -607,6 +1111,24 @@ func SubPCMSetChannelMask(activeLowMask uint8) error {
 	return ErrSubCPUOnly
 }
 
+// SubPCMPlay is only valid on Sub-CPU.
+func SubPCMPlay(ch PCMChannel) error {
+	_ = ch
+	return ErrSubCPUOnly
+}
+
+// SubPCMStop is only valid on Sub-CPU.
+func SubPCMStop(channelMask uint8) error {
+	_ = channelMask
+	return ErrSubCPUOnly
+}
+
+// SubPCMLoadDisc is only valid on Sub-CPU.
+func SubPCMLoadDisc(lba uint32, pcmDestAddr, length uint16) error {
+	_, _, _ = lba, pcmDestAddr, length
+	return ErrSubCPUOnly
+}
+
 // SubASICStart is only valid on Sub-CPU.
 func SubASICStart(params ASICParams) error {
 	_ = params
@@ -618,6 +1140,24 @@ func SubASICBusy() bool { return false }
 
 // SubASICWait is only valid on Sub-CPU.
 func SubASICWait() error { return ErrSubCPUOnly }
+
+// DualSubSignalReady is only valid on Sub-CPU.
+func DualSubSignalReady(st DualStatus) { _ = st }
+
+// DualSubWaitCommand is only valid on Sub-CPU.
+func DualSubWaitCommand(lastSeq uint8) (uint8, DualCommand) {
+	_ = lastSeq
+	return 0, DualCommand{}
+}
+
+// DualSubSignalDone is only valid on Sub-CPU.
+func DualSubSignalDone(seq uint8, st DualStatus) { _, _ = seq, st }
+
+// DualSubWait2M is only valid on Sub-CPU.
+func DualSubWait2M() error { return ErrSubCPUOnly }
+
+// DualSubINT2Count is only valid on Sub-CPU.
+func DualSubINT2Count() uint32 { return 0 }
 
 const (
 	biosUIModeReady   uint8  = 0xB0

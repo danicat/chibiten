@@ -372,3 +372,1000 @@ func TestBuildCleanRoomSegaCDBIOSWithUI(t *testing.T) {
 		t.Fatal("BIOS must not contain copyrighted Sega license string")
 	}
 }
+
+func TestCleanRoomSegaCDBIOSIntro1MCommands(t *testing.T) {
+	bios, err := BuildCleanRoomSegaCDBIOS()
+	if err != nil {
+		t.Fatalf("BuildCleanRoomSegaCDBIOS() failed: %v", err)
+	}
+	subCode := bios[scdBIOSMainSubImageOff+MDBootPC : scdBIOSMainSubImageOff+scdBIOSSubSectorBuf]
+
+	// 1. Preserve all existing $B1..$B7 commands alongside new $B8..$BA 1M/1M intro commands.
+	for _, cmd := range []byte{
+		scdBIOSUICmdPlay,
+		scdBIOSUICmdStop,
+		scdBIOSUICmdPause,
+		scdBIOSUICmdBoot,
+		scdBIOSUICmdBURAMDir,
+		scdBIOSUICmdBURAMDel,
+		scdBIOSUICmdBURAMFmt,
+		scdBIOSUICmdIntro1MStart,
+		scdBIOSUICmdIntro1MStep,
+		scdBIOSUICmdIntro1MEnd,
+	} {
+		// CMPI.B #cmd, D7 => 0x0C07 0x00<cmd>
+		pat := []byte{0x0C, 0x07, 0x00, cmd}
+		if !bytes.Contains(subCode, pat) {
+			t.Errorf("Sub-CPU BIOS UI loop missing dispatch for command 0x%02X", cmd)
+		}
+	}
+
+	// 2. Verify async $B9 busy flag ($BB) write to SubFlag ($00FF800F).
+	busyWrite := []byte{0x13, 0xFC, 0x00, scdBIOSUIIntroBusy, 0x00, 0xFF, 0x80, 0x0F}
+	if !bytes.Contains(subCode, busyWrite) {
+		t.Error("Sub-CPU BIOS missing async $B9 busy status write ($BB -> $00FF800F)")
+	}
+
+	// 3. Verify 1M/1M Word RAM mode entry (0x04 -> $00FF8003), RET bank flip (BCHG #0, $00FF8003),
+	//    and clean 2M restore (0x01 -> $00FF8003).
+	enter1M := []byte{0x13, 0xFC, 0x00, 0x04, 0x00, 0xFF, 0x80, 0x03}
+	if !bytes.Contains(subCode, enter1M) {
+		t.Error("Sub-CPU BIOS missing 1M/1M mode entry write (0x04 -> $00FF8003)")
+	}
+	flipRET := []byte{0x08, 0x79, 0x00, 0x00, 0x00, 0xFF, 0x80, 0x03}
+	if !bytes.Contains(subCode, flipRET) {
+		t.Error("Sub-CPU BIOS missing 1M/1M RET bank flip (BCHG #0, $00FF8003)")
+	}
+	restore2M := []byte{0x13, 0xFC, 0x00, 0x01, 0x00, 0xFF, 0x80, 0x03}
+	if !bytes.Contains(subCode, restore2M) {
+		t.Error("Sub-CPU BIOS missing 2M restore write (0x01 -> $00FF8003)")
+	}
+
+	// 4. Verify Sub-CPU 1M Word RAM ($000C0000) and PRG-RAM master/LUT addresses are referenced.
+	for _, tc := range []struct {
+		name string
+		addr uint32
+	}{
+		{"SubWordRAM1MBase", scdSubWordRAM1MBase},
+		{"IntroMaster", scdBIOSIntroMaster},
+		{"IntroLUTCyan", scdBIOSIntroLUTCyan},
+		{"IntroLUTRose", scdBIOSIntroLUTRose},
+		{"IntroLUTSoft", scdBIOSIntroLUTSoft},
+		{"IntroLUTAurCool", scdBIOSIntroLUTAurCool},
+		{"IntroLUTAurPeak", scdBIOSIntroLUTAurPeak},
+		{"IntroLUTAurWarm", scdBIOSIntroLUTAurWarm},
+		{"IntroLUTLxToDx", scdBIOSIntroLUTLxToDx},
+	} {
+		var buf [4]byte
+		binary.BigEndian.PutUint32(buf[:], tc.addr)
+		if !bytes.Contains(subCode, buf[:]) {
+			t.Errorf("Sub-CPU BIOS does not reference %s ($%08X)", tc.name, tc.addr)
+		}
+	}
+}
+
+// subIntroM68kSim is a focused big-endian M68000 simulator for verifying the
+// Sub-68K $B8/$B9 1M/1M Word RAM intro routines bit-for-bit against a Go oracle.
+type subIntroM68kSim struct {
+	d  [8]uint32
+	a  [8]uint32
+	pc uint32
+	// CCR flags
+	n, z, v, c bool
+
+	prgRAM  [512 * 1024]byte // $000000..$07FFFF
+	bank0   [128 * 1024]byte // 1M Word RAM Bank 0
+	bank1   [128 * 1024]byte // 1M Word RAM Bank 1
+	memMode uint8            // $FF8003 (bit2=MODE, bit0=RET: 0->Sub=Bank1, 1->Sub=Bank0)
+	comcmd  [8]uint16        // $FF8010..$FF801F
+	insns   int
+	cycles  int
+}
+
+func (s *subIntroM68kSim) subBank() []byte {
+	if (s.memMode & 1) == 0 {
+		return s.bank1[:]
+	}
+	return s.bank0[:]
+}
+
+func (s *subIntroM68kSim) read8(t *testing.T, addr uint32) uint8 {
+	addr &= 0xFFFFFF
+	switch {
+	case addr < uint32(len(s.prgRAM)):
+		return s.prgRAM[addr]
+	case addr >= scdSubWordRAM1MBase && addr < scdSubWordRAM1MBase+uint32(len(s.bank0)):
+		return s.subBank()[addr-scdSubWordRAM1MBase]
+	case addr == scdSubMemModeByte:
+		return s.memMode
+	case addr >= scdSubCOMCMD0 && addr < scdSubCOMCMD0+16:
+		off := addr - scdSubCOMCMD0
+		w := s.comcmd[off>>1]
+		if (off & 1) == 0 {
+			return uint8(w >> 8)
+		}
+		return uint8(w)
+	default:
+		t.Fatalf("sim read8 out of bounds: $%06X at PC=$%06X", addr, s.pc)
+		return 0
+	}
+}
+
+func (s *subIntroM68kSim) write8(t *testing.T, addr uint32, v uint8) {
+	addr &= 0xFFFFFF
+	switch {
+	case addr < uint32(len(s.prgRAM)):
+		s.prgRAM[addr] = v
+	case addr >= scdSubWordRAM1MBase && addr < scdSubWordRAM1MBase+uint32(len(s.bank0)):
+		s.subBank()[addr-scdSubWordRAM1MBase] = v
+	case addr == scdSubMemModeByte:
+		s.memMode = v
+	default:
+		t.Fatalf("sim write8 out of bounds: $%06X=$%02X at PC=$%06X", addr, v, s.pc)
+	}
+}
+
+func (s *subIntroM68kSim) read16(t *testing.T, addr uint32) uint16 {
+	return uint16(s.read8(t, addr))<<8 | uint16(s.read8(t, addr+1))
+}
+
+func (s *subIntroM68kSim) write16(t *testing.T, addr uint32, v uint16) {
+	s.write8(t, addr, uint8(v>>8))
+	s.write8(t, addr+1, uint8(v))
+}
+
+func (s *subIntroM68kSim) read32(t *testing.T, addr uint32) uint32 {
+	return uint32(s.read16(t, addr))<<16 | uint32(s.read16(t, addr+2))
+}
+
+func (s *subIntroM68kSim) write32(t *testing.T, addr uint32, v uint32) {
+	s.write16(t, addr, uint16(v>>16))
+	s.write16(t, addr+2, uint16(v))
+}
+
+func (s *subIntroM68kSim) fetch16(t *testing.T) uint16 {
+	w := s.read16(t, s.pc)
+	s.pc += 2
+	return w
+}
+
+func (s *subIntroM68kSim) fetch32(t *testing.T) uint32 {
+	v := s.read32(t, s.pc)
+	s.pc += 4
+	return v
+}
+
+func (s *subIntroM68kSim) setNZ(v uint32, sz int) {
+	switch sz {
+	case 1:
+		s.n = (v & 0x80) != 0
+		s.z = (v & 0xFF) == 0
+	case 2:
+		s.n = (v & 0x8000) != 0
+		s.z = (v & 0xFFFF) == 0
+	case 4:
+		s.n = (v & 0x80000000) != 0
+		s.z = v == 0
+	}
+	s.v, s.c = false, false
+}
+
+func (s *subIntroM68kSim) setSubFlags(dst, src uint32, sz int) uint32 {
+	var mask, sign uint32
+	switch sz {
+	case 1:
+		mask, sign = 0xFF, 0x80
+	case 2:
+		mask, sign = 0xFFFF, 0x8000
+	case 4:
+		mask, sign = 0xFFFFFFFF, 0x80000000
+	}
+	d := dst & mask
+	sr := src & mask
+	res := (d - sr) & mask
+	s.n = (res & sign) != 0
+	s.z = res == 0
+	s.c = sr > d
+	s.v = ((d ^ sr) & (d ^ res) & sign) != 0
+	return res
+}
+
+func (s *subIntroM68kSim) setAddFlags(dst, src uint32, sz int) uint32 {
+	var mask, sign uint32
+	switch sz {
+	case 1:
+		mask, sign = 0xFF, 0x80
+	case 2:
+		mask, sign = 0xFFFF, 0x8000
+	case 4:
+		mask, sign = 0xFFFFFFFF, 0x80000000
+	}
+	d := dst & mask
+	sr := src & mask
+	sum := uint64(d) + uint64(sr)
+	res := uint32(sum) & mask
+	s.n = (res & sign) != 0
+	s.z = res == 0
+	s.c = sum > uint64(mask)
+	s.v = ((^(d ^ sr)) & (d ^ res) & sign) != 0
+	return res
+}
+
+func (s *subIntroM68kSim) condTrue(cc uint16) bool {
+	switch cc {
+	case 0x0:
+		return true
+	case 0x1:
+		return false
+	case 0x2:
+		return !s.c && !s.z // HI
+	case 0x3:
+		return s.c || s.z // LS
+	case 0x4:
+		return !s.c // CC/HS
+	case 0x5:
+		return s.c // CS/LO
+	case 0x6:
+		return !s.z // NE
+	case 0x7:
+		return s.z // EQ
+	case 0xA:
+		return !s.n // PL
+	case 0xB:
+		return s.n // MI
+	case 0xC:
+		return s.n == s.v // GE
+	case 0xD:
+		return s.n != s.v // LT
+	case 0xE:
+		return !s.z && (s.n == s.v) // GT
+	case 0xF:
+		return s.z || (s.n != s.v) // LE
+	default:
+		panic("unsupported cc")
+	}
+}
+
+func (s *subIntroM68kSim) readEA(t *testing.T, mode, reg uint16, sz int) (uint32, uint32, bool) {
+	// Returns (value, addrIfMem, isMem)
+	switch mode {
+	case 0: // Dn
+		return s.d[reg], 0, false
+	case 1: // An
+		return s.a[reg], 0, false
+	case 2: // (An)
+		addr := s.a[reg]
+		return s.readSized(t, addr, sz), addr, true
+	case 3: // (An)+
+		addr := s.a[reg]
+		v := s.readSized(t, addr, sz)
+		inc := uint32(sz)
+		if reg == 7 && inc == 1 {
+			inc = 2
+		}
+		s.a[reg] += inc
+		return v, addr, true
+	case 4: // -(An)
+		dec := uint32(sz)
+		if reg == 7 && dec == 1 {
+			dec = 2
+		}
+		s.a[reg] -= dec
+		addr := s.a[reg]
+		return s.readSized(t, addr, sz), addr, true
+	case 5: // d16(An)
+		disp := int32(int16(s.fetch16(t)))
+		addr := uint32(int32(s.a[reg]) + disp)
+		return s.readSized(t, addr, sz), addr, true
+	case 6: // d8(An, Xn)
+		ext := s.fetch16(t)
+		disp := int32(int8(ext & 0xFF))
+		xreg := (ext >> 12) & 7
+		var idx int32
+		if (ext & 0x8000) != 0 {
+			idx = int32(s.a[xreg])
+		} else {
+			idx = int32(s.d[xreg])
+		}
+		if (ext & 0x0800) == 0 {
+			idx = int32(int16(idx))
+		}
+		addr := uint32(int32(s.a[reg]) + idx + disp)
+		return s.readSized(t, addr, sz), addr, true
+	case 7:
+		switch reg {
+		case 1: // abs.L
+			addr := s.fetch32(t)
+			return s.readSized(t, addr, sz), addr, true
+		case 4: // #imm
+			if sz == 4 {
+				return s.fetch32(t), 0, false
+			}
+			v := uint32(s.fetch16(t))
+			if sz == 1 {
+				v &= 0xFF
+			}
+			return v, 0, false
+		}
+	}
+	t.Fatalf("sim unsupported readEA mode=%d reg=%d sz=%d at PC=$%06X", mode, reg, sz, s.pc)
+	return 0, 0, false
+}
+
+func (s *subIntroM68kSim) resolveAddr(t *testing.T, mode, reg uint16, sz int) uint32 {
+	switch mode {
+	case 2:
+		return s.a[reg]
+	case 3:
+		addr := s.a[reg]
+		inc := uint32(sz)
+		if reg == 7 && inc == 1 {
+			inc = 2
+		}
+		s.a[reg] += inc
+		return addr
+	case 4:
+		dec := uint32(sz)
+		if reg == 7 && dec == 1 {
+			dec = 2
+		}
+		s.a[reg] -= dec
+		return s.a[reg]
+	case 5:
+		disp := int32(int16(s.fetch16(t)))
+		return uint32(int32(s.a[reg]) + disp)
+	case 6:
+		ext := s.fetch16(t)
+		disp := int32(int8(ext & 0xFF))
+		xreg := (ext >> 12) & 7
+		var idx int32
+		if (ext & 0x8000) != 0 {
+			idx = int32(s.a[xreg])
+		} else {
+			idx = int32(s.d[xreg])
+		}
+		if (ext & 0x0800) == 0 {
+			idx = int32(int16(idx))
+		}
+		return uint32(int32(s.a[reg]) + idx + disp)
+	case 7:
+		if reg == 1 {
+			return s.fetch32(t)
+		}
+	}
+	t.Fatalf("sim unsupported resolveAddr mode=%d reg=%d at PC=$%06X", mode, reg, s.pc)
+	return 0
+}
+
+func (s *subIntroM68kSim) readSized(t *testing.T, addr uint32, sz int) uint32 {
+	switch sz {
+	case 1:
+		return uint32(s.read8(t, addr))
+	case 2:
+		return uint32(s.read16(t, addr))
+	case 4:
+		return s.read32(t, addr)
+	}
+	t.Fatalf("bad read size %d", sz)
+	return 0
+}
+
+func (s *subIntroM68kSim) writeSized(t *testing.T, addr uint32, v uint32, sz int) {
+	switch sz {
+	case 1:
+		s.write8(t, addr, uint8(v))
+	case 2:
+		s.write16(t, addr, uint16(v))
+	case 4:
+		s.write32(t, addr, v)
+	}
+}
+
+func (s *subIntroM68kSim) writeD(reg uint16, v uint32, sz int) {
+	switch sz {
+	case 1:
+		s.d[reg] = (s.d[reg] & 0xFFFFFF00) | (v & 0xFF)
+	case 2:
+		s.d[reg] = (s.d[reg] & 0xFFFF0000) | (v & 0xFFFF)
+	case 4:
+		s.d[reg] = v
+	}
+}
+
+func (s *subIntroM68kSim) callSub(t *testing.T, entry uint32, maxInsns int) int {
+	const sentinelPC = uint32(0x00DEAD00)
+	s.a[7] -= 4
+	s.write32(t, s.a[7], sentinelPC)
+	s.pc = entry
+	start := s.insns
+	startCyc := s.cycles
+	for s.pc != sentinelPC {
+		if s.insns-start > maxInsns {
+			t.Fatalf("sim exceeded %d instructions at PC=$%06X", maxInsns, s.pc)
+		}
+		opPC := s.pc
+		op := s.fetch16(t)
+		s.insns++
+		top := op >> 12
+
+		switch {
+		case op == 0x4E71: // NOP
+			s.cycles += 4
+		case op == 0x4E75: // RTS
+			s.cycles += 16
+			s.pc = s.read32(t, s.a[7])
+			s.a[7] += 4
+		case top == 0x1 || top == 0x2 || top == 0x3: // MOVE / MOVEA
+			sz := 1
+			if top == 0x3 {
+				sz = 2
+			} else if top == 0x2 {
+				sz = 4
+			}
+			srcMode, srcReg := (op>>3)&7, op&7
+			dstMode, dstReg := (op>>6)&7, (op>>9)&7
+			s.cycles += 4 + m68kEACycles(srcMode, srcReg, sz) + m68kEACycles(dstMode, dstReg, sz)
+			val, _, _ := s.readEA(t, srcMode, srcReg, sz)
+			if dstMode == 1 { // MOVEA
+				if sz == 2 {
+					s.a[dstReg] = uint32(int32(int16(val)))
+				} else {
+					s.a[dstReg] = val
+				}
+			} else {
+				if dstMode == 0 {
+					s.writeD(dstReg, val, sz)
+				} else {
+					addr := s.resolveAddr(t, dstMode, dstReg, sz)
+					s.writeSized(t, addr, val, sz)
+				}
+				s.setNZ(val, sz)
+			}
+		case top == 0x7 && (op&0x0100) == 0: // MOVEQ
+			s.cycles += 4
+			reg := (op >> 9) & 7
+			val := uint32(int32(int8(op & 0xFF)))
+			s.d[reg] = val
+			s.setNZ(val, 4)
+		case top == 0x6: // Bcc / BRA / BSR
+			cc := (op >> 8) & 0xF
+			disp := int32(int8(op & 0xFF))
+			base := s.pc
+			isWord := disp == 0
+			if isWord {
+				disp = int32(int16(s.fetch16(t)))
+			}
+			if cc == 0x1 { // BSR
+				s.cycles += 18
+				s.a[7] -= 4
+				s.write32(t, s.a[7], s.pc)
+				s.pc = uint32(int32(base) + disp)
+			} else if s.condTrue(cc) {
+				s.cycles += 10
+				s.pc = uint32(int32(base) + disp)
+			} else if isWord {
+				s.cycles += 12
+			} else {
+				s.cycles += 8
+			}
+		case (op & 0xF0F8) == 0x50C8: // DBcc
+			cc := (op >> 8) & 0xF
+			reg := op & 7
+			base := s.pc
+			disp := int32(int16(s.fetch16(t)))
+			if !s.condTrue(cc) {
+				cnt := uint16(s.d[reg]) - 1
+				s.writeD(reg, uint32(cnt), 2)
+				if cnt != 0xFFFF {
+					s.cycles += 10
+					s.pc = uint32(int32(base) + disp)
+				} else {
+					s.cycles += 14
+				}
+			} else {
+				s.cycles += 12
+			}
+		case (op&0xF000) == 0x5000 && ((op>>6)&3) != 3: // ADDQ / SUBQ
+			isSub := (op & 0x0100) != 0
+			imm := uint32((op >> 9) & 7)
+			if imm == 0 {
+				imm = 8
+			}
+			sz := 1 << ((op >> 6) & 3)
+			mode, reg := (op>>3)&7, op&7
+			if mode == 1 { // An
+				s.cycles += 8
+				if isSub {
+					s.a[reg] -= imm
+				} else {
+					s.a[reg] += imm
+				}
+			} else if mode == 0 {
+				if sz == 4 {
+					s.cycles += 8
+				} else {
+					s.cycles += 4
+				}
+				var res uint32
+				if isSub {
+					res = s.setSubFlags(s.d[reg], imm, sz)
+				} else {
+					res = s.setAddFlags(s.d[reg], imm, sz)
+				}
+				s.writeD(reg, res, sz)
+			} else {
+				s.cycles += 8 + m68kEACycles(mode, reg, sz)
+				addr := s.resolveAddr(t, mode, reg, sz)
+				cur := s.readSized(t, addr, sz)
+				var res uint32
+				if isSub {
+					res = s.setSubFlags(cur, imm, sz)
+				} else {
+					res = s.setAddFlags(cur, imm, sz)
+				}
+				s.writeSized(t, addr, res, sz)
+			}
+		case top == 0x0 && ((op&0xFF00) == 0x0200 || (op&0xFF00) == 0x0400 || (op&0xFF00) == 0x0600 || (op&0xFF00) == 0x0C00):
+			// ANDI / SUBI / ADDI / CMPI
+			sz := 1 << ((op >> 6) & 3)
+			var imm uint32
+			if sz == 4 {
+				imm = s.fetch32(t)
+				s.cycles += 16
+			} else {
+				imm = uint32(s.fetch16(t))
+				s.cycles += 8
+				if sz == 1 {
+					imm &= 0xFF
+				}
+			}
+			mode, reg := (op>>3)&7, op&7
+			var cur, addr uint32
+			if mode == 0 {
+				cur = s.d[reg]
+			} else {
+				s.cycles += 4 + m68kEACycles(mode, reg, sz)
+				addr = s.resolveAddr(t, mode, reg, sz)
+				cur = s.readSized(t, addr, sz)
+			}
+			var res uint32
+			writeBack := true
+			switch op & 0xFF00 {
+			case 0x0200: // ANDI
+				res = cur & imm
+				s.setNZ(res, sz)
+			case 0x0400: // SUBI
+				res = s.setSubFlags(cur, imm, sz)
+			case 0x0600: // ADDI
+				res = s.setAddFlags(cur, imm, sz)
+			case 0x0C00: // CMPI
+				_ = s.setSubFlags(cur, imm, sz)
+				writeBack = false
+			}
+			if writeBack {
+				if mode == 0 {
+					s.writeD(reg, res, sz)
+				} else {
+					s.writeSized(t, addr, res, sz)
+				}
+			}
+		case (op & 0xFFC0) == 0x0800: // BTST #imm, ea
+			bit := s.fetch16(t) & 0x1F
+			mode, reg := (op>>3)&7, op&7
+			if mode == 0 {
+				s.cycles += 10
+				s.z = (s.d[reg] & (1 << (bit & 31))) == 0
+			} else {
+				s.cycles += 8 + m68kEACycles(mode, reg, 1)
+				v, _, _ := s.readEA(t, mode, reg, 1)
+				s.z = (v & (1 << (bit & 7))) == 0
+			}
+		case (op & 0xFFC0) == 0x0840: // BCHG #imm, ea
+			bit := s.fetch16(t) & 0x1F
+			mode, reg := (op>>3)&7, op&7
+			if mode == 0 {
+				s.cycles += 12
+				m := uint32(1) << (bit & 31)
+				s.z = (s.d[reg] & m) == 0
+				s.d[reg] ^= m
+			} else {
+				s.cycles += 12 + m68kEACycles(mode, reg, 1)
+				addr := s.resolveAddr(t, mode, reg, 1)
+				v := s.read8(t, addr)
+				m := uint8(1) << (bit & 7)
+				s.z = (v & m) == 0
+				s.write8(t, addr, v^m)
+			}
+		case (op & 0xFB80) == 0x4880: // MOVEM.L
+			toReg := (op & 0x0400) != 0
+			mask := s.fetch16(t)
+			mode, reg := (op>>3)&7, op&7
+			s.cycles += 12
+			if !toReg && mode == 4 { // predec -(SP)
+				for i := 0; i < 16; i++ {
+					if (mask & (1 << uint(i))) != 0 {
+						s.cycles += 8
+						r := 15 - i
+						var v uint32
+						if r < 8 {
+							v = s.d[r]
+						} else {
+							v = s.a[r-8]
+						}
+						s.a[reg] -= 4
+						s.write32(t, s.a[reg], v)
+					}
+				}
+			} else if toReg && mode == 3 { // postinc (SP)+
+				for r := 0; r < 16; r++ {
+					if (mask & (1 << uint(r))) != 0 {
+						s.cycles += 8
+						v := s.read32(t, s.a[reg])
+						s.a[reg] += 4
+						if r < 8 {
+							s.d[r] = v
+						} else {
+							s.a[r-8] = v
+						}
+					}
+				}
+			} else {
+				t.Fatalf("sim unsupported MOVEM op=$%04X at PC=$%06X", op, opPC)
+			}
+		case (op & 0xFF00) == 0x4200: // CLR
+			sz := 1 << ((op >> 6) & 3)
+			mode, reg := (op>>3)&7, op&7
+			if mode == 0 {
+				s.cycles += 4
+				s.writeD(reg, 0, sz)
+			} else {
+				s.cycles += 8 + m68kEACycles(mode, reg, sz)
+				addr := s.resolveAddr(t, mode, reg, sz)
+				s.writeSized(t, addr, 0, sz)
+			}
+			s.setNZ(0, sz)
+		case (op & 0xFF00) == 0x4400: // NEG
+			s.cycles += 4
+			sz := 1 << ((op >> 6) & 3)
+			mode, reg := (op>>3)&7, op&7
+			if mode != 0 {
+				t.Fatalf("sim unsupported NEG ea at PC=$%06X", opPC)
+			}
+			res := s.setSubFlags(0, s.d[reg], sz)
+			s.writeD(reg, res, sz)
+		case (op & 0xFF00) == 0x4A00: // TST
+			sz := 1 << ((op >> 6) & 3)
+			mode, reg := (op>>3)&7, op&7
+			s.cycles += 4 + m68kEACycles(mode, reg, sz)
+			v, _, _ := s.readEA(t, mode, reg, sz)
+			s.setNZ(v, sz)
+		case top == 0xD || top == 0x9: // ADD / ADDA / SUB / SUBA
+			isSub := top == 0x9
+			reg := (op >> 9) & 7
+			opmode := (op >> 6) & 7
+			srcMode, srcReg := (op>>3)&7, op&7
+			if opmode == 3 || opmode == 7 { // ADDA / SUBA
+				sz := 2
+				if opmode == 7 {
+					sz = 4
+				}
+				s.cycles += 8 + m68kEACycles(srcMode, srcReg, sz)
+				v, _, _ := s.readEA(t, srcMode, srcReg, sz)
+				if sz == 2 {
+					v = uint32(int32(int16(v)))
+				}
+				if isSub {
+					s.a[reg] -= v
+				} else {
+					s.a[reg] += v
+				}
+			} else {
+				sz := 1 << (opmode & 3)
+				s.cycles += 4 + m68kEACycles(srcMode, srcReg, sz)
+				if sz == 4 && srcMode <= 1 {
+					s.cycles += 4
+				}
+				if (opmode & 4) == 0 { // <ea> op Dn -> Dn
+					v, _, _ := s.readEA(t, srcMode, srcReg, sz)
+					var res uint32
+					if isSub {
+						res = s.setSubFlags(s.d[reg], v, sz)
+					} else {
+						res = s.setAddFlags(s.d[reg], v, sz)
+					}
+					s.writeD(reg, res, sz)
+				} else { // Dn op <ea> -> <ea>
+					s.cycles += 4
+					addr := s.resolveAddr(t, srcMode, srcReg, sz)
+					cur := s.readSized(t, addr, sz)
+					var res uint32
+					if isSub {
+						res = s.setSubFlags(cur, s.d[reg], sz)
+					} else {
+						res = s.setAddFlags(cur, s.d[reg], sz)
+					}
+					s.writeSized(t, addr, res, sz)
+				}
+			}
+		case top == 0xB && (op&0x0100) == 0: // CMP
+			reg := (op >> 9) & 7
+			sz := 1 << ((op >> 6) & 3)
+			srcMode, srcReg := (op>>3)&7, op&7
+			s.cycles += 4 + m68kEACycles(srcMode, srcReg, sz)
+			v, _, _ := s.readEA(t, srcMode, srcReg, sz)
+			_ = s.setSubFlags(s.d[reg], v, sz)
+		case top == 0xC && ((op>>6)&7) == 3: // MULU.W <ea>, Dn
+			reg := (op >> 9) & 7
+			srcMode, srcReg := (op>>3)&7, op&7
+			s.cycles += 54 + m68kEACycles(srcMode, srcReg, 2)
+			v, _, _ := s.readEA(t, srcMode, srcReg, 2)
+			res := (s.d[reg] & 0xFFFF) * (v & 0xFFFF)
+			s.d[reg] = res
+			s.setNZ(res, 4)
+		case top == 0xE && ((op>>6)&3) != 3: // ASL / ASR / LSL / LSR immediate on Dn
+			cnt := uint((op >> 9) & 7)
+			if cnt == 0 {
+				cnt = 8
+			}
+			s.cycles += 6 + 2*int(cnt)
+			isLeft := (op & 0x0100) != 0
+			sz := 1 << ((op >> 6) & 3)
+			kind := (op >> 3) & 3 // 0=AS, 1=LS
+			reg := op & 7
+			var res uint32
+			switch sz {
+			case 2:
+				v := uint16(s.d[reg])
+				if isLeft {
+					res = uint32(v << cnt)
+				} else if kind == 0 {
+					res = uint32(uint16(int16(v) >> cnt))
+				} else {
+					res = uint32(v >> cnt)
+				}
+			default:
+				t.Fatalf("sim unsupported shift size %d op=$%04X at PC=$%06X", sz, op, opPC)
+			}
+			s.writeD(reg, res, sz)
+			s.setNZ(res, sz)
+		default:
+			t.Fatalf("sim unimplemented opcode $%04X at PC=$%06X", op, opPC)
+		}
+	}
+	return s.cycles - startCyc
+}
+
+func m68kEACycles(mode, reg uint16, sz int) int {
+	longAdd := 0
+	if sz == 4 {
+		longAdd = 4
+	}
+	switch mode {
+	case 0, 1:
+		return 0
+	case 2, 3:
+		return 4 + longAdd
+	case 4:
+		return 6 + longAdd
+	case 5:
+		return 8 + longAdd
+	case 6:
+		return 10 + longAdd
+	case 7:
+		switch reg {
+		case 1:
+			return 12 + longAdd
+		case 4:
+			return 4 + longAdd
+		}
+	}
+	return 4
+}
+
+func TestSubBIOSIntro1MSimulation(t *testing.T) {
+	b := newSubBIOSBuilder()
+	b.emitBootAndUILoop()
+	b.emitISRsAndCDHelpers()
+	b.emitSystemCalls()
+	b.emitCDBIOS()
+	b.emitBURAM()
+	b.emitIntro1MHelpers()
+	subImg, err := b.assemble()
+	if err != nil {
+		t.Fatalf("assemble Sub BIOS: %v", err)
+	}
+	startOff, err := b.e.LabelOffset(b.lblIntro1MStart)
+	if err != nil {
+		t.Fatalf("lblIntro1MStart: %v", err)
+	}
+	stepOff, err := b.e.LabelOffset(b.lblIntro1MStep)
+	if err != nil {
+		t.Fatalf("lblIntro1MStep: %v", err)
+	}
+	startAddr := MDBootPC + uint32(startOff)
+	stepAddr := MDBootPC + uint32(stepOff)
+
+	sim := &subIntroM68kSim{}
+	copy(sim.prgRAM[:], subImg)
+	sim.a[7] = scdBIOSSubInitialSSP
+
+	const (
+		strideW   = 198
+		visOffW   = 16
+		activeW   = 155
+		backdropW = uint16(0x0200)
+	)
+
+	// 1. $B8 Phase 0: switch to 1M/1M mode (MODE=1, PM=00, RET=0).
+	sim.comcmd[1] = 0
+	sim.callSub(t, startAddr, 50000)
+	if sim.memMode != 0x04 {
+		t.Fatalf("after $B8 phase 0: memMode = 0x%02X, want 0x04 (MODE=1, RET=0)", sim.memMode)
+	}
+
+	// 2. Populate Main-owned Bank 0 with a realistic 64x155 tagged master pattern:
+	//    aurora pixels (bit 15), emblem pixels (bit 14), and dark ink (untagged).
+	//    Emblem pixels sit inside the exact cat (60..99), CHIBITEN (18..141), accent (24..135) logical boxes.
+	var dx2lxInit [activeW]int
+	{
+		di := 0
+		for lx := 0; lx < 160; lx++ {
+			if (lx & 31) == 25 {
+				continue
+			}
+			dx2lxInit[di] = lx
+			di++
+		}
+	}
+	var master [64 * activeW]uint16
+	for r := 0; r < 64; r++ {
+		y := r * 2
+		for dx := 0; dx < activeW; dx++ {
+			lx := dx2lxInit[dx]
+			rgb := uint16(((r&7)<<9)|(((dx>>2)&7)<<5)|(((r+dx)&7)<<1)) & 0x0EEE
+			var tag uint16
+			switch {
+			case (y >= 10 && y < 54 && lx >= 60 && lx < 100) ||
+				(y >= 64 && y < 96 && lx >= 18 && lx < 142) ||
+				(y >= 102 && y < 106 && lx >= 24 && lx < 136):
+				if (dx & 7) == 0 {
+					tag = 0x0000 // non-sweepable dark ink outline/shadow
+				} else {
+					tag = 0x8000 // bit 15: sweepable emblem
+				}
+			default:
+				tag = 0x4000 // bit 14: shimmerable aurora
+			}
+			w := rgb | tag
+			master[r*activeW+dx] = w
+			off := (r*activeW + dx) * 2
+			binary.BigEndian.PutUint16(sim.bank0[off:off+2], w)
+		}
+	}
+
+	// 3. $B8 Phase 1: cache master, build LUTs, fill BOTH 1M banks cleanly.
+	sim.comcmd[1] = 1
+	sim.comcmd[2] = strideW
+	sim.comcmd[3] = visOffW
+	sim.comcmd[4] = backdropW
+	sim.comcmd[5] = activeW
+	initCyc := sim.callSub(t, startAddr, 2000000)
+	t.Logf("Sub-68K $B8 phase 1: %d cycles (%.2f ms at 12.5 MHz one-time init)", initCyc, float64(initCyc)/12500.0)
+	if sim.memMode != 0x04 {
+		t.Fatalf("after $B8 phase 1: memMode = 0x%02X, want 0x04 (Bank 0 -> Main)", sim.memMode)
+	}
+
+	// Reference oracle helpers matching exact Sub-68K math.
+	boost := func(base uint16, dr, dg, db int) uint16 {
+		r := int((base>>1)&7) + dr
+		g := int((base>>5)&7) + dg
+		bl := int((base>>9)&7) + db
+		if r > 7 {
+			r = 7
+		}
+		if g > 7 {
+			g = 7
+		}
+		if bl > 7 {
+			bl = 7
+		}
+		return uint16((bl << 9) | (g << 5) | (r << 1))
+	}
+	var dx2lx [activeW]int
+	{
+		di := 0
+		for lx := 0; lx < 160; lx++ {
+			if (lx & 31) == 25 {
+				continue
+			}
+			dx2lx[di] = lx << 1
+			di++
+		}
+	}
+	verifyBank := func(bank []byte, frame int, hasSweep bool) {
+		t.Helper()
+		waveY := (frame >> 1) & 127
+		sweepPos := ((frame & 127) << 2) - 40
+		for y := 0; y < 128; y++ {
+			rowOff := y * strideW * 2
+			for x := 0; x < visOffW; x++ {
+				if got := binary.BigEndian.Uint16(bank[rowOff+x*2:]); got != backdropW {
+					t.Fatalf("frame %d y=%d lead x=%d: got 0x%04X, want 0x%04X", frame, y, x, got, backdropW)
+				}
+			}
+			for x := visOffW + activeW; x < strideW; x++ {
+				if got := binary.BigEndian.Uint16(bank[rowOff+x*2:]); got != backdropW {
+					t.Fatalf("frame %d y=%d trail x=%d: got 0x%04X, want 0x%04X", frame, y, x, got, backdropW)
+				}
+			}
+			rel := (y - waveY) & 127
+			for dx := 0; dx < activeW; dx++ {
+				w := master[(y>>1)*activeW+dx]
+				want := w & 0x0EEE
+				if (w & 0x4000) != 0 {
+					switch {
+					case rel < 12:
+						want = boost(want, 0, 1, 1)
+					case rel < 20:
+						want = boost(want, 1, 1, 1)
+					case rel < 32:
+						want = boost(want, 1, 0, 1)
+					}
+				} else if hasSweep && (w&0x8000) != 0 {
+					diag := dx2lx[dx] + (y &^ 1) - sweepPos
+					ad := diag
+					if ad < 0 {
+						ad = -ad
+					}
+					if ad < 18 {
+						if ad <= 4 {
+							want = 0x0EEE
+						} else if ad <= 11 {
+							if diag < 0 {
+								want = boost(want, 1, 7, 7)
+							} else {
+								want = boost(want, 7, 2, 1)
+							}
+						} else {
+							want = boost(want, 1, 1, 1)
+						}
+					}
+				}
+				got := binary.BigEndian.Uint16(bank[rowOff+(visOffW+dx)*2:])
+				if got != want {
+					t.Fatalf("frame %d y=%d dx=%d: got 0x%04X, want 0x%04X (master=0x%04X waveY=%d sweep=%d)",
+						frame, y, dx, got, want, w, waveY, sweepPos)
+				}
+			}
+		}
+	}
+
+	// Verify BOTH initial banks immediately after $B8 phase 1 (clean base + waveY=0, no sweep yet).
+	verifyBank(sim.bank0[:], 0, false)
+	verifyBank(sim.bank1[:], 0, false)
+
+	// 4. Simulate full 130 consecutive 60 FPS frames (including wrap at 128!) of $B9:
+	//    flip RET, render nextFrame into Sub bank, verify ALL 128x198 words bit-for-bit!
+	maxStepCyc := 0
+	peakFrame := 0
+	totalStepCyc := 0
+	const totalFrames = 130
+	for nextFrame := 1; nextFrame <= totalFrames; nextFrame++ {
+		sim.memMode ^= 1 // mirrors BCHG #0, $FF8003 in $B9 dispatch
+		sim.d[6] = uint32(nextFrame)
+		cyc := sim.callSub(t, stepAddr, 200000)
+		if cyc > maxStepCyc {
+			maxStepCyc = cyc
+			peakFrame = nextFrame
+		}
+		totalStepCyc += cyc
+		verifyBank(sim.subBank(), nextFrame, true)
+	}
+	avgCyc := totalStepCyc / totalFrames
+	// 12.5 MHz Sub-68K 60 FPS budget = 208,333 cycles/frame (16.67 ms).
+	t.Logf("Sub-68K $B9 %d-frame 1M/1M sim (incl. wrap): avg=%d cyc (%.2f ms), peak=%d cyc (%.2f ms @ frame %d) — 100%% bit-exact across 25,344 words/frame!",
+		totalFrames, avgCyc, float64(avgCyc)/12500.0, maxStepCyc, float64(maxStepCyc)/12500.0, peakFrame)
+	if maxStepCyc > 130000 {
+		t.Fatalf("Sub-68K $B9 peak %d cycles (%.2f ms) exceeds 10.4 ms safety target (60 FPS budget = 16.67 ms)", maxStepCyc, float64(maxStepCyc)/12500.0)
+	}
+}

@@ -152,13 +152,14 @@ const (
 // Lock-free 68K<->Z80 mailbox command IDs (slot byte 0).
 const (
 	CmdIdle         uint8 = 0
-	CmdInit         uint8 = 1 // initialize driver from bound CSB1 bank
-	CmdPlayBGM      uint8 = 2 // arg0 = songID
-	CmdStopBGM      uint8 = 3 // silence BGM channels only (preserves active SFX)
-	CmdFadeBGM      uint8 = 4 // arg0 = speed (0 = default divider 2; non-zero = custom Timer A divider)
-	CmdPauseBGM     uint8 = 5 // silence BGM preserving position
-	CmdResumeBGM    uint8 = 6 // restore voices and resume paused BGM
-	CmdSetBGMVolume uint8 = 7 // arg0 = global BGM attenuation (0..127)
-	CmdPlayPCM      uint8 = 8 // arg0 = sampleID, arg1 = rateDiv (Step 3 PCM hook)
-	CmdPlaySFX      uint8 = 9 // arg0 = sfxID
+	CmdInit         uint8 = 1  // initialize driver from bound CSB1 bank
+	CmdPlayBGM      uint8 = 2  // arg0 = songID
+	CmdStopBGM      uint8 = 3  // silence BGM channels only (preserves active SFX)
+	CmdFadeBGM      uint8 = 4  // arg0 = speed (0 = default divider 2; non-zero = custom Timer A divider)
+	CmdPauseBGM     uint8 = 5  // silence BGM preserving position
+	CmdResumeBGM    uint8 = 6  // restore voices and resume paused BGM
+	CmdSetBGMVolume uint8 = 7  // arg0 = global BGM attenuation (0..127)
+	CmdPlayPCM      uint8 = 8  // arg0 = sampleID, arg1 = rateDiv (Step 3 PCM hook)
+	CmdPlaySFX      uint8 = 9  // arg0 = sfxID
+	CmdStopAll      uint8 = 10 // silence both BGM and active SFX channels
 )

@@ -392,14 +392,34 @@ func dmaCopySingleBankRaw(cd uint8, srcAddr uint32, dstByte uint16, wordCount ui
 // pipeline delay when sourcing from Word RAM ($200000..$23FFFF). Hardware DMA from
 // Word RAM writes a latched garbage word to dstByte on cycle 0 and shifts every
 // subsequent word by +1 cycle, so we DMA from srcAddr+2 for wordCount words (when
-// wordCount > 1) and manually write the first word from srcAddr to dstByte afterward.
+// wordCount > 1 and srcAddr+2+wordCount*2 stays strictly within the 128 KB bank)
+// and manually write the first word from srcAddr to dstByte afterward. When the
+// +2 compensation would reach or cross the 128 KB bank boundary ($220000/$240000),
+// the boundary word is written directly via CPU so the VDP DMA counter never wraps.
 func dmaCopySingleBankSCD(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint16) {
 	if srcAddr >= scdWordRAMStart && srcAddr < scdWordRAMEnd {
-		if wordCount > 1 {
+		wordsToBoundary := (dmaBankSize - (srcAddr & dmaBankMask)) >> 1
+		if wordCount > 1 && uint32(wordCount) < wordsToBoundary {
 			dmaCopySingleBankRaw(cd, srcAddr+2, dstByte, wordCount)
+			reg.Write32(VDPControl, VDPCommand(cd&^0x20, dstByte))
+			reg.Write16(VDPData, reg.Read16(srcAddr))
+			return
+		}
+		if wordCount > 1 && wordsToBoundary > 1 {
+			safeWords := uint16(wordsToBoundary - 1)
+			dmaCopySingleBankRaw(cd, srcAddr+2, dstByte, safeWords)
+			reg.Write32(VDPControl, VDPCommand(cd&^0x20, dstByte))
+			reg.Write16(VDPData, reg.Read16(srcAddr))
+			for i := safeWords; i < wordCount; i++ {
+				reg.Write32(VDPControl, VDPCommand(cd&^0x20, dstByte+i*2))
+				reg.Write16(VDPData, reg.Read16(srcAddr+uint32(i)*2))
+			}
+			return
 		}
 		reg.Write32(VDPControl, VDPCommand(cd&^0x20, dstByte))
-		reg.Write16(VDPData, reg.Read16(srcAddr))
+		for i := uint16(0); i < wordCount; i++ {
+			reg.Write16(VDPData, reg.Read16(srcAddr+uint32(i)*2))
+		}
 		return
 	}
 	dmaCopySingleBankRaw(cd, srcAddr, dstByte, wordCount)
@@ -416,6 +436,12 @@ func dmaCopySplitStride(cd uint8, srcAddr uint32, dstByte uint16, wordCount uint
 		chunk := uint32(remaining)
 		if chunk > wordsToBoundary {
 			chunk = wordsToBoundary
+		}
+		// Ensure Word RAM's +2 byte (1 word) DMA compensation never reaches or crosses
+		// the 128 KB bank boundary ($220000/$240000) by holding back the final word of
+		// the bank for a direct 1-word CPU write on the next iteration.
+		if curSrc >= scdWordRAMStart && curSrc < scdWordRAMEnd && chunk == wordsToBoundary && chunk > 1 {
+			chunk--
 		}
 		dmaCopySingleBank(cd, curSrc, curDst, uint16(chunk))
 		curSrc += chunk << 1

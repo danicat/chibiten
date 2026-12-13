@@ -12,11 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build chibiten_md && chibiten_scd
+//go:build chibiten_md && chibiten_scd && !chibiten_scd_sub
 
 package sram
 
-import halmcd "github.com/danicat/chibiten/internal/hal/mcd"
+import (
+	halmcd "github.com/danicat/chibiten/internal/hal/mcd"
+	"github.com/danicat/chibiten/internal/hal/reg"
+)
 
 // Staging offset near the top of 2M Word RAM for _BURAM transfers so they never
 // overwrite the Main-CPU game binary loaded at Word RAM offset 0.
@@ -57,14 +60,29 @@ func Write(offset uint32, src []byte) error {
 	return halmcd.WriteBURAM(uint16(offset), scdBURAMStageOffset, src)
 }
 
-// Clear zeroes all 8192 bytes of Sega CD internal Backup RAM in fixed-size chunks.
+// Clear zeroes all 8192 bytes of Sega CD internal Backup RAM in a single
+// _BURAM write via the 8 KB Word RAM staging window (0 bytes of Main WRAM).
 func Clear() error {
-	var zeroChunk [64]byte
-	chunkLen := uint32(len(zeroChunk))
-	for off := uint32(0); off < halmcd.BackupRAMSize; off += chunkLen {
-		if err := Write(off, zeroChunk[:]); err != nil {
-			return err
-		}
+	if err := halmcd.WaitWordRAMMain(); err != nil {
+		return err
+	}
+	base := halmcd.WordRAM2MAddrMain(scdBURAMStageOffset)
+	for i := uint32(0); i < halmcd.BackupRAMSize; i += 4 {
+		reg.Write32(base+i, 0)
+	}
+	var cmd halmcd.IPCCommand
+	cmd.Cmd = halmcd.CmdBURAMWrite
+	cmd.Args[0] = 0
+	cmd.Args[1] = uint16(halmcd.BackupRAMSize)
+	cmd.Args[2] = uint16(scdBURAMStageOffset >> 16)
+	cmd.Args[3] = uint16(scdBURAMStageOffset & 0xFFFF)
+
+	resp, err := halmcd.SendIPCWithWordRAM(cmd)
+	if err != nil {
+		return err
+	}
+	if resp.Status != halmcd.IPCStatusOK {
+		return halmcd.ErrIPCCommandFailed
 	}
 	return nil
 }

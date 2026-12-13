@@ -18,26 +18,31 @@ import halmcd "github.com/danicat/chibiten/internal/hal/mcd"
 
 // Canonical Gate Array COMM IPC protocol constants.
 const (
-	IPCFlagIdle = halmcd.IPCFlagIdle
-	IPCFlagBusy = halmcd.IPCFlagBusy
-	IPCSeqMin   = halmcd.IPCSeqMin
+	IPCFlagIdle    = halmcd.IPCFlagIdle
+	IPCFlagBusy    = halmcd.IPCFlagBusy
+	IPCSeqMin      = halmcd.IPCSeqMin
+	IPCSeqMax      = halmcd.IPCSeqMax
+	IPCAsyncSeqMin = halmcd.IPCAsyncSeqMin
 
-	CmdPing        = halmcd.CmdPing
-	CmdWordRAMMode = halmcd.CmdWordRAMMode
-	CmdWordRAMSwap = halmcd.CmdWordRAMSwap
-	CmdCDPlay      = halmcd.CmdCDPlay
-	CmdCDStop      = halmcd.CmdCDStop
-	CmdCDPause     = halmcd.CmdCDPause
-	CmdCDFade      = halmcd.CmdCDFade
-	CmdReadSectors = halmcd.CmdReadSectors
-	CmdFindFile    = halmcd.CmdFindFile
-	CmdBURAMRead   = halmcd.CmdBURAMRead
-	CmdBURAMWrite  = halmcd.CmdBURAMWrite
-	CmdPCMUpload   = halmcd.CmdPCMUpload
-	CmdPCMPlay     = halmcd.CmdPCMPlay
-	CmdPCMStop     = halmcd.CmdPCMStop
-	CmdPCMLoadDisc = halmcd.CmdPCMLoadDisc
-	CmdASICRender  = halmcd.CmdASICRender
+	CmdPing             = halmcd.CmdPing
+	CmdWordRAMMode      = halmcd.CmdWordRAMMode
+	CmdWordRAMSwap      = halmcd.CmdWordRAMSwap
+	CmdCDPlay           = halmcd.CmdCDPlay
+	CmdCDStop           = halmcd.CmdCDStop
+	CmdCDPause          = halmcd.CmdCDPause
+	CmdCDFade           = halmcd.CmdCDFade
+	CmdReadSectors      = halmcd.CmdReadSectors
+	CmdFindFile         = halmcd.CmdFindFile
+	CmdStreamPRGStart   = halmcd.CmdStreamPRGStart
+	CmdStreamPRGPoll    = halmcd.CmdStreamPRGPoll
+	CmdCopyPRGToWordRAM = halmcd.CmdCopyPRGToWordRAM
+	CmdBURAMRead        = halmcd.CmdBURAMRead
+	CmdBURAMWrite       = halmcd.CmdBURAMWrite
+	CmdPCMUpload        = halmcd.CmdPCMUpload
+	CmdPCMPlay          = halmcd.CmdPCMPlay
+	CmdPCMStop          = halmcd.CmdPCMStop
+	CmdPCMLoadDisc      = halmcd.CmdPCMLoadDisc
+	CmdASICRender       = halmcd.CmdASICRender
 
 	IPCStatusOK       = halmcd.IPCStatusOK
 	IPCStatusNotFound = halmcd.IPCStatusNotFound
@@ -51,6 +56,14 @@ type (
 	IPCResponse     = halmcd.IPCResponse
 	ISOFileInfo     = halmcd.ISOFileInfo
 	CDSectorRequest = halmcd.CDSectorRequest
+	StreamStatus    = halmcd.StreamStatus
+)
+
+// Background PRG-RAM CD stream status values.
+const (
+	StreamIdle   = halmcd.StreamIdle
+	StreamActive = halmcd.StreamActive
+	StreamDone   = halmcd.StreamDone
 )
 
 // SendIPCCommand executes one lockstep Main->Sub Gate Array COMM command.
@@ -79,6 +92,21 @@ func FindISOFile(name string) (ISOFileInfo, error) { return halmcd.FindISOFile(n
 
 // ReadCDSector reads ISO-9660 sectors into Word RAM and optionally copies bytes into dst.
 func ReadCDSector(req CDSectorRequest, dst []byte) error { return halmcd.ReadCDSector(req, dst) }
+
+// StartStreamPRG starts a non-blocking background CD-ROM stream into Sub-CPU PRG-RAM ($010000..$07FFFF).
+func StartStreamPRG(lba uint32, sectors uint16, prgDestAddr uint32) error {
+	return halmcd.StartStreamPRG(lba, sectors, prgDestAddr)
+}
+
+// PollStreamPRG queries the Sub-CPU background PRG-RAM CD stream status and remaining sectors.
+func PollStreamPRG() (StreamStatus, uint16, error) {
+	return halmcd.PollStreamPRG()
+}
+
+// CopyPRGToWordRAM copies byteLen bytes from Sub-CPU PRG-RAM into 2M Word RAM at wordRAMOff.
+func CopyPRGToWordRAM(prgSrc uint32, wordRAMOff uint32, byteLen uint32) error {
+	return halmcd.CopyPRGToWordRAM(prgSrc, wordRAMOff, byteLen)
+}
 
 // ReadBURAM reads bytes from Sega CD internal 8 KB Backup RAM via Sub-CPU _BURAM.
 func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {

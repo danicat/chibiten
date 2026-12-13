@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package chibiten
 
@@ -893,9 +893,6 @@ func estimateDesktopVBlankOverhead(s *Screen) uint32 {
 	for i := uint8(0); i < s.tileBulkQueueLen; i++ {
 		total += uint32(len(s.tileBulkQueue[i].tileBytes))
 	}
-	for _, e := range desktopOverflowDMAs {
-		total += uint32(e.tileCount) * uint32(md.TileBytes)
-	}
 	total += uint32(len(desktopOverflowTiles)+int(tileQueueLen)) * uint32(md.TileBytes)
 	for _, op := range desktopOverflowVRAMCopies {
 		total += uint32(op.byteCount)
@@ -1001,7 +998,7 @@ func flushScreen(s *Screen) {
 			bytes := uint32(e.tileCount) * uint32(md.TileBytes)
 			if budgetActive && dmaFlushed+bytes > remBudget {
 				vblankSpilled = true
-				if !(overflowConsumed == 0 && bytes > remBudget) {
+				if !(overflowConsumed == 0 && bytes > capBytes) {
 					break
 				}
 			}
@@ -1010,36 +1007,44 @@ func flushScreen(s *Screen) {
 			overflowConsumed++
 		}
 		if overflowConsumed < len(desktopOverflowDMAs) {
-			rem := len(desktopOverflowDMAs) - overflowConsumed
-			copy(desktopOverflowDMAs[:rem], desktopOverflowDMAs[overflowConsumed:])
-			clear(desktopOverflowDMAs[rem:])
-			desktopOverflowDMAs = desktopOverflowDMAs[:rem]
+			if overflowConsumed > 0 {
+				rem := len(desktopOverflowDMAs) - overflowConsumed
+				copy(desktopOverflowDMAs[:rem], desktopOverflowDMAs[overflowConsumed:])
+				clear(desktopOverflowDMAs[rem:])
+				desktopOverflowDMAs = desktopOverflowDMAs[:rem]
+			}
 		} else {
 			clear(desktopOverflowDMAs)
 			desktopOverflowDMAs = desktopOverflowDMAs[:0]
 		}
 		dmaConsumed := uint8(0)
-		for i := uint8(0); i < s.dmaQueueLen; i++ {
-			e := s.dmaQueue[i]
-			bytes := uint32(e.tileCount) * uint32(md.TileBytes)
-			if budgetActive && dmaFlushed+bytes > remBudget {
-				vblankSpilled = true
-				if !(overflowConsumed == 0 && dmaConsumed == 0 && bytes > remBudget) {
-					break
+		if len(desktopOverflowDMAs) == 0 {
+			for i := uint8(0); i < s.dmaQueueLen; i++ {
+				e := s.dmaQueue[i]
+				bytes := uint32(e.tileCount) * uint32(md.TileBytes)
+				if budgetActive && dmaFlushed+bytes > remBudget {
+					vblankSpilled = true
+					if !(overflowConsumed == 0 && dmaConsumed == 0 && bytes > capBytes) {
+						break
+					}
 				}
+				flushOneDMADesktop(vdp, e.dstTile, e.srcStr, nil, e.byteOff, e.tileCount, false)
+				dmaFlushed += bytes
+				dmaConsumed++
 			}
-			flushOneDMADesktop(vdp, e.dstTile, e.srcStr, nil, e.byteOff, e.tileCount, false)
-			dmaFlushed += bytes
-			dmaConsumed++
 		}
 		s.lastFrameDMABytes += dmaFlushed
 		if dmaConsumed < s.dmaQueueLen {
-			rem := s.dmaQueueLen - dmaConsumed
-			for i := uint8(0); i < rem; i++ {
-				s.dmaQueue[i] = s.dmaQueue[dmaConsumed+i]
-				s.dmaQueue[dmaConsumed+i].srcStr = ""
+			if dmaConsumed > 0 {
+				rem := s.dmaQueueLen - dmaConsumed
+				for i := uint8(0); i < rem; i++ {
+					s.dmaQueue[i] = s.dmaQueue[dmaConsumed+i]
+				}
+				for i := rem; i < s.dmaQueueLen; i++ {
+					s.dmaQueue[i].srcStr = ""
+				}
+				s.dmaQueueLen = rem
 			}
-			s.dmaQueueLen = rem
 		} else {
 			for i := uint8(0); i < s.dmaQueueLen; i++ {
 				s.dmaQueue[i].srcStr = ""
@@ -1049,28 +1054,34 @@ func flushScreen(s *Screen) {
 		if dmaBytesUsed {
 			var bytesFlushed uint32
 			bytesConsumed := uint8(0)
-			for i := uint8(0); i < dmaBytesQueueLen; i++ {
-				e := dmaBytesQueue[i]
-				bytes := uint32(e.tileCount) * uint32(md.TileBytes)
-				if budgetActive && dmaFlushed+bytesFlushed+bytes > remBudget {
-					vblankSpilled = true
-					if !(overflowConsumed == 0 && dmaConsumed == 0 && bytesConsumed == 0 && bytes > remBudget) {
-						break
+			if len(desktopOverflowDMAs) == 0 && s.dmaQueueLen == 0 {
+				for i := uint8(0); i < dmaBytesQueueLen; i++ {
+					e := dmaBytesQueue[i]
+					bytes := uint32(e.tileCount) * uint32(md.TileBytes)
+					if budgetActive && dmaFlushed+bytesFlushed+bytes > remBudget {
+						vblankSpilled = true
+						if !(overflowConsumed == 0 && dmaConsumed == 0 && bytesConsumed == 0 && bytes > capBytes) {
+							break
+						}
 					}
+					flushOneDMADesktop(vdp, e.dstTile, "", e.srcBytes, 0, e.tileCount, true)
+					bytesFlushed += bytes
+					dmaBytesQueue[i].srcBytes = nil
+					bytesConsumed++
 				}
-				flushOneDMADesktop(vdp, e.dstTile, "", e.srcBytes, 0, e.tileCount, true)
-				bytesFlushed += bytes
-				dmaBytesQueue[i].srcBytes = nil
-				bytesConsumed++
 			}
 			s.lastFrameDMABytes += bytesFlushed
 			if bytesConsumed < dmaBytesQueueLen {
-				rem := dmaBytesQueueLen - bytesConsumed
-				for i := uint8(0); i < rem; i++ {
-					dmaBytesQueue[i] = dmaBytesQueue[bytesConsumed+i]
-					dmaBytesQueue[bytesConsumed+i].srcBytes = nil
+				if bytesConsumed > 0 {
+					rem := dmaBytesQueueLen - bytesConsumed
+					for i := uint8(0); i < rem; i++ {
+						dmaBytesQueue[i] = dmaBytesQueue[bytesConsumed+i]
+					}
+					for i := rem; i < dmaBytesQueueLen; i++ {
+						dmaBytesQueue[i].srcBytes = nil
+					}
+					dmaBytesQueueLen = rem
 				}
-				dmaBytesQueueLen = rem
 			} else {
 				dmaBytesQueueLen = 0
 			}
@@ -1130,6 +1141,7 @@ func flushScreen(s *Screen) {
 		}
 		if s.winDirty {
 			vdp.SetWindow(s.winRight, s.winXCells, s.winDown, s.winYCells)
+			s.winApplied = true
 		}
 		if s.satDirty {
 			count := s.buildSATLinks()
@@ -1198,6 +1210,9 @@ func flushScreen(s *Screen) {
 	s.hStripBMinDirty = 0
 	s.hStripBMaxDirty = 0
 	s.scrollDirty = false
+	if s.winDirty {
+		s.winApplied = true
+	}
 	s.winDirty = false
 	s.satDirty = false
 }

@@ -1248,6 +1248,11 @@ func clearBGM() {
 	publishStatus()
 }
 
+func clearSFX() {
+	releaseSFX(0)
+	releaseSFX(1)
+}
+
 func startBGM(songID uint8) {
 	if songID >= songCount {
 		return
@@ -1314,15 +1319,14 @@ func resumeBGM() {
 }
 
 func initDriver() {
+	drv = drvState{}
+	clearBGM()
+	clearSFX()
 	bankBaseLo = z80.BoundDataOffset()
 	bankBaseHi = z80.BoundDataBank()
 	curBank = 0xFFFF
-	drv = drvState{}
-	slotHW[sfxFMSlot] = 0
-	slotHW[sfxPSGSlot] = 0
 	seekTable(0)
 	if nextROM16() != 0x5343 || nextROM16() != 0x3142 {
-		publishStatus()
 		return
 	}
 	tblBase = 0
@@ -1342,7 +1346,6 @@ func initDriver() {
 	macroTblOff = nextROM16()
 	songDirOff = nextROM16()
 	sfxDirOff = nextROM16()
-	clearBGM()
 	z80.YMWrite(0, 0x22, 0x00)
 	z80.YMWrite(0, 0x25, 0x02)
 	z80.YMWrite(0, 0x24, 0x18)
@@ -1368,6 +1371,9 @@ func drainCommands() {
 				startBGM(arg0)
 			case CmdStopBGM:
 				clearBGM()
+				if arg0 != 0 {
+					clearSFX()
+				}
 			case CmdFadeBGM:
 				if (drv.status & StatusBGMPlaying) != 0 {
 					if arg0 == 0 {

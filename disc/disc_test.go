@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package disc_test
 
@@ -192,5 +192,30 @@ func TestDiscArenaLoadResetEpochAndOnAccess(t *testing.T) {
 	}
 	if view1 == "TILEMAP-ALPHA" {
 		t.Fatalf("expected stale view1 to be poisoned after Reset, still %q", view1)
+	}
+}
+
+func TestDiscArenaWordRAMAndAlignmentValidation(t *testing.T) {
+	// Valid 8-byte-aligned range right up to $3E000 (_BURAM boundary).
+	okArena := disc.NewArena(0x20000, 0x1E000)
+	if okArena.Capacity() != 0x1E000 {
+		t.Fatalf("Capacity() = 0x%X, want 0x1E000", okArena.Capacity())
+	}
+
+	invalid := [][2]uint32{
+		{0x20004, 0x1000}, // not 8-byte aligned
+		{0x3E000, 0x1000}, // overlaps _BURAM ($3E000..$3FFFF)
+		{0x3D000, 0x2000}, // spills into _BURAM ($3E000)
+		{0x40000, 0x1000}, // past 2M Word RAM
+	}
+	for _, tc := range invalid {
+		func(off, capBytes uint32) {
+			defer func() {
+				if r := recover(); r == nil {
+					t.Fatalf("NewArena(0x%X, 0x%X) did not panic", off, capBytes)
+				}
+			}()
+			_ = disc.NewArena(off, capBytes)
+		}(tc[0], tc[1])
 	}
 }

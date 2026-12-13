@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md
+//go:build !chibiten_md && !chibiten_scd_sub
 
 package md
 
@@ -206,5 +206,42 @@ func TestHBlankCallbackInterval(t *testing.T) {
 	ArmHBlankFrame()
 	if bus.regs[0] != VDPReg0Default {
 		t.Fatalf("after clearing callback: Reg0=0x%02X, want 0x%02X", bus.regs[0], VDPReg0Default)
+	}
+	if bus.regs[10] != 0xFF {
+		t.Fatalf("DisableHInt Reg10=0x%02X, want 0xFF", bus.regs[10])
+	}
+}
+
+func TestHBlankISRIgnoresStaleVBlankInterrupt(t *testing.T) {
+	bus := newMDTestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer resetHintStateForTest()
+
+	testCallbackCount = 0
+	testCallbackLines = [8]uint8{}
+
+	SetHBlankCallback(128, testHBlankCb)
+	ArmHBlankFrame()
+
+	// Simulate a stale pending Level 4 H-Int firing during VBlank right after ArmHBlankFrame.
+	bus.vdpStatus = VDPStatusVBlank
+	HBlankISR()
+	if testCallbackCount != 0 {
+		t.Fatalf("HBlankISR invoked callback during VBlank: count=%d, want 0", testCallbackCount)
+	}
+	if bus.regs[0] != VDPReg0HIntEnable {
+		t.Fatalf("HBlankISR disabled HInt during VBlank: Reg0=0x%02X, want 0x%02X", bus.regs[0], VDPReg0HIntEnable)
+	}
+
+	// Active display begins: first real HBlank at line 128 must execute normally.
+	bus.vdpStatus = 0
+	HBlankISR()
+	if testCallbackCount != 1 || testCallbackLines[0] != 128 {
+		t.Fatalf("active display HBlankISR got count=%d line=%d, want count=1 line=128", testCallbackCount, testCallbackLines[0])
+	}
+	if bus.regs[0] != VDPReg0Default || bus.regs[10] != 0xFF {
+		t.Fatalf("after final active split: Reg0=0x%02X Reg10=0x%02X, want Reg0=0x%02X Reg10=0xFF",
+			bus.regs[0], bus.regs[10], VDPReg0Default)
 	}
 }

@@ -10,10 +10,22 @@ The Sega CD pairs the Mega Drive Main 68000 (7.67 MHz) and Z80 (3.58 MHz) with a
 
 ## 2. Execution Models and Memory Map
 
-Chibiten supports two Main-CPU link layouts via `-cd-layout=wram|2m`:
+Chibiten supports two Sega CD architecture modes (`-cd-mode=dual-cpu|single-cpu`):
 
-1. **`wram` (WRAM-resident + 1M/1M double-buffered Word RAM)**: Opinionated high-performance layout. Links Main-CPU `.text`, `.rodata`, `.data`, `.bss`, and stack into Main WRAM (`$FF0080-$FFFBFF`, ~63 KB limit). All 256 KB of Word RAM remain free for lock-free 1M/1M bank swapping (`$200000-$21FFFF` Main, `$0C0000-$0DFFFF` Sub) or a large `disc.Arena`, with zero Main-CPU stalls and uninterrupted 60 Hz VBlank/HBlank.
-2. **`2m` (2M Word RAM `MAIN.BIN`)**: Default fallback when the Main-CPU binary exceeds the ~63 KB WRAM budget. Links `MAIN.BIN` into 2M Word RAM at `$200000` with explicit linker reservations at the top of Word RAM for staging buffers and `disc.Arena`.
+### 2.0 Native Dual-CPU Mode (`segacd`, `-cd-mode=dual-cpu`)
+
+The recommended architecture for Sega CD games splits logic across both 68000 CPUs via `github.com/danicat/chibiten/segacd`:
+
+- **`./shared`**: Flat, value-only `FrameState` struct transferred across Word RAM.
+- **`./sim` (`segacd.SubApp[F]`)**: Runs on the 12.5 MHz Sub-68K in 512 KB PRG-RAM (simulation, AI, physics, `disc.Cache`, direct `audio/pcm` RF5C164 SFX, `asic.Viewport`, `_BURAM`).
+- **`./view` (`segacd.MainApp[F]`)**: Runs on the 7.67 MHz Main-68K in 64 KB WRAM (60 FPS VDP rendering, HBlank, pad polling, Z80 `.csb` audio cues).
+- **Word RAM modes**: Defaults to pipelined **`segacd.Mode1M`** (`-cd-word-ram=1m`, two 128 KB banks swapped atomically each frame for lockstep-free parallelism). Games can opt into **`segacd.Mode2M`** (`-cd-word-ram=2m`, contiguous 256 KB Word RAM) or dynamic on-demand `1M -> 2M -> 1M` switching via `SubContext.RequestMode2M` / `RequestMode1M` for Graphics ASIC scenes.
+- **Z80 audio (`MirroredCSBBytes`)**: `MemoryPlan.MirroredCSBBytes` mirrors identical `.csb` bank bytes at the top of both 1M Word RAM banks so Z80 FM/PSG playback stays glitch-free across VBlank bank flips with zero `BUSREQ` stalls.
+
+### Single-CPU Layouts (`-cd-mode=single-cpu`, `-cd-layout=wram|2m`)
+
+1. **`wram` (WRAM-resident + 1M/1M double-buffered Word RAM)**: Links Main-CPU `.text`, `.rodata`, `.data`, `.bss`, and stack into Main WRAM (`$FF0080-$FFFBFF`, ~63 KB limit). All 256 KB of Word RAM remain free for lock-free 1M/1M bank swapping (`$200000-$21FFFF` Main, `$0C0000-$0DFFFF` Sub) or a large `disc.Arena`, with zero Main-CPU stalls and uninterrupted 60 Hz VBlank/HBlank.
+2. **`2m` (2M Word RAM `MAIN.BIN`)**: Default fallback when a single-CPU Main binary exceeds the ~63 KB WRAM budget. Links `MAIN.BIN` into 2M Word RAM at `$200000` with explicit linker reservations at the top of Word RAM (`disc.DefaultStageArenaCapacity = 32 KB` at `$20000..$27FFF`, plus disjoint windows for `asic.Viewport`, `disc.Prefetcher`, and `_BURAM` / `ReadFile` staging).
 
 ### 2.1 Main-CPU (7.67 MHz 68000, CD Boot Mode)
 
@@ -167,16 +179,21 @@ Normal games stay on Tier-1 packages so the same code runs on Desktop/WASM, Mega
 | Package | Desktop (`!chibiten_console`) | Sega CD (`chibiten_target_scd`) |
 |---|---|---|
 | `target` (`HasCDDA`, `HasDisc`, `HasPCM`, `HasASIC`, `HasBackupRAM`, `IsConsole`, `IsMegaDrive`, `IsSegaCD`, `Unrestricted`) | Runtime `var`s (`CHIBITEN_TARGET`, `CHIBITEN_UNRESTRICTED=1`) | Compile-time `const`s (68K `.rodata` DCE strips dead branches and assets) |
-| `disc` (`FileSize`, `ReadFile`, `disc.Arena`) | Host dir (`disc.SetRootDir`) or `fs.FS` (`disc.SetFS`); enforces 8.3 root paths and `Arena` reset epochs | Sub-CPU ISO-9660 lookup + `_CDBIOS` sector read; `disc.Arena` returns zero-WRAM Word RAM `string` views via `reg.MakeString` |
+| `segacd` (`SubApp`, `MainApp`, `MemoryPlan`, `Mode1M`, `Mode2M`, `MirroredCSBBytes`) | Frame-locked Desktop/Headless Dual-CPU runner with identical `MemoryPlan` validation | Native Dual-CPU runtime (`MAIN.BIN` in Main WRAM + `SUB.BIN` in Sub PRG-RAM) over Word RAM and Gate Array COMM |
+| `disc` (`FileSize`, `ReadFile`, `disc.Arena`, `disc.Cache`, `disc.Prefetcher`) | Host dir (`disc.SetRootDir`) or `fs.FS` (`disc.SetFS`); enforces 8.3 root paths and `Arena` reset epochs | Sub-CPU ISO-9660 lookup + `_CDBIOS` sector read; `disc.Arena` returns zero-WRAM Word RAM `string` views via `reg.MakeString` |
+| `asic` (`asic.Viewport`) | Software stamp-map rotation, scaling, and Mode-7 perspective rasterizer | Hardware Sega CD Graphics ASIC (`$FF8058-$FF8066`) with column-major Dot-to-Cell Word RAM output |
 | `audio` (`PlayTrack`, `PauseTrack`, `ResumeTrack`, `StopTrack`, `FadeTrack`, `CurrentTrack`, `GetTrackState`) | Frame-locked software CD-DA streamer inside `AudioMixer`; stops on disc access by default | Sub-CPU `_CDBIOS` Red Book CD-DA playback + `FDRSET`/`FDRCHG` fader; stops on disc access |
+| `audio/pcm` (`CPCM` v1 banks) | Software 8-channel `RF5C164Synth` inside `AudioMixer` | Direct 8-channel stereo Ricoh RF5C164 PCM hardware (`64 KB` Wave RAM, sign-magnitude, `0xFF` sentinel) |
+| `audio/z80sram` (`Z8SR` banks) | Software FM/PSG playback parity | Self-contained Z80 SRAM-resident FM/PSG driver (runs inside 8 KB Z80 RAM without Word RAM bus reads) |
 | `sram` (`Size`, `Read`, `Write`, `Clear`, `Commit`) | Host save file / headless SRAM buffer | 8 KB internal Backup RAM via Sub-CPU `_BURAM` |
+| `x/palette` & `x/directcolor` (opt-in extensions) | Desktop/Headless Shadow/Highlight, HBlank palette splits, and 512-color CRAM DMA overlay | Hardware Shadow/Highlight (~183 shades), CRAM-dot-free HBlank splits, and 512-color Direct Color CRAM DMA (including zero-WRAM 1M/1M Word RAM surfaces) |
 
 ### 7.3 Tier-2 Hardware Escape Hatch (`hw/mcd`)
 
 Import `github.com/danicat/chibiten/hw/mcd` only when direct Sega CD hardware access is required:
 
 - **Gate Array & Word RAM**: Sub-CPU reset/bus control, PRG-RAM bank switching, 2M/1M Word RAM ownership handoff (`DMNA`/`RET`), 1M/1M helpers (`SetWordRAM1M`, `SwapWordRAM1M`, `WordRAM1MCellImageAddr`), Level 4 HBlank vector mirror (`$A12006`), and Sub-CPU `INT2`.
-- **COMM IPC**: Raw `SendCommand` packets, `Ping`, `FadeCDDA`, `FindISOFile`, `ReadCDSector`, `ReadBURAM`, `WriteBURAM`.
+- **COMM IPC**: Raw `SendIPCCommand` and `SendIPCWithWordRAM` packets, `Ping`, `FadeCDDA`, `FindISOFile`, `ReadCDSector`, `ReadBURAM`, `WriteBURAM`.
 - **RF5C164 PCM**: 8-channel 32.552 kHz sample upload (`UploadPCM`, `LoadPCMFromDisc`) and playback control (via IPC on Main-CPU or direct odd-byte MMIO on Sub-CPU).
 - **Graphics ASIC**: Hardware stamp-map rotation/scaling (`$FF8058-$FF8066`) and `ASICTraceEntry` fixed-point helpers.
 - **Custom Sub-CPU Programs**: Pass `-cd-sub ./subpkg` to extend the built-in SP dispatcher (handling custom `0x8000+` commands and a tick hook while keeping `disc`/`audio`/`sram` intact), or add `-cd-sub-raw` (`-cd-sub ./subpkg -cd-sub-raw`) for a bare-metal `$006000` Go `package main` takeover.
@@ -197,14 +214,19 @@ Desktop and WASM builds enforce Sega CD hardware limits by default so regression
 ## 9. CLI Commands and `chibiten.toml`
 
 ### `chibiten check`
-Validate Strict Hardware Go v1 rules and Sega CD Main WRAM budget (`$FF0004..$FFFBFF`):
+Validate Strict Hardware Go v1 rules, Main WRAM / Sub PRG-RAM budgets, and top `N` 68000 `.text` hotspots / `.rodata` symbols:
 ```bash
+chibiten check -target segacd -profile -top 10 ./examples/aethervanguard
 chibiten check -target segacd -profile ./examples/cddemo
 ```
 
 ### `chibiten build`
-Compile a Main-CPU game to `.iso` + `.cue`:
+Compile a single-CPU or Dual-CPU Sega CD game to `.iso` + `.cue`:
 ```bash
+# Native Dual-CPU (reads chibiten.toml or explicit flags)
+chibiten build -target segacd -o build/aethervanguard.iso ./examples/aethervanguard
+
+# Single-CPU with explicit flags
 chibiten build \
   -target segacd \
   -cd-layout=wram \
@@ -217,14 +239,23 @@ chibiten build \
 ```
 
 Flags specific to `-target segacd` (aliases: `mcd`, `megacd`):
-- `-cd-layout=wram|2m`: Select WRAM-resident 1M/1M layout (`wram`) or 2M Word RAM `MAIN.BIN` (`2m`).
+- `-cd-mode=single-cpu|dual-cpu`: Select single-CPU (default) or Native Dual-CPU (`segacd`) architecture.
+- `-cd-word-ram=1m|2m`: Dual-CPU Word RAM mode (`1m` default or `2m`).
+- `-cd-main PKG`: Dual-CPU Main-68K Go package (overrides `[segacd].main_package`).
+- `-cd-layout=wram|2m`: Single-CPU Main layout (`wram` WRAM-resident or `2m` Word RAM `MAIN.BIN`).
 - `-region us|eu|jp`: Disc region (default `us`).
 - `-cd-dir DIR`: Include all files in `DIR` in the ISO-9660 root directory.
 - `-cd-audio FILE1,FILE2`: Append `.wav` or `.bin` CD-DA tracks (`TRACK 02..99`) to the `.cue`.
 - `-cd-bios PATH`: Extract the region security block locally from a user-supplied 128 KB Sega CD BIOS.
 - `-cd-security PATH`: Embed a raw region security block (`<= 0x600` bytes).
-- `-cd-sub PKG`: Compile a custom Go Sub-CPU package extending the built-in SP IPC dispatcher.
+- `-cd-sub PKG`: Sub-CPU Go package (Dual-CPU `sim` package, or single-CPU SP extension).
 - `-cd-sub-raw`: When combined with `-cd-sub PKG`, compile a bare-metal Go Sub-CPU `package main` replacing the `$006000` SP completely.
+
+### `chibiten verify`
+Run headless Genesis Plus GX (libretro) verification against a compiled `.md` ROM or `.cue` sheet with scripted joypad inputs, audio RMS reporting, and PNG frame captures:
+```bash
+chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/aethervanguard.cue
+```
 
 ### `chibiten run`
 Build `.iso` + `.cue` and launch the `.cue` in the detected emulator (`blastem`, `ares`, `mednafen`, or `retroarch`):
@@ -233,19 +264,38 @@ chibiten run -target segacd -cd-dir examples/cddemo/data -cd-bios /path/to/bios.
 ```
 
 ### `chibiten bios`
-Generate a 128 KB clean-room universal Sega CD BIOS ROM:
+Generate a 128 KB clean-room universal Sega CD BIOS ROM (or pass `-minimal` for the headless bootloader):
 ```bash
 chibiten bios -o build/chibiten_cd_bios.bin
 ```
 
 ### Optional `chibiten.toml`
-Projects may declare Sega CD build defaults in `chibiten.toml` (`layout`, `region`, `data_dir`, `audio`, `sub`). Explicit CLI flags override manifest values.
+Projects may declare Sega CD build defaults in `chibiten.toml`. Top-level keys (`title`, `target`, `region`) belong outside `[segacd]`, and explicit CLI flags override manifest values:
+
+```toml
+title = "AETHER VANGUARD"
+target = "segacd"
+region = "us"
+
+[segacd]
+mode = "dual-cpu"
+word_ram = "1m"
+main_package = "./view/cmd"
+sub_package = "./sim/cmd"
+data_dir = "data"
+audio_tracks = ["audio/stage1.wav"]
+```
 
 ### `chibiten doctor`
 Verify Go toolchain, emulator availability, and Sega CD builder readiness:
 ```bash
 chibiten doctor ./examples/cddemo
 ```
+
+### Reference Sega CD Examples
+- `examples/aethervanguard`: Native Dual-CPU 1M/1M space shooter (`segacd`, `disc.Cache`, `audio/pcm`, `asic.Viewport`, Z80 `.csb`, `_BURAM`).
+- `examples/cddemo`: Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM).
+- `examples/cdbios`: Clean-room Universal Sega CD BIOS UI (`x/palette`, `x/directcolor`, `audio/z80sram`).
 
 ---
 

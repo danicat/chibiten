@@ -94,6 +94,14 @@ func StringDataAddr(s string) uint32 {
 	panic("internal/hal/reg.StringDataAddr must be lowered by chibitenc")
 }
 
+// BytesDataAddr returns the 32-bit physical address of the backing byte buffer of b.
+// Lowered directly by chibitenc.
+//
+//go:noinline
+func BytesDataAddr(b []byte) uint32 {
+	panic("internal/hal/reg.BytesDataAddr must be lowered by chibitenc")
+}
+
 // MakeString constructs a zero-allocation 8-byte string header {ptr: addr, len: length}
 // pointing directly to memory at addr (e.g. Sega CD Word RAM). Lowered directly by chibitenc.
 //

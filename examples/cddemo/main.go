@@ -29,7 +29,7 @@
 //
 // Build Sega CD ISO + CUE:
 //
-//	go run ./cmd/chibiten build -target segacd -cd-dir examples/cddemo/data -o build/cddemo.iso ./examples/cddemo
+//	go run ./cmd/chibiten build -target segacd -cd-dir examples/cddemo/data -cd-audio examples/cddemo/tracks/TRACK02.WAV -o build/cddemo.iso ./examples/cddemo
 package main
 
 import "github.com/danicat/chibiten"
