@@ -555,6 +555,19 @@ func (r *HeadlessRunner[F]) Step(p0, p1 Button) error {
 	return r.host.Step(input.Button(p0), input.Button(p1))
 }
 
+// SetAudioSynthesis toggles per-frame software FM/PSG/PCM audio synthesis during Step.
+// Defaults to true; disabling it speeds up gameplay and VDP tests under -race.
+func (r *HeadlessRunner[F]) SetAudioSynthesis(enabled bool) {
+	r.host.SetAudioSynthesis(enabled)
+}
+
+// SetVideoRender toggles per-frame 320x224 RGBA pixel rasterization during Step.
+// Defaults to true; disabling it speeds up long simulation tests under -race while
+// keeping VDP state/spill checks live (call r.Host().VDP.RenderFrame() before reading FrameRGBA).
+func (r *HeadlessRunner[F]) SetVideoRender(enabled bool) {
+	r.host.SetVideoRender(enabled)
+}
+
 // Host returns the underlying Chibiten desktop VDP/audio simulator host.
 func (r *HeadlessRunner[F]) Host() *chibiten.HeadlessHost { return r.host }
 

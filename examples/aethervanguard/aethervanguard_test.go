@@ -65,6 +65,8 @@ func setupDualRunner(t *testing.T) (*sim.Sim, *view.View, *segacd.HeadlessRunner
 	if err != nil {
 		t.Fatalf("NewHeadlessRunner: %v", err)
 	}
+	r.SetAudioSynthesis(false)
+	r.SetVideoRender(false)
 	return s, v, r
 }
 
@@ -134,6 +136,7 @@ func saveVDPScreenshot2x(t *testing.T, host *chibiten.HeadlessHost, dir, filenam
 		scale = 2
 	)
 	img := image.NewNRGBA(image.Rect(0, 0, w*scale, h*scale))
+	host.VDP.RenderFrame()
 	src := host.VDP.FrameRGBA[:]
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
@@ -1512,6 +1515,7 @@ func TestPlayerNotImmortalDamageShieldLivesAndGameOver(t *testing.T) {
 	// Step 2 frames so Game Over plane rebuild draws cleanly, then verify non-black pixels!
 	stepFrame(t, r, 0)
 	stepFrame(t, r, 0)
+	r.Host().VDP.RenderFrame()
 	nonBlack, distinct := countFramePixels(r.Host().VDP.FrameRGBA[:])
 	if nonBlack < 1000 || distinct < 200 {
 		t.Fatalf("Game Over frame too blank: nonBlack=%d distinct=%d", nonBlack, distinct)
@@ -1629,6 +1633,7 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 	if fr.SongID != shared.SongMenuTitle || r.MainContext().MirroredCSB() != csbMenu {
 		t.Fatalf("Title music mismatch: song=%d bankLen=%d", fr.SongID, len(r.MainContext().MirroredCSB()))
 	}
+	r.Host().VDP.RenderFrame()
 	titleNB, titleDist := countFramePixels(r.Host().VDP.FrameRGBA[:])
 	if titleNB < 500 || titleDist < 500 {
 		t.Fatalf("Title frame too blank: nonBlack=%d distinct=%d", titleNB, titleDist)
@@ -1894,6 +1899,7 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			if fr.StageBulk {
 				t.Fatalf("StageBulk=true during StateTrans1To2 at progress=%d (forbidden bulk load!)", fr.TransProgress)
 			}
+			r.Host().VDP.RenderFrame()
 			nb, dist := countFramePixels(r.Host().VDP.FrameRGBA[:])
 			if nb < trans1To2MinNB {
 				trans1To2MinNB = nb
@@ -1957,6 +1963,7 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			if fr.StageBulk {
 				t.Fatalf("StageBulk=true during StateTrans2To3 at progress=%d (forbidden bulk load!)", fr.TransProgress)
 			}
+			r.Host().VDP.RenderFrame()
 			nb, dist := countFramePixels(r.Host().VDP.FrameRGBA[:])
 			if nb < trans2To3MinNB {
 				trans2To3MinNB = nb

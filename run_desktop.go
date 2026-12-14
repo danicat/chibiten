@@ -331,13 +331,30 @@ func runDesktopDriverWithSRAM(d *desktopDriver, sram *engine.DesktopSRAMState) e
 // HeadlessHost runs a Chibiten Game frame-by-frame against VDPRenderer, PSGSynth,
 // YM2612Synth, and XGMPlayer without opening an Ebitengine OS window (available on !chibiten_md builds for tests).
 type HeadlessHost struct {
-	driver *desktopDriver
-	sram   *engine.DesktopSRAMState
-	VDP    *ebitenhost.VDPRenderer
-	PSG    *ebitenhost.PSGSynth
-	YM     *ebitenhost.YM2612Synth
-	XGM    *ebitenhost.XGMPlayer
-	Audio  *ebitenhost.AudioMixer
+	driver        *desktopDriver
+	sram          *engine.DesktopSRAMState
+	skipAudioStep bool
+	skipVideoStep bool
+	VDP           *ebitenhost.VDPRenderer
+	PSG           *ebitenhost.PSGSynth
+	YM            *ebitenhost.YM2612Synth
+	XGM           *ebitenhost.XGMPlayer
+	Audio         *ebitenhost.AudioMixer
+}
+
+// SetAudioSynthesis toggles per-frame 44.1 kHz software FM/PSG/PCM synthesis during Step.
+// Audio synthesis defaults to true; disabling it speeds up gameplay and VDP tests that do
+// not inspect synthesized PCM output (StepWithAudio always synthesizes).
+func (h *HeadlessHost) SetAudioSynthesis(enabled bool) {
+	h.skipAudioStep = !enabled
+}
+
+// SetVideoRender toggles per-frame 320x224 RGBA software rasterization (VDP.RenderFrame)
+// during Step. Video rendering defaults to true; disabling it keeps all VDP VRAM/CRAM/SAT
+// and VBlank spill accounting live while skipping pixel rasterization until the caller
+// invokes h.VDP.RenderFrame() on frames whose FrameRGBA pixels are inspected.
+func (h *HeadlessHost) SetVideoRender(enabled bool) {
+	h.skipVideoStep = !enabled
 }
 
 // NewHeadlessHost initializes a headless desktop simulator host for g with clean zeroed SRAM.
@@ -437,9 +454,13 @@ func (h *HeadlessHost) Step(p0, p1 input.Button) error {
 	h.driver.SyncAudio(h.PSG)
 	h.driver.SyncYM2612(h.YM)
 	h.driver.SyncXGM(h.XGM)
-	h.Audio.StepFrame()
+	if !h.skipAudioStep {
+		h.Audio.StepFrame()
+	}
 	h.driver.Draw(h.VDP)
-	h.VDP.RenderFrame()
+	if !h.skipVideoStep {
+		h.VDP.RenderFrame()
+	}
 	return nil
 }
 
@@ -458,7 +479,9 @@ func (h *HeadlessHost) StepWithAudio(p0, p1 input.Button, pcm16 []int16) error {
 	h.driver.SyncXGM(h.XGM)
 	h.Audio.RenderPCM16(pcm16)
 	h.driver.Draw(h.VDP)
-	h.VDP.RenderFrame()
+	if !h.skipVideoStep {
+		h.VDP.RenderFrame()
+	}
 	return nil
 }
 
