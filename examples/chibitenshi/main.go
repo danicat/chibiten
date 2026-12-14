@@ -152,10 +152,12 @@ func (g *chibiTenshiGame) Draw(scr *chibiten.Screen) {
 	default:
 		g.drawTitle(scr)
 	}
+	g.syncBiomeSkyRaster(scr)
 }
 
 // enterScene rebuilds VDP planes and biome assets while blanked, then fades in.
 func (g *chibiTenshiGame) enterScene(scr *chibiten.Screen, mode uint8) {
+	clearBiomeSkyRaster(scr)
 	scr.BeginBulkLoad()
 	scr.ClearPlane(chibiten.PlaneA)
 	scr.ClearPlane(chibiten.PlaneB)

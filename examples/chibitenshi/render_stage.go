@@ -14,12 +14,77 @@
 
 package main
 
-import "github.com/danicat/chibiten"
+import (
+	"github.com/danicat/chibiten"
+	"github.com/danicat/chibiten/x/palette"
+)
 
 var (
 	skyRowBuf           [64]uint16
 	lastBiomeWaterFrame uint8 = 0xFF
+	skyRasterActive     bool
+	skyRasterStage      uint8 = 0xFF
+	skyRasterTable      palette.RasterTable
 )
+
+//chibiten:rodata
+var biomeSkyLines = [6]uint8{0, 24, 48, 72, 96, 120}
+
+//chibiten:rodata
+var biomeSkyGradients = [numStages][6][3]uint8{
+	// Stage 1: Sunlit Sky Meadow (crisp azure zenith -> pastel sunlit horizon)
+	{{1, 3, 7}, {2, 4, 7}, {2, 5, 7}, {3, 5, 7}, {4, 6, 7}, {5, 6, 7}},
+	// Stage 2: Honeycomb Windmills (warm amber afternoon -> honey peach horizon)
+	{{6, 3, 1}, {7, 4, 2}, {7, 4, 3}, {7, 5, 3}, {7, 6, 4}, {7, 7, 5}},
+	// Stage 3: Lantern Cloud Harbor (deep twilight indigo -> warm lantern dusk)
+	{{0, 0, 3}, {1, 1, 4}, {2, 1, 5}, {3, 2, 5}, {4, 3, 5}, {5, 3, 4}},
+	// Stage 4: Crystal Aurora Caverns (midnight cavern -> luminous aurora teal)
+	{{0, 0, 2}, {0, 0, 3}, {0, 1, 4}, {0, 2, 4}, {1, 3, 5}, {2, 5, 5}},
+	// Stage 5: Starlit Clocktower (deep starlit navy -> silver-violet mist)
+	{{0, 0, 2}, {1, 0, 3}, {1, 0, 4}, {2, 0, 4}, {2, 1, 5}, {3, 2, 5}},
+}
+
+func clearBiomeSkyRaster(scr *chibiten.Screen) {
+	if skyRasterActive {
+		palette.ClearRasterTable(scr)
+		skyRasterActive = false
+		skyRasterStage = 0xFF
+	}
+}
+
+// syncBiomeSkyRaster enables a CRAM-dot-free 6-band HBlank sky gradient (GCD=24,
+// 1 color/line on Pal 0 index 1) on showcase/menu skies (Title, Stage Select,
+// Stage Clear, Ending) while keeping active gameplay HBlank-free for locked 60.00 FPS.
+func (g *chibiTenshiGame) syncBiomeSkyRaster(scr *chibiten.Screen) {
+	want := !director.Transitioning() && !director.Fader.Busy() &&
+		(g.drawMode == modeTitle || g.drawMode == modeStageSelect ||
+			g.drawMode == modeStageClear || g.drawMode == modeEnding)
+	if !want {
+		clearBiomeSkyRaster(scr)
+		return
+	}
+
+	stage := uint8(0)
+	if g.drawMode == modeStageClear {
+		stage = g.stageIdx
+		if stage >= numStages {
+			stage = 0
+		}
+	}
+	if skyRasterActive && skyRasterStage == stage {
+		return
+	}
+
+	skyRasterTable.Reset()
+	for i := uint8(0); i < 6; i++ {
+		c := biomeSkyGradients[stage][i]
+		_ = skyRasterTable.AddColor(biomeSkyLines[i], 1, palette.PackRGB333(c[0], c[1], c[2]))
+	}
+	if err := palette.ApplyRasterTable(scr, &skyRasterTable); err == nil {
+		skyRasterActive = true
+		skyRasterStage = stage
+	}
+}
 
 // loadStageAssets swaps Pal 0 and Pal 3, bulk-loads the biome's Plane B panorama,
 // animated backdrop frame 0, Plane A foreground, extra biome tiles, and active
