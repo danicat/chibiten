@@ -249,7 +249,7 @@ func BuildCleanRoomSegaCDBIOS() ([]byte, error) {
 	// 1. Main-CPU 68000 vector table ($000000-$0000FF):
 	//    Route Level 2 Ext ($FFFD00), Level 6 V-Int ($FFFD06), Level 4 H-Int ($FFFD0C),
 	//    and TRAP #0..#15 ($FFFD18 + n*6) through the standard Sega CD RAM jump table.
-	binary.BigEndian.PutUint32(bios[0:4], MDInitialSSP)
+	binary.BigEndian.PutUint32(bios[0:4], SegaCDInitialSSP)
 	binary.BigEndian.PutUint32(bios[4:8], scdBIOSMainCodeBase)
 	for i := 2; i < mdVectorCount; i++ {
 		vec := mainRTEAddr
@@ -303,7 +303,7 @@ func BuildCleanRoomSegaCDBIOSWithUI(unit *m68k.CompiledUnit) ([]byte, error) {
 
 	const uiCodeBase uint32 = 0x00000500 // Reserves $0200..$03FF for Main BIOS vectors and $0400..$04FF for boot stub
 	hasHBlank := unit.HBlankSymbol != ""
-	stub, err := emitBootStubHeader(len(unit.Data) > 0, unit.BSSSize > 0, hasHBlank)
+	stub, err := emitBootStubHeaderWithSSP(len(unit.Data) > 0, unit.BSSSize > 0, hasHBlank, SegaCDInitialSSP)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +359,7 @@ func BuildCleanRoomSegaCDBIOSWithUI(unit *m68k.CompiledUnit) ([]byte, error) {
 	}
 	uiVInt := scdBIOSMainCodeBase + uint32(stub.vblankISROff)
 
-	binary.BigEndian.PutUint32(bios[0:4], MDInitialSSP)
+	binary.BigEndian.PutUint32(bios[0:4], SegaCDInitialSSP)
 	binary.BigEndian.PutUint32(bios[4:8], scdBIOSUIEntryTrampOff)
 	for i := 2; i < mdVectorCount; i++ {
 		vec := defaultISR

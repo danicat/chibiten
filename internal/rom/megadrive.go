@@ -241,6 +241,10 @@ type bootStub struct {
 }
 
 func emitBootStubHeader(hasData, hasBSS, hasHBlank bool) (*bootStub, error) {
+	return emitBootStubHeaderWithSSP(hasData, hasBSS, hasHBlank, MDInitialSSP)
+}
+
+func emitBootStubHeaderWithSSP(hasData, hasBSS, hasHBlank bool, initialSSP uint32) (*bootStub, error) {
 	e := m68k.NewEmitter()
 	s := &bootStub{}
 	var firstErr error
@@ -252,7 +256,7 @@ func emitBootStubHeader(hasData, hasBSS, hasHBlank bool) (*bootStub, error) {
 
 	// 1. Supervisor mode, all IRQs masked, reset SP cleanly.
 	emit(e.MoveToSR(m68k.Imm(0x2700)))
-	emit(e.MoveA(m68k.SizeL, m68k.Imm(MDInitialSSP), m68k.SP))
+	emit(e.MoveA(m68k.SizeL, m68k.Imm(initialSSP), m68k.SP))
 
 	// 2. TMSS check & unlock: write "SEGA" to 0xA14000 when version bits 3..0 != 0.
 	skipTMSS := e.NewLabel()

@@ -38,9 +38,9 @@ func buildCleanRoomMainBIOS() ([]byte, uint32, error) {
 	lblWaitSPAck := e.NewLabel()
 	lblMainRTE := e.NewLabel()
 
-	// 1. Supervisor mode, mask interrupts, initialize SP.
+	// 1. Supervisor mode, mask interrupts, initialize SP below Sega CD jump table ($FFFC00).
 	_ = e.MoveToSR(m68k.Imm(0x2700))
-	_ = e.MoveA(m68k.SizeL, m68k.Imm(MDInitialSSP), m68k.SP)
+	_ = e.MoveA(m68k.SizeL, m68k.Imm(SegaCDInitialSSP), m68k.SP)
 
 	// 2. TMSS unlock (hardware revision != 0 -> write "SEGA" to $A14000).
 	_ = e.Move(m68k.SizeB, m68k.AbsL(scdBIOSMainVerReg), m68k.Dn(m68k.D0))
@@ -237,7 +237,7 @@ func buildBIOSUIHelpers(origResetPC, defaultRTE, origHInt, origVInt uint32) ([]b
 	lblBootRTE := be.NewLabel()
 
 	_ = be.MoveToSR(m68k.Imm(0x2700))
-	_ = be.MoveA(m68k.SizeL, m68k.Imm(MDInitialSSP), m68k.SP)
+	_ = be.MoveA(m68k.SizeL, m68k.Imm(SegaCDInitialSSP), m68k.SP)
 
 	// Cleanly turn off VDP display/HInt while keeping V-Int ON ($8124 — required by
 	// commercial Mega-CD IPs that use _SETVINT to drive Sub-CPU INT2), set backdrop
@@ -334,6 +334,8 @@ func buildBIOSUIHelpers(origResetPC, defaultRTE, origHInt, origVInt uint32) ([]b
 	//    to defaultRTE, installs UI V-Int ($FFFD06) and H-Int ($FFFD0C), then jumps to UI.
 	te := m68k.NewEmitter()
 	lblInitVecs := te.NewLabel()
+	_ = te.MoveToSR(m68k.Imm(0x2700))
+	_ = te.MoveA(m68k.SizeL, m68k.Imm(SegaCDInitialSSP), m68k.SP)
 	_ = te.Lea(m68k.AbsL(scdBIOSExtJump), m68k.A0)
 	_ = te.MoveQ(19, m68k.D0) // 20 x 6-byte JMP slots: Ext, V-Int, H-Int, spare, TRAP #0..#15
 	_ = te.Bind(lblInitVecs)

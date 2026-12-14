@@ -33,8 +33,8 @@ func TestBuildCleanRoomSegaCDBIOS(t *testing.T) {
 	}
 
 	// Main-CPU 68000 vectors.
-	if got := binary.BigEndian.Uint32(bios[0x00:0x04]); got != MDInitialSSP {
-		t.Errorf("Main SSP = 0x%08X, want 0x%08X", got, MDInitialSSP)
+	if got := binary.BigEndian.Uint32(bios[0x00:0x04]); got != SegaCDInitialSSP {
+		t.Errorf("Main SSP = 0x%08X, want 0x%08X", got, SegaCDInitialSSP)
 	}
 	if got := binary.BigEndian.Uint32(bios[0x04:0x08]); got != scdBIOSMainCodeBase {
 		t.Errorf("Main PC = 0x%08X, want 0x%08X", got, scdBIOSMainCodeBase)
