@@ -28,20 +28,20 @@ var (
 )
 
 //chibiten:rodata
-var biomeSkyLines = [6]uint8{0, 24, 48, 72, 96, 120}
+var biomeSkyLines = [5]uint8{0, 12, 24, 36, 48}
 
 //chibiten:rodata
-var biomeSkyGradients = [numStages][6][3]uint8{
-	// Stage 1: Sunlit Sky Meadow (crisp azure zenith -> pastel sunlit horizon)
-	{{1, 3, 7}, {2, 4, 7}, {2, 5, 7}, {3, 5, 7}, {4, 6, 7}, {5, 6, 7}},
+var biomeSkyGradients = [numStages][5][3]uint8{
+	// Stage 1: Sunlit Sky Meadow (hue-locked azure -> pastel sky seamlessly meeting Pal 0[3] {5,6,7} at line 56)
+	{{0, 2, 5}, {1, 3, 6}, {2, 4, 7}, {3, 5, 7}, {4, 6, 7}},
 	// Stage 2: Honeycomb Windmills (warm amber afternoon -> honey peach horizon)
-	{{6, 3, 1}, {7, 4, 2}, {7, 4, 3}, {7, 5, 3}, {7, 6, 4}, {7, 7, 5}},
+	{{6, 3, 1}, {7, 4, 1}, {7, 5, 2}, {7, 6, 3}, {7, 7, 5}},
 	// Stage 3: Lantern Cloud Harbor (deep twilight indigo -> warm lantern dusk)
-	{{0, 0, 3}, {1, 1, 4}, {2, 1, 5}, {3, 2, 5}, {4, 3, 5}, {5, 3, 4}},
+	{{0, 0, 3}, {1, 0, 4}, {2, 1, 4}, {3, 2, 5}, {4, 3, 5}},
 	// Stage 4: Crystal Aurora Caverns (midnight cavern -> luminous aurora teal)
-	{{0, 0, 2}, {0, 0, 3}, {0, 1, 4}, {0, 2, 4}, {1, 3, 5}, {2, 5, 5}},
+	{{0, 0, 2}, {0, 1, 3}, {0, 2, 4}, {1, 3, 5}, {2, 4, 5}},
 	// Stage 5: Starlit Clocktower (deep starlit navy -> silver-violet mist)
-	{{0, 0, 2}, {1, 0, 3}, {1, 0, 4}, {2, 0, 4}, {2, 1, 5}, {3, 2, 5}},
+	{{0, 0, 2}, {1, 0, 3}, {2, 1, 4}, {2, 1, 5}, {3, 2, 5}},
 }
 
 func clearBiomeSkyRaster(scr *chibiten.Screen) {
@@ -52,7 +52,7 @@ func clearBiomeSkyRaster(scr *chibiten.Screen) {
 	}
 }
 
-// syncBiomeSkyRaster enables a CRAM-dot-free 6-band HBlank sky gradient (GCD=24,
+// syncBiomeSkyRaster enables a CRAM-dot-free 5-band HBlank sky gradient (GCD=12,
 // 1 color/line on Pal 0 index 1) on showcase/menu skies (Title, Stage Select,
 // Stage Clear, Ending) while keeping active gameplay HBlank-free for locked 60.00 FPS.
 func (g *chibiTenshiGame) syncBiomeSkyRaster(scr *chibiten.Screen) {
@@ -76,7 +76,7 @@ func (g *chibiTenshiGame) syncBiomeSkyRaster(scr *chibiten.Screen) {
 	}
 
 	skyRasterTable.Reset()
-	for i := uint8(0); i < 6; i++ {
+	for i := uint8(0); i < 5; i++ {
 		c := biomeSkyGradients[stage][i]
 		_ = skyRasterTable.AddColor(biomeSkyLines[i], 1, palette.PackRGB333(c[0], c[1], c[2]))
 	}

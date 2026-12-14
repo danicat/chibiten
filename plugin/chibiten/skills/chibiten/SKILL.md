@@ -75,6 +75,8 @@ Before writing custom low-level drivers, map builders, or scroll loops, inspect 
 - **Physics (`physics`)**: Resolve collisions directly against the ROM-backed map (`body.MoveAndCollide(&stageMap, physics.SubShift9, true)` or `physics.ResolveChunkMapBody`) instead of wrapping a RAM array in an indirect callback.
 - **Scene direction (`scene`)**: Use `scene.Director` with CRAM fades (`FadeOut` / `Fader.StartIn`) to cleanly separate Title, Play, and Victory scenes and reset `tilemap.Scroller` inside `BeginBulkLoad` / `EndBulkLoad`.
 - **Sound (`audio/csb`)**: Use `.cmml` + `github.com/danicat/chibiten/audio/csb` (Z80 multi-CPU sound bank) as the default for game music and SFX instead of hand-rolling a 68K step sequencer over raw `audio.FMNoteOn`. See `chibiten-sound` and `examples/chibitenshi/audio/`.
+- **Extended color & HBlank gradients (`x/palette`, `x/directcolor`)**: Use `x/palette` for Shadow/Highlight (~183 shades) and CRAM-dot-free double-buffered HBlank sky gradients (see `examples/chibitenshi` and `examples/cdbios`), or `x/directcolor` for 512-color Sega CD `1M/1M` CRAM DMA. Both have zero cost when unused.
+- **Fast headless `-race` tests (`HeadlessHost`)**: For long gameplay/progression tests that do not assert synthesized PCM or per-frame pixels, call `host.SetAudioSynthesis(false)` and `host.SetVideoRender(false)` (calling `host.VDP.RenderFrame()` only on frames where you inspect `FrameRGBA`).
 - **Stop and audit architecture on slowdowns or WRAM bloat**: If a simple stage burns >10 KB of WRAM or drops frames during scrolling, do not keep micro-patching hot loops. Check whether you bypassed `tilemap.Scroller`, ROM-backed `tilemap.Map`, or `audio/csb`.
 
 ---

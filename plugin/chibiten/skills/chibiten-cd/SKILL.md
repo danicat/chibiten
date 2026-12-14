@@ -58,9 +58,10 @@ chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start b
 # Build and launch in the detected emulator (ares recommended on macOS/arm64; BlastEm -D can hang on arm64 Sega CD)
 chibiten run -target segacd .
 
-# Generate a 128 KB clean-room Universal Sega CD BIOS (with BIOS UI, or -minimal for headless bootloader)
-chibiten bios -o build/chibiten_cd_bios.bin
-chibiten bios -minimal -o build/chibiten_cd_bios_min.bin
+# Generate a 128 KB clean-room Universal Sega CD BIOS (default x/palette intro, -directcolor 512-color intro, or -minimal)
+chibiten bios build -o build/chibiten_cd_bios.bin
+chibiten bios build -directcolor -o build/chibiten_cd_bios_dc.bin
+chibiten bios build -minimal -o build/chibiten_cd_bios_min.bin
 
 # Run in BlastEm with auto-configured Universal BIOS (-cd-bios universal auto-configures BlastEm only)
 chibiten run -target segacd -cd-bios universal .
@@ -246,6 +247,8 @@ Desktop and WASM builds mirror Sega CD hardware constraints by default so bugs s
 
 - **Unified frame-locked `AudioMixer`**: Mixes YM2612 + PSG + software 44.1 kHz stereo CD-DA (loop, pause, stop, fade) + software 8-channel RF5C164 PCM (sign-magnitude, `0xFF` sentinel, 64 KB Wave RAM bounds) together in lockstep, including inside headless `RenderPCM16` captures.
 - **7.2 KB NTSC VBlank DMA cap**: Excess `QueueTileDMA` transfers spill to the next frame and increment the VBlank spill counter, matching real Mega Drive VDP timing.
+- **Fast `-race` headless simulation tests**: Call `runner.SetAudioSynthesis(false)` and `runner.SetVideoRender(false)` on `segacd.HeadlessRunner` (or `chibiten.HeadlessHost`) in long gameplay tests that do not inspect PCM audio or every RGBA frame (call `runner.Host().VDP.RenderFrame()` right before reading `FrameRGBA`).
+- **Pipelined `Mode2M` `ASICImage()` contract**: When using pipelined `Mode2M`, pass `ctx.ASICImage()` directly to `Screen.QueueTileDMA32` (VBlank DMA) rather than reading pixel bytes on Main-68K during `Draw()`.
 - **Single-laser policy & ISO 8.3 paths**: Disc reads stop active CD-DA playback and reject non-8.3 or nested paths.
 
 ### Opt-in commercial PC/Steam bypass (`-unrestricted`)

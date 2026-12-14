@@ -178,6 +178,11 @@ sfx "transform" {
 
 Only use direct `audio.SetFMPatch` / `audio.FMNoteOn` / `audio.SetPSGTone` for minimal single-sound recipes (`examples/recipes/audio_sfx`) or procedural experiments. For full games, always use `.cmml` + `audio/csb`.
 
-## 8. Sega CD audio (CD-DA and RF5C164 PCM)
+## 8. Sega CD audio (CD-DA, RF5C164 PCM, and Z80 SRAM banks)
 
-On Sega CD targets, you can pair `.csb` (YM2612 + PSG on Z80) with Red Book CD-DA streaming tracks (`audio.PlayTrack`, staged from 44.1 kHz 16-bit LE stereo `.wav` via `-cd-audio`) and 8-channel RF5C164 PCM (`mcd.LoadPCMFromDisc`). See the `chibiten-cd` skill for single-laser playback rules, RF5C164 sign-magnitude/sentinel quirks, and Z80 `BUSREQ` safety during Word RAM swaps.
+On Sega CD targets, you can pair `.csb` (YM2612 + PSG on Z80, mirrored across both `1M/1M` banks via `MemoryPlan.MirroredCSBBytes`) with:
+- **8-channel stereo RF5C164 PCM (`github.com/danicat/chibiten/audio/pcm`)**: Tier-1 16-slot `CPCM` v1 banks loaded directly on Sub-68K with zero COMM IPC overhead (see `examples/aethervanguard/sim`).
+- **Zero-Word-RAM Z80 SRAM driver (`github.com/danicat/chibiten/audio/z80sram`)**: Packs both the Z80 driver and a compact FM/PSG bank (`<= 4.5 KB`) entirely inside Z80's private 8 KB SRAM, playing with zero Word RAM usage and zero `Z80BusRequest` pauses during heavy `2M` Graphics ASIC or `x/directcolor` scenes.
+- **Red Book CD-DA (`audio.PlayTrack`)**: Staged from 44.1 kHz 16-bit LE stereo `.wav` files via `-cd-audio` (or `audio_tracks` in `chibiten.toml`).
+
+See the `chibiten-cd` skill for single-laser playback rules, RF5C164 sign-magnitude/sentinel quirks, and Z80 `BUSREQ` safety.
