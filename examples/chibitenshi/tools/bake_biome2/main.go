@@ -40,6 +40,52 @@ var bayer4 = [4][4]int{
 	{15, 7, 13, 5},
 }
 
+// selOutMapBiome2Pal3 maps Biome2Pal3 surface indices to hue-shifted dark sel-out shades:
+//   4: roasted oak {4,2,0} for honey timber, gold, cream plaster, and clover
+//   7: deep brick {4,1,1} for terracotta shingles and masonry
+//  12: slate shadow {2,4,6} for cool stone bevels
+//   1: deepest ink {0,0,1} for undersides and deep shadows
+var selOutMapBiome2Pal3 = [16]uint8{
+	0:  0,
+	1:  1,
+	2:  4,
+	3:  4,
+	4:  4,
+	5:  7,
+	6:  7,
+	7:  7,
+	8:  4,
+	9:  4,
+	10: 4,
+	11: 12,
+	12: 12,
+	13: 4,
+	14: 4,
+	15: 12,
+}
+
+func isDarkSelOutIdx(idx uint8) bool {
+	return idx == 1 || idx == 4 || idx == 7 || idx == 12
+}
+
+// polishPropSelOut converts lit top/side exterior pure-black (1) pixels to hue-shifted dark sel-out
+// shades (4/7/12) while keeping deep ink (1) on bottom undersides, then prunes any exterior 2x2 black doubles.
+func polishPropSelOut(c *bakeart.Canvas) {
+	bakeart.SoftenBlackOutline(c, selOutMapBiome2Pal3, 1)
+	bakeart.PruneExtBlackDoubles(c, 1, func(x, y int) uint8 {
+		dirs := [4][2]int{{0, -1}, {-1, 0}, {1, 0}, {0, 1}}
+		for _, d := range dirs {
+			v := c.Get(x+d[0], y+d[1])
+			if v != 0 && v != 1 {
+				if mapped := selOutMapBiome2Pal3[v&0x0F]; mapped != 0 && mapped != 1 {
+					return mapped
+				}
+			}
+		}
+		return 4
+	})
+}
+
 func wrapX(x, w int) int {
 	x %= w
 	if x < 0 {
@@ -352,7 +398,7 @@ func buildPanorama() *bakeart.Canvas {
 			baseY = 74
 		}
 		topY := baseY - towerH
-		// Tapered silhouette tower (10 dark ochre, 8 warm sunset rim, 15 deep contour)
+		// Tapered silhouette tower (10 dark ochre, 8 warm sunset rim, 7 atmospheric plum-ochre contour)
 		for y := topY + 4; y <= baseY; y++ {
 			t := float64(y-topY) / float64(towerH)
 			halfW := int(math.Round(3.0 + t*3.5))
@@ -361,7 +407,7 @@ func buildPanorama() *bakeart.Canvas {
 				if dx == halfW {
 					col = 8
 				} else if dx == -halfW {
-					col = 15
+					col = 7
 				}
 				if y >= 49 && y <= 75 {
 					setWrap(c, cx+dx, y, col)
@@ -394,12 +440,12 @@ func buildPanorama() *bakeart.Canvas {
 				setWrap(c, cx+dx, y, col)
 			}
 		}
-		// Tiny glowing sunset attic window (11)
+		// Soft warm sunset attic window (3 cream, lower contrast so foreground sprites pop)
 		if topY+8 <= 74 {
-			setWrap(c, cx, topY+8, 11)
-			setWrap(c, cx+1, topY+8, 11)
+			setWrap(c, cx, topY+8, 3)
+			setWrap(c, cx+1, topY+8, 3)
 		}
-		// 4 gracefully angled lattice wooden sails radiating from hub
+		// 4 gracefully angled lattice wooden sails radiating from hub (calm atmospheric 10 & 8)
 		hubX, hubY := cx, topY+4
 		for i := 0; i < 4; i++ {
 			ang := (angleDeg + float64(i)*90.0) * math.Pi / 180.0
@@ -407,7 +453,7 @@ func buildPanorama() *bakeart.Canvas {
 			pa, qa := -sa, ca
 			tipX := hubX + int(math.Round(ca*float64(sailLen)))
 			tipY := hubY + int(math.Round(sa*float64(sailLen)))
-			drawClippedLineWrap(c, hubX, hubY, tipX, tipY, 49, 75, 15)
+			drawClippedLineWrap(c, hubX, hubY, tipX, tipY, 49, 75, 10)
 			sx0 := hubX + int(math.Round(ca*3.0+pa*2.5))
 			sy0 := hubY + int(math.Round(sa*3.0+qa*2.5))
 			sx1 := hubX + int(math.Round(ca*float64(sailLen)+pa*2.5))
@@ -637,7 +683,7 @@ func buildPanorama() *bakeart.Canvas {
 				if dx == hw {
 					col = 8
 				} else if dx == -hw {
-					col = 15
+					col = 7
 				}
 				setWrap(c, cx+dx, y, col)
 			}
@@ -661,7 +707,7 @@ func buildPanorama() *bakeart.Canvas {
 			pa, qa := -sa, ca
 			tx := hubX + int(math.Round(ca*9.0))
 			ty := hubY + int(math.Round(sa*9.0))
-			drawClippedLineWrap(c, hubX, hubY, tx, ty, 113, 141, 15)
+			drawClippedLineWrap(c, hubX, hubY, tx, ty, 113, 141, 10)
 			sx0 := hubX + int(math.Round(ca*2.0+pa*2.0))
 			sy0 := hubY + int(math.Round(sa*2.0+qa*2.0))
 			sx1 := hubX + int(math.Round(ca*9.0+pa*2.0))
@@ -1093,10 +1139,11 @@ func buildGround16x6() *bakeart.Canvas {
 	// -------------------------------------------------------------------------
 	// 4. Row 0 Top Decking & Overhang (y = 0..10):
 	//    Rich honey-gold timber planks, nail heads, scalloped terracotta eave trim,
-	//    lush clover/ivy vine clusters (13), and crisp 1px {0,0,1} (1) outline!
+	//    lush clover/ivy vine clusters (13), and crisp 1px warm roasted-oak sel-out (4)
+	//    on the sunlit top edge with deep {0,0,1} (1) underside shadows!
 	// -------------------------------------------------------------------------
 	for x := 0; x < W; x++ {
-		c.Set(x, 0, 1)
+		c.Set(x, 0, 4) // warm roasted-oak sel-out along sunlit top deck edge
 		c.Set(x, 1, 14) // sunlit golden timber bevel
 		c.Set(x, 2, 2)
 		c.Set(x, 3, 2)
@@ -1113,6 +1160,7 @@ func buildGround16x6() *bakeart.Canvas {
 		}
 		// Plank seams every 16px with nail heads
 		if px == 0 {
+			c.Set(x, 0, 1)
 			c.Set(x, 1, 4)
 			c.Set(x, 2, 4)
 			c.Set(x, 3, 1)
@@ -1227,6 +1275,7 @@ func buildBridge2x2() *bakeart.Canvas {
 		c.Set(rx, 10, 1)
 		c.Set(rx+1, 10, 1)
 	}
+	polishPropSelOut(c)
 	return c
 }
 
@@ -1322,21 +1371,23 @@ func buildLedge3x2() *bakeart.Canvas {
 		}
 	}
 
+	polishPropSelOut(c)
 	return c
 }
 
 // buildDecorA2x1 builds the 16x8 px blooming golden sunflowers in a terracotta planter (tiles 427..428).
+// Uses warm roasted-oak sel-out (4) around sunlit golden petals and deep brick (7) on terracotta sides,
+// reserving pure ink (1) for bottom contact shadow and deep crevices.
 func buildDecorA2x1() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 8)
-	// Rounded golden sunflower blossoms with dark seed centers & emerald leaves in a planter box!
 	art := [8]string{
-		"..1E1....1E1....",
-		".1E2E1..1E2E1...",
-		"1E242E11E242E1..",
-		".1E2E1D11E2E1...",
-		"..1D1D2D11D1....",
-		".155555555551...",
-		"..1665665661....",
+		"..4E4....4E4....",
+		".4E2E4..4E2E4...",
+		"4E242E44E242E4..",
+		".4E2E4D44E2E4...",
+		"..4D4D2D44D4....",
+		".755555555557...",
+		"..7665665667....",
 		"..1777777771....",
 	}
 	drawHexArt(c, art[:])
@@ -1348,18 +1399,18 @@ func buildDecorB2x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 16)
 	art := [16]string{
 		"................",
-		"...111111.......",
-		"..12EE2221......",
-		".1D211E12D1.....",
-		".1DD23E3DD1.1...",
-		"1FCCC1E1CC11E1..",
-		"123332233411DD1.",
-		"123332333412221.",
-		"123332333412331.",
-		"1FCCC11CCC13231.",
-		"123332334413321.",
-		"123332334412331.",
-		".13332334123341.",
+		"...444444.......",
+		"..42EE2224......",
+		".4D244E42D4.....",
+		".4DD23E3DD4.4...",
+		"4FCCC4E4CC44E4..",
+		"423332233444DD4.",
+		"423332333412224.",
+		"423332333412334.",
+		"4FCCC41CCC13234.",
+		"423332334413324.",
+		"423332334412334.",
+		".43332334123344.",
 		".13332344123441.",
 		".14444444144441.",
 		"..111111111111..",
@@ -1368,18 +1419,19 @@ func buildDecorB2x2() *bakeart.Canvas {
 	return c
 }
 
-// buildDecorC2x1 builds the 16x8 px repeatable rustic honey-timber balcony railing (tiles 433..434).
+// buildDecorC2x1 builds the 16x8 px repeatable rustic honey-timber carved balcony balustrade (tiles 433..434).
+// Recessed warm plaster-and-oak panels between balusters keep interior hole count at 0.
 func buildDecorC2x1() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 8)
 	art := [8]string{
-		"1111111111111111",
+		"4444444444444444",
 		"E2222222E2222222",
 		"3333333333333333",
-		"1141111111411111",
-		".1231....1231...",
-		"112F1111112F1111",
+		"4441444444414444",
+		"9423498994234989",
+		"442F4444442F4444",
 		"3323333333233333",
-		"1144111111441111",
+		"4144141441441414",
 	}
 	drawHexArt(c, art[:])
 	return c
@@ -1390,23 +1442,11 @@ func buildShrine4x4() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 32)
 
 	// 1. Crisp X-angled wooden mini-vanes radiating behind the cupola (centered at 15.5, 12.5)
+	// Paint inner wood spar (3) and cream sailcloth rungs (8/2) cleanly first; 1px sel-out is added cleanly below.
 	vaneDirs := [4][2]float64{{1, -1}, {1, 1}, {-1, 1}, {-1, -1}}
 	for _, d := range vaneDirs {
 		nx, ny := d[0]*0.7071, d[1]*0.7071
 		px, py := -ny, nx
-		// Clean 1px dark silhouette first
-		for r := 6.0; r <= 14.2; r += 0.5 {
-			bx := 15.5 + nx*r
-			by := 12.5 + ny*r
-			for w := -1.2; w <= 2.4; w += 0.5 {
-				xx := int(math.Round(bx + px*w))
-				yy := int(math.Round(by + py*w))
-				if xx >= 1 && xx <= 30 && yy >= 1 && yy <= 24 {
-					c.Set(xx, yy, 1)
-				}
-			}
-		}
-		// Inner wood spar & sunlit cream sailcloth rungs
 		for r := 6.5; r <= 13.5; r += 0.5 {
 			bx := 15.5 + nx*r
 			by := 12.5 + ny*r
@@ -1420,6 +1460,7 @@ func buildShrine4x4() *bakeart.Canvas {
 			}
 		}
 	}
+	bakeart.AutoSelOut(c, selOutMapBiome2Pal3, 1)
 
 	// 2. Cream plaster shrine tower body (x=7..24, y=14..30)
 	c.FillRect(7, 14, 18, 17, 1)
@@ -1534,22 +1575,21 @@ func buildShrine4x4() *bakeart.Canvas {
 	c.Set(15, 0, 1)
 	c.Set(16, 0, 1)
 
-	// 7. Clover garlands at plinth corners (symmetrical & fully enclosed in 1px {0,0,1} ink)
-	// Left corner (x=6..7, y=27; x=6, y=28) with outer ink at (5,27) & top ink at (6..7,26)
-	c.Set(5, 27, 1)
-	c.Set(6, 26, 1)
-	c.Set(7, 26, 1)
+	// 7. Clover garlands at plinth corners (symmetrical & enclosed in 1px warm oak sel-out 4)
+	c.Set(5, 27, 4)
+	c.Set(6, 26, 4)
+	c.Set(7, 26, 4)
 	c.Set(6, 27, 13)
 	c.Set(7, 27, 13)
 	c.Set(6, 28, 13)
-	// Right corner (x=24..25, y=27; x=25, y=28) with outer ink at (26,27) & top ink at (24..25,26)
-	c.Set(26, 27, 1)
-	c.Set(24, 26, 1)
-	c.Set(25, 26, 1)
+	c.Set(26, 27, 4)
+	c.Set(24, 26, 4)
+	c.Set(25, 26, 4)
 	c.Set(24, 27, 13)
 	c.Set(25, 27, 13)
 	c.Set(25, 28, 13)
 
+	polishPropSelOut(c)
 	return c
 }
 
@@ -1674,6 +1714,7 @@ func buildTunnel4x3() *bakeart.Canvas {
 		}
 	}
 
+	polishPropSelOut(c)
 	return c
 }
 
@@ -1812,24 +1853,25 @@ func buildPillar4x4() *bakeart.Canvas {
 		}
 	}
 
+	polishPropSelOut(c)
 	return c
 }
 
 // buildHazard2x2 builds the 16x16 px sharp spinning timber-and-iron bramble/gear spikes (tiles 829..832).
-// Two balanced, symmetrical 8px-period brass-tipped spikes (10, 14, 2, 15) with complete 1px dark
-// ink (1) outlines on both left and right edges over an 8px-periodic terracotta & oak gear housing
-// (5, 6, 7, 4). Zero truncated spikes; tiles 100% seamlessly horizontally!
+// Two balanced, symmetrical 8px-period brass-tipped spikes (10, 14, 2, 15) with crisp 1px warm
+// roasted-oak sel-out (4) on lit edges and deep ink (1) on shaded right/base edges over an 8px-periodic
+// terracotta & oak gear housing (5, 6, 7, 4). Zero truncated spikes; tiles 100% seamlessly horizontally!
 func buildHazard2x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 16)
 	art := [16]string{
-		"...1.......1....",
-		"..1A1.....1A1...",
-		"..1E1.....1E1...",
-		".1AE21...1AE21..",
-		".1E2F1...1E2F1..",
-		"1E234F1.1E234F1.",
-		"12344F1112344F11",
-		"1344441113444411",
+		"...4.......4....",
+		"..4A4.....4A4...",
+		"..4E4.....4E4...",
+		".4AE24...4AE24..",
+		".4E2F4...4E2F4..",
+		"4E234F4.4E234F4.",
+		"42344F4442344F44",
+		"4344444143444441",
 		"1111111111111111",
 		"5555555155555551",
 		"666F6661666F6661",
@@ -1837,7 +1879,7 @@ func buildHazard2x2() *bakeart.Canvas {
 		"1111111111111111",
 		"2223332222233322",
 		"4444444444444444",
-		"1111111111111111",
+		"4141414141414141",
 	}
 	drawHexArt(c, art[:])
 	return c
@@ -1968,15 +2010,15 @@ func verifyWaterAnimWrap(frames []*bakeart.Canvas, pal [16][3]uint8) error {
 	return nil
 }
 
-// verifyOutlineHygiene asserts that every non-ink foreground pixel (idx >= 2) is orthogonally
-// shielded from transparent index 0 by 1px {0,0,1} dark ink (idx 1).
-func verifyOutlineHygiene(name string, c *bakeart.Canvas, tileWrapX bool) error {
+// verifySelOutHygiene asserts that every bright foreground pixel (not in dark sel-out set {1,4,7,12})
+// is orthogonally shielded from transparent index 0 by a dark sel-out pixel.
+func verifySelOutHygiene(name string, c *bakeart.Canvas, tileWrapX bool) error {
 	var leaks []string
 	dirs := [4][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
 	for y := 0; y < c.H; y++ {
 		for x := 0; x < c.W; x++ {
 			v := c.Get(x, y)
-			if v == 0 || v == 1 {
+			if v == 0 || isDarkSelOutIdx(v) {
 				continue
 			}
 			for _, d := range dirs {
@@ -1998,7 +2040,46 @@ func verifyOutlineHygiene(name string, c *bakeart.Canvas, tileWrapX bool) error 
 		}
 	}
 	if len(leaks) > 0 {
-		return fmt.Errorf("%s missing 1px {0,0,1} outline on %d px: %s", name, len(leaks), strings.Join(leaks, ", "))
+		return fmt.Errorf("%s missing 1px dark sel-out on %d px: %s", name, len(leaks), strings.Join(leaks, ", "))
+	}
+	return nil
+}
+
+// verifyTileCompleteness asserts that every 8x8 tile in c has non-zero pixels, and if fullOpaqueRows > 0,
+// that all tiles in rows 0..fullOpaqueRows-1 are 100% opaque (zero transparent pixels).
+func verifyTileCompleteness(name string, c *bakeart.Canvas, fullOpaqueRows int) error {
+	tw, th := c.W/8, c.H/8
+	for ty := 0; ty < th; ty++ {
+		for tx := 0; tx < tw; tx++ {
+			nz := 0
+			for dy := 0; dy < 8; dy++ {
+				for dx := 0; dx < 8; dx++ {
+					if c.Get(tx*8+dx, ty*8+dy) != 0 {
+						nz++
+					}
+				}
+			}
+			if nz == 0 {
+				return fmt.Errorf("%s tile (%d,%d) is completely blank", name, tx, ty)
+			}
+			if ty < fullOpaqueRows && nz != 64 {
+				return fmt.Errorf("%s solid tile (%d,%d) has %d transparent pixels (want 0)", name, tx, ty, 64-nz)
+			}
+		}
+	}
+	return nil
+}
+
+// verifyPlaneRoundTrip checks exact 4bpp EncodePlaneRowMajor -> DecodePlaneRowMajor round-trip integrity.
+func verifyPlaneRoundTrip(name string, c *bakeart.Canvas, encoded []byte) error {
+	dec := bakeart.DecodePlaneRowMajor(encoded, c.W/8, c.H/8)
+	if dec.W != c.W || dec.H != c.H {
+		return fmt.Errorf("%s round-trip dim mismatch: got %dx%d, want %dx%d", name, dec.W, dec.H, c.W, c.H)
+	}
+	for i := range c.Pix {
+		if dec.Pix[i] != c.Pix[i] {
+			return fmt.Errorf("%s round-trip pixel mismatch at %d: got %d, want %d", name, i, dec.Pix[i], c.Pix[i])
+		}
 	}
 	return nil
 }
@@ -2193,39 +2274,59 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 6. Automated hygiene & 1px {0,0,1} outline audit on all foreground props & structures.
+	// 6. Automated AuditSpriteV2, 1px dark sel-out, solid-tile completeness & 4bpp round-trip audits.
 	auditItems := []struct {
-		name      string
-		c         *bakeart.Canvas
-		tileWrapX bool
+		name           string
+		c              *bakeart.Canvas
+		tileWrapX      bool
+		fullOpaqueRows int
+		seamMask       uint8
 	}{
-		{"bridge", bridge, true},
-		{"ledge", ledge, false},
-		{"decorA", decorA, false},
-		{"decorB", decorB, false},
-		{"decorC", decorC, true},
-		{"shrine", shrine, false},
-		{"tunnel", tunnel, false},
-		{"pillar", pillar, false},
-		{"hazard", hazard, true},
+		{"ground", ground, true, 6, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamBottom},
+		{"bridge", bridge, true, 1, bakeart.SeamLeft | bakeart.SeamRight},
+		{"ledge", ledge, false, 0, 0},
+		{"decorA", decorA, false, 0, 0},
+		{"decorB", decorB, false, 0, 0},
+		{"decorC", decorC, true, 1, bakeart.SeamLeft | bakeart.SeamRight},
+		{"shrine", shrine, false, 0, 0},
+		{"tunnel", tunnel, false, 2, 0},
+		{"pillar", pillar, false, 4, 0},
+		{"hazard", hazard, true, 0, bakeart.SeamLeft | bakeart.SeamRight},
 	}
 	for _, it := range auditItems {
-		a := it.c.AuditSprite()
-		fmt.Printf("audit %-8s: nonzero=%4d bounds=(%d,%d)-(%d,%d) holes=%d strays=%d\n",
-			it.name, a.NonZeroPixels, a.MinX, a.MinY, a.MaxX, a.MaxY, a.InteriorHoleCount, a.StrayPixelCount)
-		if err := verifyOutlineHygiene(it.name, it.c, it.tileWrapX); err != nil {
+		if err := verifyTileCompleteness(it.name, it.c, it.fullOpaqueRows); err != nil {
+			fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
+			os.Exit(1)
+		}
+		if err := verifyPlaneRoundTrip(it.name, it.c, bakeart.EncodePlaneRowMajor(it.c)); err != nil {
+			fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
+			os.Exit(1)
+		}
+		a := bakeart.AuditSpriteV2(it.c, bakeart.SelOutOpts{
+			InkIdx:         1,
+			MaxBlackExtPct: 35,
+			AllowSeamMask:  it.seamMask,
+		})
+		fmt.Printf("audit %-8s: nonzero=%4d holes=%d strays=%d blackExt=%2d%% doubles=%d pass=%v\n",
+			it.name, a.Hygiene.NonZeroPixels, a.Hygiene.InteriorHoleCount, a.Hygiene.StrayPixelCount,
+			a.SelOut.BlackExteriorPct, a.SelOut.ExtBlackDoubleCount, a.Pass)
+		if !a.Pass {
+			fmt.Fprintf(os.Stderr, "FATAL: %s failed AuditSpriteV2: %s\n", it.name, strings.Join(a.Reasons, "; "))
+			os.Exit(1)
+		}
+		if err := verifySelOutHygiene(it.name, it.c, it.tileWrapX); err != nil {
 			fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
 			os.Exit(1)
 		}
 	}
 
-	// 7. Emit examples/chibitenshi/art_biome2.go with exact 13-line Apache-2.0 header.
+	// 7. Emit examples/chibitenshi/art_biome2.go with exact Apache-2.0 header and generated marker.
 	var sb strings.Builder
 	sb.WriteString(bakeart.ApacheHeader)
-	sb.WriteString("\npackage main\n\n")
+	sb.WriteString("\n// Code generated by examples/chibitenshi/tools/bake_biome2; DO NOT EDIT.\n\n")
+	sb.WriteString("package main\n\n")
 	sb.WriteString("// Stage 2: HONEYCOMB WINDMILLS — Golden-amber sunset parallax panorama,\n")
-	sb.WriteString("// animated wind-mist backdrop, and Plane A timber/terracotta biome tiles.\n")
-	sb.WriteString("// Generated by examples/chibitenshi/tools/bake_biome2.\n\n")
+	sb.WriteString("// animated wind-mist backdrop, and Plane A timber/terracotta biome tiles.\n\n")
 
 	sb.WriteString(bakeart.FormatGoPalette("biome2Pal0", bakeart.Biome2Pal0))
 	sb.WriteString("\n")

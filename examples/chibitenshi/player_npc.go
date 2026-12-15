@@ -19,25 +19,40 @@ import (
 	"github.com/danicat/chibiten/input"
 )
 
-// placeCompanionsForArena moves Shoyu and Sophie onto the boss-arena sidelines.
+// placeCompanionsForArena moves present companions onto the boss-arena sidelines.
 func (g *chibiTenshiGame) placeCompanionsForArena(arenaLeft int16) {
-	g.shoyu.x = arenaLeft + 24
-	g.shoyu.y = arenaFloorY
-	g.shoyu.left = false
-	g.sophie.x = arenaLeft + 296
-	g.sophie.y = arenaFloorY
-	g.sophie.left = true
+	desc := g.activeStageDesc()
+	if desc != nil && desc.shoyuX >= 0 {
+		g.shoyu.x = arenaLeft + 24
+		g.shoyu.y = arenaFloorY
+		g.shoyu.left = false
+	} else {
+		g.shoyu.x = -100
+		g.shoyu.y = -100
+	}
+	if desc != nil && desc.sophieX >= 0 {
+		g.sophie.x = arenaLeft + 296
+		g.sophie.y = arenaFloorY
+		g.sophie.left = true
+	} else {
+		g.sophie.x = -100
+		g.sophie.y = -100
+	}
 	g.nearNpc = 0
 }
 
-// cheerCompanions triggers a synchronized sideline cheer hop and hearts from Shoyu and Sophie.
+// cheerCompanions triggers a synchronized sideline cheer hop and hearts from present companions.
 func (g *chibiTenshiGame) cheerCompanions() {
-	g.shoyu.cheerTick = 24
-	g.sophie.cheerTick = 24
-	g.shoyu.heartTick = 32
-	g.sophie.heartTick = 32
-	g.spawnParticle(g.shoyu.x, g.shoyu.y-28, 0, -1, 20, partHeart)
-	g.spawnParticle(g.sophie.x, g.sophie.y-28, 0, -1, 20, partHeart)
+	if g.shoyu.x >= 0 {
+		g.shoyu.cheerTick = 24
+		g.shoyu.heartTick = 32
+		g.spawnParticle(g.shoyu.x, g.shoyu.y-28, 0, -1, 20, partHeart)
+	}
+	if g.sophie.x >= 0 {
+		g.sophie.cheerTick = 24
+		g.sophie.heartTick = 32
+		g.spawnParticle(g.sophie.x, g.sophie.y-28, 0, -1, 20, partHeart)
+	}
 }
 
 // spawnNpcPaperBall drops a fresh Paper Ball from an NPC gift, reusing a consumed slot,
@@ -93,16 +108,6 @@ func (g *chibiTenshiGame) spawnNpcPaperBall(x, y int16, playSound bool) {
 	}
 }
 
-func (g *chibiTenshiGame) grantNpcRelic(mask uint8, nx, ny int16) {
-	if g.grantUpgrade(mask) {
-		playSFX(sfxUpgradeGet)
-		g.spawnParticle(nx-8, ny-22, -1, -1, 24, partSparkle)
-		g.spawnParticle(nx+8, ny-22, 1, -1, 24, partSparkle)
-	} else {
-		playSFX(sfxTextBlip)
-	}
-}
-
 func (g *chibiTenshiGame) healPlayer(amount uint8) {
 	g.hp = min(g.hp+amount, maxHP)
 	playSFX(sfxFood)
@@ -121,6 +126,9 @@ func (g *chibiTenshiGame) giftPaperBallAndStars(nx, ny int16) {
 // interactWithNpc triggers Shoyu or Sophie's stage dialogue and one-time-per-stage reward.
 func (g *chibiTenshiGame) interactWithNpc(npcID uint8) {
 	if (npcID != 1 && npcID != 2) || g.stageIdx >= numStages {
+		return
+	}
+	if (npcID == 1 && g.shoyu.x < 0) || (npcID == 2 && g.sophie.x < 0) {
 		return
 	}
 	cutID := cutNpcS1Shoyu + (g.stageIdx << 1) + (npcID - 1)
@@ -147,29 +155,11 @@ func (g *chibiTenshiGame) interactWithNpc(npcID uint8) {
 	}
 	g.npcSpoken[npcID-1] = true
 	switch g.stageIdx {
-	case 0:
+	case 0, 1, 2, 3:
 		if npcID == 1 {
-			g.grantNpcRelic(upgStarClaws, nx, ny)
+			g.giftPaperBallAndStars(nx, ny)
 		} else {
 			g.healPlayer(2)
-		}
-	case 1:
-		if npcID == 1 {
-			g.giftPaperBallAndStars(g.shoyu.x, g.shoyu.y)
-		} else {
-			g.grantNpcRelic(upgTwinHalo, nx, ny)
-		}
-	case 2:
-		if npcID == 1 {
-			g.grantNpcRelic(upgPounceLunge, nx, ny)
-		} else {
-			g.healPlayer(2)
-		}
-	case 3:
-		if npcID == 1 {
-			g.giftPaperBallAndStars(g.shoyu.x, g.shoyu.y)
-		} else {
-			g.grantNpcRelic(upgSeraphWave, nx, ny)
 		}
 	case 4:
 		if npcID == 1 {
@@ -186,26 +176,30 @@ func (g *chibiTenshiGame) updateCompanions(desc *stageDesc, px, footY int16, hel
 	if !g.arenaLocked {
 		var near uint8
 		var sdxAbs int16 = 32767
-		sdx := px - g.shoyu.x
-		if sdx >= -96 && sdx <= 96 {
-			g.shoyu.left = sdx < 0
-			if sdx >= -36 && sdx <= 36 {
-				sdy := footY - g.shoyu.y
-				if sdy >= -28 && sdy <= 28 {
-					sdxAbs = abs16(sdx)
-					near = 1
+		if g.shoyu.x >= 0 {
+			sdx := px - g.shoyu.x
+			if sdx >= -96 && sdx <= 96 {
+				g.shoyu.left = sdx < 0
+				if sdx >= -36 && sdx <= 36 {
+					sdy := footY - g.shoyu.y
+					if sdy >= -28 && sdy <= 28 {
+						sdxAbs = abs16(sdx)
+						near = 1
+					}
 				}
 			}
 		}
-		pdx := px - g.sophie.x
-		if pdx >= -96 && pdx <= 96 {
-			g.sophie.left = pdx < 0
-			if pdx >= -36 && pdx <= 36 {
-				pdy := footY - g.sophie.y
-				if pdy >= -28 && pdy <= 28 {
-					pdxAbs := abs16(pdx)
-					if near == 0 || pdxAbs < sdxAbs {
-						near = 2
+		if g.sophie.x >= 0 {
+			pdx := px - g.sophie.x
+			if pdx >= -96 && pdx <= 96 {
+				g.sophie.left = pdx < 0
+				if pdx >= -36 && pdx <= 36 {
+					pdy := footY - g.sophie.y
+					if pdy >= -28 && pdy <= 28 {
+						pdxAbs := abs16(pdx)
+						if near == 0 || pdxAbs < sdxAbs {
+							near = 2
+						}
 					}
 				}
 			}

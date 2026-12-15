@@ -337,7 +337,58 @@ func buildKingGrumblepuffFrames() []*bakeart.Canvas {
 }
 
 // ===========================================================================
-// BOSS 2: CAPTAIN TICKTOCK (48x48, 14 frames, facing RIGHT, Pal 2 Universal)
+// BOSS 2: QUEEN HONEYBELL (48x48, 12 frames, facing RIGHT, Pal 2 Universal)
+// ===========================================================================
+
+func buildQueenHoneybellFrames() []*bakeart.Canvas {
+	sal := [16]float64{
+		cInk:     1.05, // crisp anime eye rims, lashes, bee stripes, F8/F9 dizzy spirals
+		cNavy:    1.05,
+		cSlate:   1.00,
+		cWhite:   1.45, // fluffy neck ruff, translucent wing highlights, eye catchlights
+		cIce:     1.10, // translucent ice-white wing midtone
+		cGold:    2.00, // golden honeycomb crown, bright amber-gold tunic stripes, scepter, shield
+		cAmber:   1.90, // warm amber eyes, honey-dipper orb, honeycomb shading
+		cBronze:  1.15,
+		cCrimson: 1.65, // crimson ruby crown jewel
+		cDarkRed: 1.35,
+		cBlush:   1.80, // rosy pink blush cheeks on F10/F11 royal bow
+		cCyan:    1.65, // luminous sky-cyan wing shimmer & F3 wind-gust swirls
+		cCobalt:  1.10,
+	}
+	cfg := bossBakeConfig{
+		Name: "Queen Honeybell",
+		Sheets: []sheetSpec{
+			{Path: "examples/chibitenshi/assets/sprites/bosses/honeybell.png", Rows: 3, Cols: 4},
+		},
+		Chroma:       chromaGreen,
+		DstW:         48,
+		DstH:         48,
+		AllowedMask:  makeAllowedMask(cEmerald, cTeal), // zero green-fringe bleed into teal/emerald!
+		Salience:     sal,
+		ScaleFrames:  []int{0, 1, 2, 4, 5, 6, 8, 9, 10, 11},
+		GroundFrames: map[int]bool{10: true, 11: true},
+		GroundY:      47,
+		KeepFloatRel: false,
+		HoverFrames: map[int]int{
+			0: -2,
+			1: -1,
+			2: -3,
+			3: -1,
+			4: -2,
+			5: -2,
+			6: -2,
+			7: -1,
+			8: -2,
+			9: -2,
+		},
+		MaxExtBlack: 30,
+	}
+	return bakeBossFromSheets(cfg)
+}
+
+// ===========================================================================
+// BOSS 3: CAPTAIN TICKTOCK (48x48, 14 frames, facing RIGHT, Pal 2 Universal)
 // ===========================================================================
 
 func buildCaptainTicktockFrames() []*bakeart.Canvas {
@@ -538,6 +589,109 @@ func buildKingGrumbleFX() ([]*bakeart.Canvas, []string, []byte) {
 	applyBossSelOut(cr, selOutMapWarmFX, selOutMapWarmFX, 999, false)
 	canvases = append(canvases, cr)
 	labels = append(labels, "KGP CROWN")
+	raw = append(raw, bakeart.EncodeSpriteColMajor(cr)...)
+
+	raw = append(raw, make([]byte, 2*32)...)
+	return canvases, labels, raw
+}
+
+func buildHoneybellFX() ([]*bakeart.Canvas, []string, []byte) {
+	// 16 tiles total:
+	// 0..7:   Golden Honeycomb Hex Shield / Nectar Wave Bolt (16x16 x 2f)
+	// 8..9:   Golden Nectar Droplet / Pollen Spark (8x8 x 2f)
+	// 10..13: Royal Honeybell Crown / Wind Gust Swirl (16x16 x 1f)
+	// 14..15: Zero padding (2 tiles)
+
+	var canvases []*bakeart.Canvas
+	var labels []string
+	var raw []byte
+
+	// Frame 0: Golden Honeycomb Hex Shield / Nectar Wave Bolt
+	hx0 := bakeart.NewCanvas(16, 16)
+	// Outer hexagonal silhouette
+	hx0.FillTriangle(8, 1, 2, 5, 14, 5, cAmber)
+	hx0.FillRect(2, 5, 13, 7, cAmber)
+	hx0.FillTriangle(8, 14, 2, 11, 14, 11, cAmber)
+	// Inner glowing honeycomb core
+	hx0.FillTriangle(8, 3, 4, 6, 12, 6, cGold)
+	hx0.FillRect(4, 6, 9, 5, cGold)
+	hx0.FillTriangle(8, 13, 4, 10, 12, 10, cGold)
+	// Inner hex cell facet lines
+	hx0.DrawLine(6, 5, 10, 5, cBronze)
+	hx0.DrawLine(5, 8, 7, 10, cBronze)
+	hx0.DrawLine(11, 8, 9, 10, cBronze)
+	hx0.DrawLine(7, 10, 9, 10, cBronze)
+	// Specular honey glint
+	hx0.FillRect(6, 6, 3, 2, cWhite)
+	hx0.Set(9, 7, cGold)
+	hx0.Set(8, 3, cWhite)
+	applyBossSelOut(hx0, selOutMapWarmFX, selOutMapWarmFX, 999, false)
+	canvases = append(canvases, hx0)
+	labels = append(labels, "HNY HEX0")
+	raw = append(raw, bakeart.EncodeSpriteColMajor(hx0)...)
+
+	// Frame 1: Pulsing Golden Honeycomb Hex with bright specular rim
+	hx1 := bakeart.NewCanvas(16, 16)
+	hx1.FillTriangle(8, 1, 2, 5, 14, 5, cGold)
+	hx1.FillRect(2, 5, 13, 7, cGold)
+	hx1.FillTriangle(8, 14, 2, 11, 14, 11, cGold)
+	hx1.FillTriangle(8, 3, 4, 6, 12, 6, cAmber)
+	hx1.FillRect(4, 6, 9, 5, cAmber)
+	hx1.FillTriangle(8, 13, 4, 10, 12, 10, cAmber)
+	// Bright center hex cell
+	hx1.FillCircle(8, 8, 2, cGold)
+	hx1.Set(8, 7, cWhite)
+	hx1.Set(7, 8, cWhite)
+	hx1.Set(8, 2, cWhite)
+	hx1.Set(4, 5, cWhite)
+	hx1.Set(12, 5, cWhite)
+	applyBossSelOut(hx1, selOutMapWarmFX, selOutMapWarmFX, 999, false)
+	canvases = append(canvases, hx1)
+	labels = append(labels, "HNY HEX1")
+	raw = append(raw, bakeart.EncodeSpriteColMajor(hx1)...)
+
+	// 8x8 x 2f: Golden Nectar Droplet / Pollen Spark
+	nectarMap := [16]uint8{
+		cTrans:  cTrans,
+		cWhite:  cAmber,
+		cGold:   cBronze,
+		cAmber:  cBronze,
+		cBronze: cBronze,
+	}
+	dr0 := bakeart.NewCanvas(8, 8)
+	dr0.FillCircle(4, 4, 2, cAmber)
+	dr0.Set(4, 1, cGold)
+	dr0.Set(4, 2, cGold)
+	dr0.Set(3, 3, cWhite)
+	dr0.Set(4, 4, cGold)
+	applyBossSelOut(dr0, nectarMap, nectarMap, 999, false)
+	canvases = append(canvases, dr0)
+	labels = append(labels, "HNY DRP0")
+	raw = append(raw, bakeart.EncodeSpriteColMajor(dr0)...)
+
+	dr1 := bakeart.NewCanvas(8, 8)
+	dr1.FillCircle(4, 4, 2, cGold)
+	dr1.Set(4, 1, cWhite)
+	dr1.Set(4, 6, cAmber)
+	dr1.Set(1, 4, cAmber)
+	dr1.Set(6, 4, cAmber)
+	dr1.Set(4, 4, cWhite)
+	applyBossSelOut(dr1, nectarMap, nectarMap, 999, false)
+	canvases = append(canvases, dr1)
+	labels = append(labels, "HNY DRP1")
+	raw = append(raw, bakeart.EncodeSpriteColMajor(dr1)...)
+
+	// 16x16 x 1f: Royal Honeybell Crown + Wind Gust Swirl
+	cr := bakeart.NewCanvas(16, 16)
+	drawCrown(cr, 8, 2, 10, 8, 0, true)
+	// Subtle luminous cyan wind-gust swirl beneath the crown
+	cr.DrawLine(3, 12, 12, 12, cCyan)
+	cr.DrawLine(5, 13, 10, 13, cWhite)
+	cr.Set(2, 11, cCyan)
+	cr.Set(13, 11, cCyan)
+	applyBossSelOut(cr, selOutMapWarmFX, selOutMapWarmFX, 999, false)
+	canvases = append(canvases, cr)
+	labels = append(labels, "HNY CRWN")
 	raw = append(raw, bakeart.EncodeSpriteColMajor(cr)...)
 
 	raw = append(raw, make([]byte, 2*32)...)
@@ -887,7 +1041,7 @@ func auditFX(name string, canvases []*bakeart.Canvas, raw []byte, expectBytes in
 	fmt.Printf("OK %-20s %2d items  | %5d bytes | B:%2d%%..%2d%% D:%d\n", name+" FX", len(canvases), len(raw), minB, maxB, maxD)
 }
 
-func generateArtBossesGo(outPath string, kgRaw, ttRaw, cnRaw, kgFX, ttFX, cnFX []byte) error {
+func generateArtBossesGo(outPath string, kgRaw, hbRaw, ttRaw, cnRaw, kgFX, hbFX, ttFX, cnFX []byte) error {
 	var sb strings.Builder
 	sb.WriteString(bakeart.ApacheHeader)
 	sb.WriteString("\n// Code generated by examples/chibitenshi/tools/bake_bosses; DO NOT EDIT.\n\n")
@@ -900,6 +1054,9 @@ func generateArtBossesGo(outPath string, kgRaw, ttRaw, cnRaw, kgFX, ttFX, cnFX [
 	sb.WriteString("// King Grumblepuff: 48x40, 12 frames x 30 tiles x 32 B = 11,520 bytes.\n")
 	sb.WriteString(bakeart.FormatGoStringConst("kingGrumbleFrames", kgRaw))
 	sb.WriteString("\n")
+	sb.WriteString("// Queen Honeybell: 48x48, 12 frames x 36 tiles x 32 B = 13,824 bytes.\n")
+	sb.WriteString(bakeart.FormatGoStringConst("queenHoneybellFrames", hbRaw))
+	sb.WriteString("\n")
 	sb.WriteString("// Captain Ticktock: 48x48, 14 frames x 36 tiles x 32 B = 16,128 bytes.\n")
 	sb.WriteString(bakeart.FormatGoStringConst("captainTicktockFrames", ttRaw))
 	sb.WriteString("\n")
@@ -908,6 +1065,9 @@ func generateArtBossesGo(outPath string, kgRaw, ttRaw, cnRaw, kgFX, ttFX, cnFX [
 	sb.WriteString("\n")
 	sb.WriteString("// Stage 0 Boss FX (King Grumblepuff): 16 tiles x 32 B = 512 bytes.\n")
 	sb.WriteString(bakeart.FormatGoStringConst("bossFXKingGrumble", kgFX))
+	sb.WriteString("\n")
+	sb.WriteString("// Stage 1 Boss FX (Queen Honeybell): 16 tiles x 32 B = 512 bytes.\n")
+	sb.WriteString(bakeart.FormatGoStringConst("bossFXHoneybell", hbFX))
 	sb.WriteString("\n")
 	sb.WriteString("// Stage 2 Boss FX (Captain Ticktock): 16 tiles x 32 B = 512 bytes.\n")
 	sb.WriteString(bakeart.FormatGoStringConst("bossFXTicktock", ttFX))
@@ -950,24 +1110,34 @@ func makeFXRow(canvases []*bakeart.Canvas, labels []string) []bakeart.QACell {
 
 func main() {
 	kgFrames := buildKingGrumblepuffFrames()
+	hbFrames := buildQueenHoneybellFrames()
 	ttFrames := buildCaptainTicktockFrames()
 	cnFrames := buildCountNemuFrames()
 
 	kgRaw, kgDec := auditAndEncodeBoss("King Grumblepuff", kgFrames, bakeart.PiecesBossKing48x40, 11520)
+	hbRaw, hbDec := auditAndEncodeBoss("Queen Honeybell", hbFrames, bakeart.PiecesBossTick48x48, 13824)
 	ttRaw, ttDec := auditAndEncodeBoss("Captain Ticktock", ttFrames, bakeart.PiecesBossTick48x48, 16128)
 	cnRaw, cnDec := auditAndEncodeBoss("Count Nemu", cnFrames, bakeart.PiecesBossNemu64x56, 28672)
 
 	kgFXCanvases, kgFXLabels, kgFXRaw := buildKingGrumbleFX()
+	hbFXCanvases, hbFXLabels, hbFXRaw := buildHoneybellFX()
 	ttFXCanvases, ttFXLabels, ttFXRaw := buildTicktockFX()
 	cnFXCanvases, cnFXLabels, cnFXRaw := buildCountNemuFX()
 
 	auditFX("King Grumblepuff", kgFXCanvases, kgFXRaw, 512)
+	auditFX("Queen Honeybell", hbFXCanvases, hbFXRaw, 512)
 	auditFX("Captain Ticktock", ttFXCanvases, ttFXRaw, 512)
 	auditFX("Count Nemu", cnFXCanvases, cnFXRaw, 1024)
 
 	for _, f := range []int{6, 10, 11} {
 		if a := kgDec[f].AuditSprite(); a.MaxY != 39 {
 			fmt.Printf("BASELINE FAIL King Grumblepuff F%d: MaxY=%d, want 39\n", f, a.MaxY)
+			totalHygieneErrors++
+		}
+	}
+	for _, f := range []int{10, 11} {
+		if a := hbDec[f].AuditSprite(); a.MaxY != 47 {
+			fmt.Printf("BASELINE FAIL Queen Honeybell F%d: MaxY=%d, want 47\n", f, a.MaxY)
 			totalHygieneErrors++
 		}
 	}
@@ -982,7 +1152,7 @@ func main() {
 	}
 
 	outGo := "examples/chibitenshi/art_bosses.go"
-	if err := generateArtBossesGo(outGo, kgRaw, ttRaw, cnRaw, kgFXRaw, ttFXRaw, cnFXRaw); err != nil {
+	if err := generateArtBossesGo(outGo, kgRaw, hbRaw, ttRaw, cnRaw, kgFXRaw, hbFXRaw, ttFXRaw, cnFXRaw); err != nil {
 		log.Fatalf("write %s: %v", outGo, err)
 	}
 	fmt.Printf("Wrote %s\n", outGo)
@@ -991,13 +1161,16 @@ func main() {
 	var rows [][]bakeart.QACell
 	rows = append(rows, makeRow("KING GP", kgDec[0:6], 0, true))
 	rows = append(rows, makeRow("KING GP", kgDec[6:12], 6, true))
+	rows = append(rows, makeRow("HONEYBELL", hbDec[0:6], 0, true))
+	rows = append(rows, makeRow("HONEYBELL", hbDec[6:12], 6, true))
 	rows = append(rows, makeRow("TICKTOCK", ttDec[0:7], 0, true))
 	rows = append(rows, makeRow("TICKTOCK", ttDec[7:14], 7, true))
 	rows = append(rows, makeRow("NEMU", cnDec[0:8], 0, true))
 	rows = append(rows, makeRow("NEMU", cnDec[8:16], 8, true))
-	fxRow1 := append(makeFXRow(kgFXCanvases, kgFXLabels), makeFXRow(ttFXCanvases, ttFXLabels)...)
+	fxRow1 := append(makeFXRow(kgFXCanvases, kgFXLabels), makeFXRow(hbFXCanvases, hbFXLabels)...)
 	rows = append(rows, fxRow1)
-	rows = append(rows, makeFXRow(cnFXCanvases, cnFXLabels))
+	fxRow2 := append(makeFXRow(ttFXCanvases, ttFXLabels), makeFXRow(cnFXCanvases, cnFXLabels)...)
+	rows = append(rows, fxRow2)
 
 	qaImg := bakeart.RenderSpriteContactSheet("CHIBI TENSHI ANIME BOSSES + BOSS FX QA (6X CHECKERBOARD, PAL2 UNIVERSAL)", rows, 6)
 	outQA := "build/qa/bosses_qa.png"

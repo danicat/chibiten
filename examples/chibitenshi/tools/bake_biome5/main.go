@@ -36,6 +36,42 @@ var bayer4 = [4][4]int{
 	{15, 7, 13, 5},
 }
 
+// selOutMapBiome5Pal3 maps Biome5Pal3 surface indices to their hue-shifted 1992 Mega Drive
+// lit-edge selective outline shades (4=dark marble, 7=aged bronze, 9=deep velvet, 12=deep sapphire).
+var selOutMapBiome5Pal3 = [16]uint8{
+	0:  0,
+	1:  1,
+	2:  4,  // bright marble -> dark marble
+	3:  4,  // mid marble -> dark marble
+	4:  9,  // dark marble -> deep velvet
+	5:  7,  // gilded brass -> aged bronze
+	6:  7,  // polished brass -> aged bronze
+	7:  9,  // aged bronze -> deep velvet
+	8:  9,  // royal velvet -> deep velvet
+	9:  9,  // deep velvet -> deep velvet
+	10: 4,  // pure white marble highlight -> dark marble
+	11: 12, // light sapphire -> deep sapphire
+	12: 9,  // deep sapphire -> deep velvet
+	13: 9,  // royal crimson -> deep velvet
+	14: 7,  // starlight brass glint -> aged bronze
+	15: 12, // celestial sapphire -> deep sapphire
+}
+
+func pruneSelOut(c *bakeart.Canvas) {
+	bakeart.PruneExtBlackDoubles(c, 1, func(x, y int) uint8 {
+		dirs := [4][2]int{{0, -1}, {-1, 0}, {1, 0}, {0, 1}}
+		for _, d := range dirs {
+			v := c.Get(x+d[0], y+d[1])
+			if v != 0 && v != 1 {
+				if s := selOutMapBiome5Pal3[v&0x0F]; s != 0 && s != 1 {
+					return s
+				}
+			}
+		}
+		return 9
+	})
+}
+
 func wrapX(x, w int) int {
 	r := x % w
 	if r < 0 {
@@ -361,11 +397,12 @@ func buildPanorama() *bakeart.Canvas {
 	for rep := 0; rep < 2; rep++ {
 		ox := rep * 128
 		// Grand background brass wheel cresting cleanly inside y=49..79 (cy=70, rOuter=20 -> top at y=50!)
-		drawBrassGear(c, ox+30, 70, 20, 16, 6, 14, 6, 48, 79, 0.14, 6, 7, 8, 13, 15)
+		// Lower-contrast atmospheric brass (6/7/8 + soft 10 rim) so foreground sprites & Plane A pop cleanly.
+		drawBrassGear(c, ox+30, 70, 20, 16, 6, 14, 6, 48, 79, 0.14, 6, 7, 8, 6, 10)
 		// Interlocking smaller pinion wheel nestled cleanly beside it (cy=61, rOuter=11 -> top at y=50!)
-		drawBrassGear(c, ox+60, 61, 11, 8, 4, 10, 4, 48, 79, 0.42, 6, 7, 8, 13, 15)
+		drawBrassGear(c, ox+60, 61, 11, 8, 4, 10, 4, 48, 79, 0.42, 6, 7, 8, 6, 10)
 		// Second grand brass gear with tall proud rim (cy=68, rOuter=18 -> top at y=50!)
-		drawBrassGear(c, ox+98, 68, 18, 14, 5, 12, 5, 48, 79, 0.25, 6, 7, 8, 13, 15)
+		drawBrassGear(c, ox+98, 68, 18, 14, 5, 12, 5, 48, 79, 0.25, 6, 7, 8, 6, 10)
 	}
 
 	// Drifting starlit night clouds floating in front of the gears' lower halves (128px period).
@@ -585,10 +622,10 @@ func buildPanorama() *bakeart.Canvas {
 	// (Arch centers are at x = 16, 48, 80, 112 inside each 128px cycle!)
 	for rep := 0; rep < 2; rep++ {
 		ox := rep * 128
-		drawBrassGear(c, ox+16, 132, 14, 11, 4, 12, 5, 117, 143, 0.2, 6, 7, 8, 13, 15)
-		drawBrassGear(c, ox+48, 128, 10, 8, 3, 10, 4, 117, 143, 0.55, 6, 7, 8, 13, 15)
-		drawBrassGear(c, ox+80, 133, 15, 12, 4, 12, 6, 117, 143, 0.05, 6, 7, 8, 13, 15)
-		drawBrassGear(c, ox+112, 129, 11, 8, 3, 10, 4, 117, 143, 0.35, 6, 7, 8, 13, 15)
+		drawBrassGear(c, ox+16, 132, 14, 11, 4, 12, 5, 117, 143, 0.2, 6, 7, 8, 6, 11)
+		drawBrassGear(c, ox+48, 128, 10, 8, 3, 10, 4, 117, 143, 0.55, 6, 7, 8, 6, 11)
+		drawBrassGear(c, ox+80, 133, 15, 12, 4, 12, 6, 117, 143, 0.05, 6, 7, 8, 6, 11)
+		drawBrassGear(c, ox+112, 129, 11, 8, 3, 10, 4, 117, 143, 0.35, 6, 7, 8, 6, 11)
 	}
 
 	// Arched royal viaduct spanning cleanly across y=112..143 (32px arch rhythm = 8 arches across 256px)
@@ -719,18 +756,14 @@ func buildPanorama() *bakeart.Canvas {
 				col = 9 // Subtle distant starlight mist fleck
 			case ty == 6 && tx == 1:
 				col = 9
-			case ty == 1 || ty == 5:
-				if tx%2 == 0 {
-					col = 11 // Deep midnight indigo mist ripple
-				} else {
-					col = 1
-				}
-			case ty == 3 || ty == 7:
-				if (tx+ty)%4 == 0 {
-					col = 14 // Soft horizontal violet nebula streak
-				} else {
-					col = 1
-				}
+			case ty == 1 && (tx >= 1 && tx <= 4):
+				col = 11 // Calm horizontal midnight-indigo mist ripple
+			case ty == 5 && (tx >= 4 && tx <= 7):
+				col = 11
+			case ty == 3 && (tx == 2 || tx == 3):
+				col = 14 // Soft horizontal violet nebula streak
+			case ty == 7 && (tx == 5 || tx == 6):
+				col = 14
 			default:
 				col = 1 // Deep royal velvet night
 			}
@@ -832,8 +865,12 @@ func buildGround16x6() *bakeart.Canvas {
 
 	// --- Row 0 (y=0..7): Royal Crimson Carpet Runner + Gilded Brass Edging + Celestial Marble Cornice ---
 	for x := 0; x < W; x++ {
-		// y=0: crisp dark ink top edge with occasional starlight highlight studs
-		c.Set(x, 0, 1)
+		// y=0: crisp 1px hue-shifted aged-bronze sel-out top edge (9 at column seams)
+		if x%32 == 0 || x%32 == 31 {
+			c.Set(x, 0, 9)
+		} else {
+			c.Set(x, 0, 7)
+		}
 		// y=1: gilded gold carpet border piping (5, 14)
 		if x%8 == 2 || x%8 == 3 {
 			c.Set(x, 1, 14)
@@ -1055,7 +1092,7 @@ func buildBridge2x2() *bakeart.Canvas {
 
 	// Walkable gilded brass & celestial marble deck (y=0..5)
 	for x := 0; x < 16; x++ {
-		c.Set(x, 0, 1)
+		c.Set(x, 0, 7) // Hue-shifted aged bronze top sel-out
 		if x%4 == 1 {
 			c.Set(x, 1, 14) // Starlight brass specular
 		} else {
@@ -1111,30 +1148,36 @@ func buildBridge2x2() *bakeart.Canvas {
 	}
 
 	// Central decorative sapphire & gold clock-medallion hanging cleanly beneath the deck
-	c.FillCircle(7, 9, 3, 1)
-	c.FillCircle(8, 9, 3, 1)
+	// Crisp 1px aged-bronze sel-out (7) on lit sides, pure-ink (1) on deep underside.
+	c.FillRect(5, 7, 6, 5, 7)
 	c.FillRect(6, 7, 4, 5, 5)
 	c.FillRect(7, 8, 2, 3, 15)
 	c.Set(7, 8, 14)
 
-	// Clean dark ink underside rim along the open arch
+	// Clean underside rim along the open arch: aged-bronze sel-out (7) on arch spandrels,
+	// pure ink (1) on deepest bottom tips (legs & medallion bottom).
 	for x := 2; x <= 13; x++ {
 		for y := 14; y >= 7; y-- {
 			if c.Get(x, y) != 0 {
 				if y+1 < 16 && c.Get(x, y+1) == 0 {
-					c.Set(x, y+1, 1)
+					if x >= 6 && x <= 9 {
+						c.Set(x, y+1, 1) // Deep medallion underside
+					} else {
+						c.Set(x, y+1, 7) // Aged-bronze arch soffit sel-out
+					}
 				}
 				break
 			}
 		}
 	}
 
-	// Clean dark ink inner vertical edges along the lower gilded brass legs (x=1,14 at y=12..13)
-	c.Set(2, 12, 1)
-	c.Set(2, 13, 1)
-	c.Set(13, 12, 1)
-	c.Set(13, 13, 1)
+	// Clean aged-bronze sel-out inner vertical edges along the lower gilded brass legs (x=2,13 at y=12..13)
+	c.Set(2, 12, 7)
+	c.Set(2, 13, 7)
+	c.Set(13, 12, 7)
+	c.Set(13, 13, 7)
 
+	pruneSelOut(c)
 	return c
 }
 
@@ -1145,7 +1188,7 @@ func buildLedge3x2() *bakeart.Canvas {
 
 	// Full top marble & crimson-runner deck (x=1..22, y=1..6)
 	for x := 1; x <= 22; x++ {
-		c.Set(x, 0, 1)
+		c.Set(x, 0, 7) // Hue-shifted aged bronze top sel-out
 		// Gilded brass top lip
 		if x%4 == 1 {
 			c.Set(x, 1, 14)
@@ -1168,10 +1211,15 @@ func buildLedge3x2() *bakeart.Canvas {
 		c.Set(x, 6, 4)
 		c.Set(x, 7, 1)
 	}
-	// Rounded gilded end caps (x=0 and x=23)
+	// Rounded gilded end caps (x=0 and x=23) with hue-shifted sel-out on lit upper edges
 	for y := 1; y <= 6; y++ {
-		c.Set(0, y, 1)
-		c.Set(23, y, 1)
+		if y <= 4 {
+			c.Set(0, y, 7)
+			c.Set(23, y, 7)
+		} else {
+			c.Set(0, y, 9)
+			c.Set(23, y, 9)
+		}
 	}
 	c.Set(1, 3, 5)
 	c.Set(1, 4, 6)
@@ -1198,9 +1246,16 @@ func buildLedge3x2() *bakeart.Canvas {
 	}
 	// Decorative curved brass scroll brackets on left (x=1..6) & right (x=17..22) ends
 	for y := 8; y <= 13; y++ {
-		c.Set(1, y, 1)
-		c.Set(22, y, 1)
+		if y <= 11 {
+			c.Set(1, y, 7)
+			c.Set(22, y, 7)
+		} else {
+			c.Set(1, y, 9)
+			c.Set(22, y, 9)
+		}
 	}
+	c.Set(1, 7, 9)
+	c.Set(22, 7, 9)
 	c.Set(2, 8, 14)
 	c.Set(2, 9, 5)
 	c.Set(2, 10, 6)
@@ -1245,7 +1300,8 @@ func buildDecorA2x1() *bakeart.Canvas {
 	c.FillRect(5, 6, 6, 1, 2)
 	c.FillRect(3, 7, 10, 1, 7)
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome5Pal3, 1)
+	pruneSelOut(c)
 	return c
 }
 
@@ -1267,15 +1323,16 @@ func buildDecorB2x2() *bakeart.Canvas {
 
 	// Hanging royal crimson velvet banner with swallowtail notch (x=4..11, y=5..12)
 	c.FillRect(4, 5, 8, 7, 13)
-	// Gold side trim & shadow fold
+	// 2-step cel-shaded velvet fold shadow along right side + gold trim
 	for y := 5; y <= 11; y++ {
 		c.Set(4, y, 5)
+		c.Set(10, y, 8)
 		c.Set(11, y, 6)
 	}
 	// Swallowtail banner tips at y=12
 	c.Set(4, 12, 5)
 	c.Set(5, 12, 13)
-	c.Set(10, 12, 13)
+	c.Set(10, 12, 8)
 	c.Set(11, 12, 6)
 	// Golden star crest embroidered on the crimson banner
 	c.Set(7, 7, 14)
@@ -1293,7 +1350,8 @@ func buildDecorB2x2() *bakeart.Canvas {
 	c.FillRect(4, 14, 8, 1, 3)
 	c.FillRect(3, 15, 10, 1, 7)
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome5Pal3, 1)
+	pruneSelOut(c)
 	return c
 }
 
@@ -1302,10 +1360,10 @@ func buildDecorB2x2() *bakeart.Canvas {
 func buildDecorC2x1() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 8)
 
-	// Top continuous polished brass handrail (y=0..2) with 1px dark ink over open filigree cutouts
+	// Top continuous polished brass handrail (y=0..2) with hue-shifted bronze top sel-out
 	for x := 0; x < 16; x++ {
 		bx := x % 8
-		c.Set(x, 0, 1)
+		c.Set(x, 0, 7)
 		if bx == 1 || bx == 2 {
 			c.Set(x, 1, 14) // Starlight brass specular
 		} else {
@@ -1324,38 +1382,38 @@ func buildDecorC2x1() *bakeart.Canvas {
 	//   and framed by continuous 1px dark ink so zero pixels float disconnected in transparent space.
 	for bay := 0; bay < 2; bay++ {
 		ox := bay * 8
-		// Vertical brass post (bx=0) with 1px ink flanks (bx=1, bx=7)
+		// Vertical brass post (bx=0) with 1px aged-bronze sel-out flanks (bx=1, bx=7)
 		c.Set(ox+0, 3, 5)
 		c.Set(ox+0, 4, 5)
 		c.Set(ox+0, 5, 6)
 		c.Set(ox+0, 6, 6)
 		for y := 3; y <= 6; y++ {
-			c.Set(ox+1, y, 1)
-			c.Set(ox+7, y, 1)
+			c.Set(ox+1, y, 7)
+			c.Set(ox+7, y, 7)
 		}
 
 		// Anchored sapphire jewel medallion (bx=3..5, y=3..5) + vertical brass spoke into sill (bx=4, y=6)
-		// and 1px dark ink filigree framing around every jewel pixel (bx=2..6)
-		c.Set(ox+3, 3, 1)
+		// framed by 1px aged-bronze sel-out (7) with deep velvet (9) sill base.
+		c.Set(ox+3, 3, 7)
 		c.Set(ox+4, 3, 14) // Upper starlight brass spoke joining top rail (y=2)
-		c.Set(ox+5, 3, 1)
+		c.Set(ox+5, 3, 7)
 
-		c.Set(ox+2, 4, 1)
+		c.Set(ox+2, 4, 7)
 		c.Set(ox+3, 4, 5)  // Gilded brass left flange
 		c.Set(ox+4, 4, 15) // Celestial sapphire jewel core
 		c.Set(ox+5, 4, 6)  // Polished brass right flange
-		c.Set(ox+6, 4, 1)
+		c.Set(ox+6, 4, 7)
 
-		c.Set(ox+3, 5, 1)
+		c.Set(ox+3, 5, 7)
 		c.Set(ox+4, 5, 6) // Lower brass spoke joining sill (y=6)
-		c.Set(ox+5, 5, 1)
+		c.Set(ox+5, 5, 7)
 
-		// Lower sill ink rim (y=6) with brass spoke base at bx=4
-		c.Set(ox+2, 6, 1)
-		c.Set(ox+3, 6, 1)
+		// Lower sill sel-out rim (y=6) with brass spoke base at bx=4
+		c.Set(ox+2, 6, 9)
+		c.Set(ox+3, 6, 9)
 		c.Set(ox+4, 6, 6)
-		c.Set(ox+5, 6, 1)
-		c.Set(ox+6, 6, 1)
+		c.Set(ox+5, 6, 9)
+		c.Set(ox+6, 6, 9)
 	}
 
 	// Solid bottom celestial marble sill along y=7
@@ -1458,7 +1516,8 @@ func buildShrine4x4() *bakeart.Canvas {
 	c.Set(16, 1, 14)
 	c.Set(17, 1, 5)
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome5Pal3, 1)
+	pruneSelOut(c)
 	return c
 }
 
@@ -1474,7 +1533,7 @@ func buildTunnel4x3() *bakeart.Canvas {
 		for x := 0; x < 32; x++ {
 			switch {
 			case y == 0:
-				c.Set(x, y, 1)
+				c.Set(x, y, 4) // Hue-shifted dark marble top sel-out
 			case y == 1:
 				c.Set(x, y, 2)
 				if x%8 == 1 || x%8 == 2 {
@@ -1514,8 +1573,12 @@ func buildTunnel4x3() *bakeart.Canvas {
 				continue
 			}
 
-			// Inside solid archway framing
-			if x == 0 || x == 31 || y == 23 {
+			// Inside solid archway framing (lit left edge uses dark marble sel-out 4; bottom jambs use deep velvet 9)
+			if x == 0 && y < 23 {
+				c.Set(x, y, 4)
+			} else if y == 23 {
+				c.Set(x, y, 9)
+			} else if x == 0 || x == 31 {
 				c.Set(x, y, 1)
 			} else if x == 1 || x == 27 {
 				c.Set(x, y, 10) // Marble inner/outer bright highlight
@@ -1526,10 +1589,10 @@ func buildTunnel4x3() *bakeart.Canvas {
 			} else if x == 4 || x == 30 {
 				c.Set(x, y, 4)
 			} else if y >= 19 {
-				// Arch spandrel dark ink inner arch edge & brass corbel trim
+				// Arch spandrel aged-bronze sel-out inner arch edge & brass corbel trim
 				d := math.Sqrt((dx*dx)/(10.5*10.5) + (dy*dy)/(5.5*5.5))
 				if d < 1.15 {
-					c.Set(x, y, 1)
+					c.Set(x, y, 7)
 				} else if d < 1.35 {
 					c.Set(x, y, 5)
 				} else {
@@ -1538,14 +1601,14 @@ func buildTunnel4x3() *bakeart.Canvas {
 			}
 		}
 	}
-	// Crisp dark ink underside along the center arch crown (y=19, x=7..24)
-	for x := 7; x <= 24; x++ {
+	// Crisp dark ink underside along the center arch crown (y=19, x=8..23)
+	for x := 8; x <= 23; x++ {
 		c.Set(x, 19, 1)
 	}
-	// Clean inner dark ink outline along vertical crawl opening sides (x=4 and x=27, y=19..23)
-	for y := 19; y <= 23; y++ {
-		c.Set(4, y, 1)
-		c.Set(27, y, 1)
+	// Clean dark marble sel-out along vertical crawl opening sides (x=4 and x=27, y=19..22)
+	for y := 19; y <= 22; y++ {
+		c.Set(4, y, 4)
+		c.Set(27, y, 4)
 	}
 	// Brass rivets along the side piers
 	for _, ry := range []int{13, 19} {
@@ -1609,7 +1672,7 @@ func buildPillar4x4() *bakeart.Canvas {
 
 	// --- Top Row (y=0..7): Sculpted Celestial Marble Capital + Gilded Brass Crown ---
 	for x := 0; x < 32; x++ {
-		c.Set(x, 0, 1)
+		c.Set(x, 0, 4) // Hue-shifted dark marble top sel-out
 		if x >= 1 && x <= 30 {
 			c.Set(x, 1, 10)
 			if x > 22 {
@@ -1625,8 +1688,12 @@ func buildPillar4x4() *bakeart.Canvas {
 			c.Set(x, 6, 4)
 			c.Set(x, 7, 1)
 		} else {
+			edgeCol := uint8(1)
+			if x == 0 {
+				edgeCol = 4 // Lit left edge dark marble sel-out
+			}
 			for y := 1; y <= 7; y++ {
-				c.Set(x, y, 1)
+				c.Set(x, y, edgeCol)
 			}
 		}
 	}
@@ -1634,7 +1701,7 @@ func buildPillar4x4() *bakeart.Canvas {
 	// --- Middle Two Rows (y=8..23): Fluted Marble Shafts + Royal Velvet Panel + Brass Straps ---
 	for y := 8; y <= 23; y++ {
 		// Left outer outline & fluted marble column (x=0..6)
-		c.Set(0, y, 1)
+		c.Set(0, y, 4) // Lit left edge dark marble sel-out
 		c.Set(1, y, 10)
 		c.Set(2, y, 2)
 		c.Set(3, y, 3)
@@ -1697,8 +1764,16 @@ func buildPillar4x4() *bakeart.Canvas {
 			c.Set(x, 30, 7) // Bronze base edge
 			c.Set(x, 31, 1)
 		} else {
+			edgeCol := uint8(1)
+			if x == 0 {
+				edgeCol = 4 // Lit left edge dark marble sel-out
+			}
 			for y := 25; y <= 31; y++ {
-				c.Set(x, y, 1)
+				if y == 31 {
+					c.Set(x, y, 1)
+				} else {
+					c.Set(x, y, edgeCol)
+				}
 			}
 		}
 	}
@@ -1764,20 +1839,54 @@ func buildHazard2x2() *bakeart.Canvas {
 	}
 	c.Set(7, 8, 14) // Tiny center specular on ruby hub
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome5Pal3, 1)
+	pruneSelOut(c)
 	return c
 }
 
-func auditProp(name string, c *bakeart.Canvas, checkHoles bool) {
-	a := c.AuditSprite()
-	fmt.Printf("  audit %-12s %dx%d  nonZero=%4d  holes=%d  strays=%d  Y=[%d..%d]\n",
-		name, c.W, c.H, a.NonZeroPixels, a.InteriorHoleCount, a.StrayPixelCount, a.MinY, a.MaxY)
+func checkNoBlankTiles(name string, c *bakeart.Canvas) error {
+	for ty := 0; ty < c.H/8; ty++ {
+		for tx := 0; tx < c.W/8; tx++ {
+			nonZero := 0
+			for py := 0; py < 8; py++ {
+				for px := 0; px < 8; px++ {
+					if c.Get(tx*8+px, ty*8+py) != 0 {
+						nonZero++
+					}
+				}
+			}
+			if nonZero == 0 {
+				return fmt.Errorf("%s tile (%d,%d) is completely blank", name, tx, ty)
+			}
+		}
+	}
+	return nil
+}
+
+func auditProp(name string, c *bakeart.Canvas, checkHoles bool, seamMask uint8) {
+	v2 := bakeart.AuditSpriteV2(c, bakeart.SelOutOpts{
+		InkIdx:         1,
+		MaxBlackExtPct: 35,
+		AllowSeamMask:  seamMask,
+	})
+	a := v2.Hygiene
+	s := v2.SelOut
+	fmt.Printf("  audit %-12s %dx%d  nonZero=%4d  holes=%d  strays=%d  blackExt=%2d%%  dbl=%d  Y=[%d..%d]\n",
+		name, c.W, c.H, a.NonZeroPixels, a.InteriorHoleCount, a.StrayPixelCount, s.BlackExteriorPct, s.ExtBlackDoubleCount, a.MinY, a.MaxY)
+	if err := checkNoBlankTiles(name, c); err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
+		os.Exit(1)
+	}
 	if a.StrayPixelCount > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: %s has %d stray pixels: %v\n", name, a.StrayPixelCount, a.StrayPixelCoords)
 		os.Exit(1)
 	}
 	if checkHoles && a.InteriorHoleCount > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: %s has %d interior transparency holes: %v\n", name, a.InteriorHoleCount, a.InteriorHoleCoords)
+		os.Exit(1)
+	}
+	if !s.Pass {
+		fmt.Fprintf(os.Stderr, "FAIL: %s failed Sel-Out V2 audit: %v\n", name, s.Reasons)
 		os.Exit(1)
 	}
 }
@@ -1825,13 +1934,13 @@ func main() {
 	shrine := buildShrine4x4()
 
 	fmt.Println("Auditing Plane A foreground pieces:")
-	auditProp("ground16x6", ground, true)
-	auditProp("bridge2x2", bridge, false) // Arch cutout under deck is open
-	auditProp("ledge3x2", ledge, true)
-	auditProp("decorA2x1", decorA, true)
-	auditProp("decorB2x2", decorB, true)
-	auditProp("decorC2x1", decorC, false) // Balustrade has intentional open filigree windows
-	auditProp("shrine4x4", shrine, true)
+	auditProp("ground16x6", ground, true, bakeart.SeamLeft|bakeart.SeamRight|bakeart.SeamBottom)
+	auditProp("bridge2x2", bridge, true, bakeart.SeamLeft|bakeart.SeamRight)
+	auditProp("ledge3x2", ledge, true, 0)
+	auditProp("decorA2x1", decorA, true, bakeart.SeamBottom)
+	auditProp("decorB2x2", decorB, true, bakeart.SeamBottom)
+	auditProp("decorC2x1", decorC, false, bakeart.SeamLeft|bakeart.SeamRight|bakeart.SeamBottom) // Balustrade has intentional open filigree windows
+	auditProp("shrine4x4", shrine, true, bakeart.SeamBottom)
 
 	fgTiles := make([]byte, 0, 130*32)
 	fgTiles = append(fgTiles, bakeart.EncodePlaneRowMajor(ground)...) // 96 tiles (321..416)
@@ -1853,9 +1962,9 @@ func main() {
 	hazard := buildHazard2x2()
 
 	fmt.Println("Auditing Biome 5 extra pieces:")
-	auditProp("tunnel4x3", tunnel, true)
-	auditProp("pillar4x4", pillar, true)
-	auditProp("hazard2x2", hazard, true)
+	auditProp("tunnel4x3", tunnel, true, bakeart.SeamLeft|bakeart.SeamRight)
+	auditProp("pillar4x4", pillar, true, bakeart.SeamBottom)
+	auditProp("hazard2x2", hazard, true, bakeart.SeamLeft|bakeart.SeamRight|bakeart.SeamBottom)
 
 	extraTiles := make([]byte, 0, 32*32)
 	extraTiles = append(extraTiles, bakeart.EncodePlaneRowMajor(tunnel)...) // 12 tiles (801..812)

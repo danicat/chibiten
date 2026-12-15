@@ -92,6 +92,8 @@ func buildStage1Tunnel() *bakeart.Canvas {
 			switch {
 			case by == 0 || bx == 0:
 				c.Set(x, y, 7) // mortar groove
+			case by == 1 && bx == 1:
+				c.Set(x, y, 10) // sunlit sandstone corner specular glint
 			case by == 1:
 				c.Set(x, y, 5) // top sunlit sandstone bevel
 			case by == 5:
@@ -134,16 +136,16 @@ func buildStage1Tunnel() *bakeart.Canvas {
 			}
 		}
 	}
-	// Recessed arch rim (earthDark 7 on sides, deep ink 1 on upper shadow lip) & voussoirs
+	// Recessed arch rim (earthDark 7 on jambs/chamfers, deep ink 1 strictly on center arch crown) & voussoirs
 	for y := 18; y < 24; y++ {
 		for x := 4; x <= 27; x++ {
 			if c.Get(x, y) == 0 {
 				continue
 			}
-			if archCut(x, y+1) {
-				c.Set(x, y, 1) // deep shadow lip under arch crown
-			} else if archCut(x-1, y) || archCut(x+1, y) || archCut(x, y-1) {
-				c.Set(x, y, 7) // warm earth sel-out on arch jambs
+			if archCut(x, y+1) && x >= 11 && x <= 20 {
+				c.Set(x, y, 1) // deep shadow lip strictly under center arch crown
+			} else if archCut(x, y+1) || archCut(x-1, y) || archCut(x+1, y) || archCut(x, y-1) {
+				c.Set(x, y, 7) // warm earth sel-out on arch jambs & chamfers
 			} else if archCut(x-2, y) || archCut(x+2, y) || archCut(x, y+2) || archCut(x-1, y+1) || archCut(x+1, y+1) {
 				c.Set(x, y, 5) // sunlit sandstone voussoir bevel
 			}
@@ -234,12 +236,16 @@ func buildStage1Pillar() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 32)
 	c.Fill(6)
 
-	// Top cornice cap (y=0..5)
+	// Top cornice cap (y=0..5) with carved 16-bit dentil molding
 	for x := 0; x < 32; x++ {
 		c.Set(x, 0, 7)
 		c.Set(x, 1, 10) // sunlit bright rim
 		c.Set(x, 2, 5)
-		c.Set(x, 3, 6)
+		if x%4 == 1 || x%4 == 2 {
+			c.Set(x, 3, 5) // raised dentil highlight
+		} else {
+			c.Set(x, 3, 7) // recessed dentil groove
+		}
 		c.Set(x, 4, 7)
 		c.Set(x, 5, 1)
 	}
@@ -257,6 +263,8 @@ func buildStage1Pillar() *bakeart.Canvas {
 			switch {
 			case by == 0 || bx == 0:
 				c.Set(x, y, 7) // mortar shadow
+			case by == 1 && bx == 1:
+				c.Set(x, y, 10) // sunlit corner specular glint
 			case by == 1:
 				c.Set(x, y, 5) // top bevel
 			case by == 6:
@@ -269,19 +277,28 @@ func buildStage1Pillar() *bakeart.Canvas {
 				c.Set(x, y, 6)
 			}
 		}
+		// Sculpted left & right vertical pilaster fluting
 		c.Set(0, y, 7)
-		c.Set(1, y, 5)
+		if y%7 == 1 {
+			c.Set(1, y, 10)
+		} else {
+			c.Set(1, y, 5)
+		}
 		c.Set(2, y, 5)
 		c.Set(3, y, 7)
 		c.Set(28, y, 5)
-		c.Set(29, y, 7)
+		c.Set(29, y, 6)
 		c.Set(30, y, 7)
 		c.Set(31, y, 7)
 	}
 	// Bottom stone plinth base (y=27..31)
 	for x := 0; x < 32; x++ {
 		c.Set(x, 27, 7)
-		c.Set(x, 28, 5)
+		if x%8 == 1 {
+			c.Set(x, 28, 10)
+		} else {
+			c.Set(x, 28, 5)
+		}
 		c.Set(x, 29, 6)
 		c.Set(x, 30, 7)
 		c.Set(x, 31, 1)
@@ -318,17 +335,18 @@ func buildStage1Pillar() *bakeart.Canvas {
 	return c
 }
 
-// buildStage1Hazard builds the 2x2 (16x16) Stage 1 prickly meadow bramble thorns with dark-green sel-out.
+// buildStage1Hazard builds the 2x2 (16x16) Stage 1 prickly meadow bramble thorns with dark-green sel-out
+// and crisp sunlit rose/gold thorn tips for instant 60 FPS hazard readability.
 func buildStage1Hazard() *bakeart.Canvas {
 	return fromGrid([]string{
 		"................",
 		"..4.........4...",
-		".4D4.......4D4..",
+		".4A4.......4A4..",
 		".4ED4..4...4DE4.",
-		"4D3D4.4D4..43D4.",
-		"43334.4ED4.4334.",
+		"4D3D4.4A4..43D4.",
+		"43234.4ED4.4234.",
 		"43234443D4442344",
-		"4234343334343234",
+		"4234343234343234",
 		"4341334343314344",
 		"4413234143231434",
 		"4334433433443344",
@@ -340,6 +358,59 @@ func buildStage1Hazard() *bakeart.Canvas {
 	})
 }
 
+// auditStage1ExtraTiles enforces solid & frontal-priority tile hygiene on stage1ExtraTiles (801..832):
+// - Every 8x8 tile in s1Tunnel (12t), s1Pillar (16t), and s1Hazard (4t) must be non-blank.
+// - All 4 interior solid masonry tiles of s1Tunnel (row 1: y=8..15) and all 16 tiles of s1Pillar
+//   must be 100% opaque (64/64 non-zero pixels, zero unintended transparency holes when stamped
+//   as solid terrain or prio=true foreground arches/pillars).
+func auditStage1ExtraTiles(s1Tunnel, s1Pillar, s1Hazard *bakeart.Canvas) error {
+	checkTileNonBlank := func(name string, c *bakeart.Canvas) error {
+		cols, rows := c.W/8, c.H/8
+		for ty := 0; ty < rows; ty++ {
+			for tx := 0; tx < cols; tx++ {
+				nz := 0
+				for py := 0; py < 8; py++ {
+					for px := 0; px < 8; px++ {
+						if c.Get(tx*8+px, ty*8+py) != 0 {
+							nz++
+						}
+					}
+				}
+				if nz == 0 {
+					return fmt.Errorf("%s tile (%d,%d) is completely blank", name, tx, ty)
+				}
+			}
+		}
+		return nil
+	}
+	if err := checkTileNonBlank("S1_TUNNEL", s1Tunnel); err != nil {
+		return err
+	}
+	if err := checkTileNonBlank("S1_PILLAR", s1Pillar); err != nil {
+		return err
+	}
+	if err := checkTileNonBlank("S1_HAZARD", s1Hazard); err != nil {
+		return err
+	}
+	// Verify S1_TUNNEL middle masonry band (y=8..15, tiles 4..7) has 0 transparent pixels.
+	for y := 8; y < 16; y++ {
+		for x := 0; x < 32; x++ {
+			if s1Tunnel.Get(x, y) == 0 {
+				return fmt.Errorf("S1_TUNNEL solid masonry band has transparent pixel at (%d,%d)", x, y)
+			}
+		}
+	}
+	// Verify all 16 tiles of S1_PILLAR (32x32) are 100% opaque (0 transparent pixels).
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			if s1Pillar.Get(x, y) == 0 {
+				return fmt.Errorf("S1_PILLAR solid tile has transparent pixel at (%d,%d)", x, y)
+			}
+		}
+	}
+	return nil
+}
+
 // =============================================================================
 // PART B: Shared Extended Art (192 tiles = 6144 bytes, VRAM 833..1024)
 // Pal 2 Universal:
@@ -349,66 +420,68 @@ func buildStage1Hazard() *bakeart.Canvas {
 //   C=emerald{1,7,3}, D=deepTeal{0,4,3}, E=skyCyan{2,6,7}, F=royalCobalt{1,3,6}
 // =============================================================================
 
-// buildDlgBoxTiles builds the 8 tiles (TL, T, TR, L, R, BL, B, BR) for the 9-slice Dialogue Box.
-// UI chrome: crisp high-contrast Pal 3 locked (1=ink, A=white highlight, B=pastel fill, C=periwinkle bevel).
+// buildDlgBoxTiles builds the 8 tiles (TL, T, TR, L, R, BL, B, BR) for the 9-slice JRPG Dialogue Box.
+// Authentic 16-bit double-beveled ornamental frame using Pal 3 HUD-locked indices:
+// 1=ink outline, A=white specular bevel, B=pastel fill (index 11), C=royal cobalt molding,
+// plus E=luminous biome gem accent (gold in Stages 1/2/3/5, aurora emerald in Stage 4) for corner rivets.
 func buildDlgBoxTiles() [8]*bakeart.Canvas {
 	tl := fromGrid([]string{
 		".1111111",
-		"11CCCCCC",
-		"1CAAAAAA",
-		"1CAABBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
+		"11AAAAAA",
+		"1AAEACCC",
+		"1AEEC111",
+		"1AAC1AAA",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
 	})
 	top := fromGrid([]string{
 		"11111111",
-		"CCCCCCCC",
 		"AAAAAAAA",
-		"BBBBBBBB",
-		"BBBBBBBB",
+		"CCCCCCCC",
+		"11111111",
+		"AAAAAAAA",
 		"BBBBBBBB",
 		"BBBBBBBB",
 		"BBBBBBBB",
 	})
 	tr := fromGrid([]string{
 		"1111111.",
-		"CCCCCC11",
-		"AAAAAAC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
+		"AAAAAA11",
+		"CCCAAEC1",
+		"111CEEC1",
+		"AAAC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
 	})
 	left := fromGrid([]string{
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
 	})
 	right := fromGrid([]string{
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
 	})
 	bl := fromGrid([]string{
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CABBBBB",
-		"1CCCCCCC",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1ABBB",
+		"1AC1CCCC",
+		"1AAE1111",
+		"1AEECAAA",
 		"11CCCCCC",
 		".1111111",
 	})
@@ -416,23 +489,80 @@ func buildDlgBoxTiles() [8]*bakeart.Canvas {
 		"BBBBBBBB",
 		"BBBBBBBB",
 		"BBBBBBBB",
-		"BBBBBBBB",
-		"BBBBBBBB",
 		"CCCCCCCC",
+		"11111111",
+		"AAAAAAAA",
 		"CCCCCCCC",
 		"11111111",
 	})
 	br := fromGrid([]string{
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"BBBBBBC1",
-		"CCCCCCC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"BBBC1AC1",
+		"CCCC1AC1",
+		"111CAEC1",
+		"AAACEEC1",
 		"CCCCCC11",
 		"1111111.",
 	})
 	return [8]*bakeart.Canvas{tl, top, tr, left, right, bl, bot, br}
+}
+
+// buildDlgBoxExtTiles builds the 5 companion JRPG dialogue chrome tiles (VRAM 1013..1017, Pal 3):
+// divV (vertical portrait-well separator), divTop (top T-junction), divBot (bottom T-junction),
+// nameGem (speaker header diamond emblem), and nameRule (engraved horizontal filigree rule).
+func buildDlgBoxExtTiles() [5]*bakeart.Canvas {
+	divV := fromGrid([]string{
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+	})
+	divTop := fromGrid([]string{
+		"11111111",
+		"AAAAAAAA",
+		"CCCACCCC",
+		"111AC111",
+		"AA1AC1AA",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+	})
+	divBot := fromGrid([]string{
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"BC1AC1AB",
+		"CC1AC1CC",
+		"111AC111",
+		"AAAACAAA",
+		"CCCCCCCC",
+		"11111111",
+	})
+	nameGem := fromGrid([]string{
+		"BBBBBBBB",
+		"BBB11BBB",
+		"BB1AE1BB",
+		"B1AEEC1B",
+		"B1AEEC1B",
+		"BB1CC1BB",
+		"BBB11BBB",
+		"BBBBBBBB",
+	})
+	nameRule := fromGrid([]string{
+		"BBBBBBBB",
+		"BBBBBBBB",
+		"BBBBBBBB",
+		"CCCCCCCC",
+		"AAAAAAAA",
+		"BBBBBBBB",
+		"BBBBBBBB",
+		"BBBBBBBB",
+	})
+	return [5]*bakeart.Canvas{divV, divTop, divBot, nameGem, nameRule}
 }
 
 // buildBossBarTiles builds the 6 opaque Pal 2 Boss HP Bar tiles (capL, empty, half, full, capR, nameplateCap).
@@ -526,16 +656,17 @@ func buildHudChimeTiles() (*bakeart.Canvas, *bakeart.Canvas) {
 	return empty, lit
 }
 
-// buildDlgArrow builds tileDlgArrow (849) on opaque Pal 2 [5] dialogue backing.
+// buildDlgArrow builds tileDlgArrow (849) — crisp golden/white downward advance chevron
+// on opaque Pal 2 [5] dialogue backing.
 func buildDlgArrow() *bakeart.Canvas {
 	return fromGrid([]string{
 		"55555555",
-		"11111111",
-		"14666671",
+		"51155115",
+		"14611671",
+		"14646671",
 		"51666715",
 		"55167155",
 		"55511555",
-		"55555555",
 		"55555555",
 	})
 }
@@ -1697,19 +1828,31 @@ func buildWorldUpgradeRelics() [4]*bakeart.Canvas {
 // QA Assembly Preview Helpers (for visual inspection only)
 // =============================================================================
 
-func assembleDlgBoxPreview(t [8]*bakeart.Canvas) *bakeart.Canvas {
-	c := bakeart.NewCanvas(32, 24)
+func assembleDlgBoxPreview(t [8]*bakeart.Canvas, ext [5]*bakeart.Canvas) *bakeart.Canvas {
+	c := bakeart.NewCanvas(56, 24)
 	c.Fill(11)
 	c.BlitOpaque(t[0], 0, 0)
 	c.BlitOpaque(t[1], 8, 0)
-	c.BlitOpaque(t[1], 16, 0)
-	c.BlitOpaque(t[2], 24, 0)
+	c.BlitOpaque(ext[1], 16, 0) // divTop T-junction
+	c.BlitOpaque(t[1], 24, 0)
+	c.BlitOpaque(t[1], 32, 0)
+	c.BlitOpaque(t[1], 40, 0)
+	c.BlitOpaque(t[2], 48, 0)
+
 	c.BlitOpaque(t[3], 0, 8)
-	c.BlitOpaque(t[4], 24, 8)
+	c.BlitOpaque(ext[0], 16, 8) // divV divider
+	c.BlitOpaque(ext[3], 24, 8) // nameGem
+	c.BlitOpaque(ext[4], 32, 8) // nameRule
+	c.BlitOpaque(ext[4], 40, 8) // nameRule
+	c.BlitOpaque(t[4], 48, 8)
+
 	c.BlitOpaque(t[5], 0, 16)
 	c.BlitOpaque(t[6], 8, 16)
-	c.BlitOpaque(t[6], 16, 16)
-	c.BlitOpaque(t[7], 24, 16)
+	c.BlitOpaque(ext[2], 16, 16) // divBot T-junction
+	c.BlitOpaque(t[6], 24, 16)
+	c.BlitOpaque(t[6], 32, 16)
+	c.BlitOpaque(t[6], 40, 16)
+	c.BlitOpaque(t[7], 48, 16)
 	return c
 }
 
@@ -1781,6 +1924,11 @@ func generateArtSharedExtGo(stage1Extra, sharedExt, combatV2 []byte) string {
 	tileCheckpoint0    uint16 = 957  // 957..988: Pal 2 32x32 Checkpoint Lantern Shrine x 2f (16 tiles/f)
 	tileStageBadgeBase uint16 = 989  // 989..1008: 5 stage select 16x16 badges (4 tiles each)
 	tileCrown100       uint16 = 1009 // 1009..1012: Pal 2 16x16 100% completion crown
+	tileDlgDivV        uint16 = 1013 // Pal 3 JRPG portrait well vertical divider
+	tileDlgDivTop      uint16 = 1014 // Pal 3 JRPG portrait divider top T-junction
+	tileDlgDivBot      uint16 = 1015 // Pal 3 JRPG portrait divider bottom T-junction
+	tileDlgNameGem     uint16 = 1016 // Pal 3 JRPG speaker header diamond emblem
+	tileDlgNameRule    uint16 = 1017 // Pal 3 JRPG speaker header horizontal filigree rule
 
 	tileClawSlash0  uint16 = 712 // 712..729: 24x16 (3x2 = 6 tiles) x 3f (Pal 2)
 	tileHaloSpin0   uint16 = 730 // 730..741: 16x16 (2x2 = 4 tiles) x 3f (Pal 2)
@@ -1827,9 +1975,31 @@ func main() {
 		fmt.Fprintf(os.Stderr, "FATAL: stage1ExtraTiles length = %d, want 1024\n", len(stage1Extra))
 		os.Exit(1)
 	}
+	if err := auditStage1ExtraTiles(s1Tunnel, s1Pillar, s1Hazard); err != nil {
+		fmt.Fprintf(os.Stderr, "FATAL: stage1ExtraTiles solid/frontal audit failed: %v\n", err)
+		os.Exit(1)
+	}
 
 	// --- Build Part B: Shared Extended Art (192 tiles = 6144 bytes) ---
 	dlgTiles := buildDlgBoxTiles()
+	dlgExt := buildDlgBoxExtTiles()
+	// Verify pixel-exact seam continuity for JRPG portrait divider T-junctions.
+	for y := 0; y < 8; y++ {
+		if dlgExt[1].Get(0, y) != dlgTiles[1].Get(7, y) || dlgExt[1].Get(7, y) != dlgTiles[1].Get(0, y) {
+			fmt.Fprintf(os.Stderr, "FATAL: DLG_DIV_TOP horizontal seam mismatch at y=%d\n", y)
+			os.Exit(1)
+		}
+		if dlgExt[2].Get(0, y) != dlgTiles[6].Get(7, y) || dlgExt[2].Get(7, y) != dlgTiles[6].Get(0, y) {
+			fmt.Fprintf(os.Stderr, "FATAL: DLG_DIV_BOT horizontal seam mismatch at y=%d\n", y)
+			os.Exit(1)
+		}
+	}
+	for x := 0; x < 8; x++ {
+		if dlgExt[1].Get(x, 7) != dlgExt[0].Get(x, 0) || dlgExt[0].Get(x, 7) != dlgExt[2].Get(x, 0) {
+			fmt.Fprintf(os.Stderr, "FATAL: DLG_DIV vertical seam mismatch at x=%d\n", x)
+			os.Exit(1)
+		}
+	}
 	bossBar := buildBossBarTiles()
 	chimeEmpty, chimeLit := buildHudChimeTiles()
 	dlgArrow := buildDlgArrow()
@@ -1915,8 +2085,12 @@ func main() {
 	}
 	// 176..179 (1009..1012): 100% Completion Crown 16x16
 	sharedExt = append(sharedExt, bakeart.EncodeSpriteColMajor(crown100)...)
-	// 180..191 (1013..1024): 12 empty reserve tiles
-	sharedExt = append(sharedExt, make([]byte, 12*32)...)
+	// 180..184 (1013..1017): JRPG Dialogue Box Divider T-Junctions & Nameplate Chrome (5 x 8x8, Pal 3)
+	for i := 0; i < 5; i++ {
+		sharedExt = append(sharedExt, bakeart.EncodeSpriteColMajor(dlgExt[i])...)
+	}
+	// 185..191 (1018..1024): 7 empty reserve tiles
+	sharedExt = append(sharedExt, make([]byte, 7*32)...)
 
 	if len(sharedExt) != 192*32 {
 		fmt.Fprintf(os.Stderr, "FATAL: artSharedExtTiles length = %d, want 6144\n", len(sharedExt))
@@ -1983,6 +2157,8 @@ func main() {
 		{"DLG_TL", dlgTiles[0], false, 0}, {"DLG_T", dlgTiles[1], false, 0}, {"DLG_TR", dlgTiles[2], false, 0},
 		{"DLG_L", dlgTiles[3], false, 0}, {"DLG_R", dlgTiles[4], false, 0},
 		{"DLG_BL", dlgTiles[5], false, 0}, {"DLG_B", dlgTiles[6], false, 0}, {"DLG_BR", dlgTiles[7], false, 0},
+		{"DLG_DIVV", dlgExt[0], false, 0}, {"DLG_DIVT", dlgExt[1], false, 0}, {"DLG_DIVB", dlgExt[2], false, 0},
+		{"DLG_GEM", dlgExt[3], false, 0}, {"DLG_RULE", dlgExt[4], false, 0},
 		{"BOSS_CAPL", bossBar[0], false, 0}, {"BOSS_EMPTY", bossBar[1], false, 0}, {"BOSS_HALF", bossBar[2], false, 0},
 		{"BOSS_FULL", bossBar[3], false, 0}, {"BOSS_CAPR", bossBar[4], false, 0}, {"BOSS_ICON", bossBar[5], false, 0},
 		{"HUD_CHIME0", chimeEmpty, false, 0}, {"HUD_CHIME1", chimeLit, false, 0},
@@ -2024,7 +2200,7 @@ func main() {
 	for _, e := range allEntries {
 		if e.checkSelOut {
 			v2 := bakeart.AuditSpriteV2(e.c, bakeart.SelOutOpts{
-				MaxBlackExtPct: 45,
+				MaxBlackExtPct: 35,
 				AllowSeamMask:  e.seamMask,
 			})
 			totalHoles += v2.Hygiene.InteriorHoleCount
@@ -2081,13 +2257,13 @@ func main() {
 	// --- Render 4x Checkerboard v2 QA Contact Sheet ---
 	p3 := bakeart.Stage1Pal3
 	p2 := bakeart.Pal2Universal
-	sel45 := bakeart.SelOutOpts{MaxBlackExtPct: 45}
+	sel45 := bakeart.SelOutOpts{MaxBlackExtPct: 35}
 	rows := [][]bakeart.QACell{
 		// Row 1: Stage 1 Extra Plane A Tiles (Pal 3)
 		{
-			{Label: "S1 TUNNEL 4X3", Canvas: s1Tunnel, Pal: p3, ShowSelOut: true, SelOutOpts: bakeart.SelOutOpts{MaxBlackExtPct: 45, AllowSeamMask: bakeart.SeamLeft | bakeart.SeamRight}},
+			{Label: "S1 TUNNEL 4X3", Canvas: s1Tunnel, Pal: p3, ShowSelOut: true, SelOutOpts: bakeart.SelOutOpts{MaxBlackExtPct: 35, AllowSeamMask: bakeart.SeamLeft | bakeart.SeamRight}},
 			{Label: "S1 PILLAR 4X4", Canvas: s1Pillar, Pal: p3, Opaque: true},
-			{Label: "S1 HAZARD 2X2", Canvas: s1Hazard, Pal: p3, ShowSelOut: true, SelOutOpts: bakeart.SelOutOpts{MaxBlackExtPct: 45, AllowSeamMask: bakeart.SeamBottom}},
+			{Label: "S1 HAZARD 2X2", Canvas: s1Hazard, Pal: p3, ShowSelOut: true, SelOutOpts: bakeart.SelOutOpts{MaxBlackExtPct: 35, AllowSeamMask: bakeart.SeamBottom}},
 		},
 		// Row 2: Dialogue 9-slice (Pal 3) + Assembled Preview
 		{
@@ -2099,7 +2275,12 @@ func main() {
 			{Label: "DLG BL", Canvas: dlgTiles[5], Pal: p3},
 			{Label: "DLG B", Canvas: dlgTiles[6], Pal: p3, Opaque: true},
 			{Label: "DLG BR", Canvas: dlgTiles[7], Pal: p3},
-			{Label: "DLG BOX PREVIEW", Canvas: assembleDlgBoxPreview(dlgTiles), Pal: p3},
+			{Label: "DLG DIVT", Canvas: dlgExt[1], Pal: p3, Opaque: true},
+			{Label: "DLG DIVV", Canvas: dlgExt[0], Pal: p3, Opaque: true},
+			{Label: "DLG DIVB", Canvas: dlgExt[2], Pal: p3, Opaque: true},
+			{Label: "DLG GEM", Canvas: dlgExt[3], Pal: p3, Opaque: true},
+			{Label: "DLG RULE", Canvas: dlgExt[4], Pal: p3, Opaque: true},
+			{Label: "DLG BOX PREVIEW", Canvas: assembleDlgBoxPreview(dlgTiles, dlgExt), Pal: p3},
 		},
 		// Row 3: Boss HP Bar + HUD UI Icons (Pal 2)
 		{

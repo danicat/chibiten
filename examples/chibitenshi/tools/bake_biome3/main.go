@@ -14,7 +14,7 @@
 
 // Command bake_biome3 generates Stage 3 (Lantern Cloud Harbor) Mega Drive
 // 4bpp art banks (examples/chibitenshi/art_biome3.go) and its mandatory
-// visual QA sheet (docs/chibitenshi/qa/biome3_qa.png).
+// visual QA sheet (build/qa/biome3_qa.png).
 package main
 
 import (
@@ -33,6 +33,30 @@ var bayer4 = [4][4]int{
 	{12, 4, 14, 6},
 	{3, 11, 1, 9},
 	{15, 7, 13, 5},
+}
+
+// selOutMapBiome3Pal3 maps Biome3Pal3 surface indices to hue-shifted 1px dark
+// selective-outline (sel-out) shades for authentic 1992 Mega Drive anime craft:
+//   - Warm dock timber (2,3), crimson lacquer (13), and gold/amber lanterns (8,9,14) -> 4 ({2,1,1} deep umber/crimson)
+//   - Sea-jade eaves & harbor masonry (5,6,15) -> 7 ({0,2,3} deep sea-jade)
+//   - Deep undersides keep 1 ({0,0,1} midnight ink).
+var selOutMapBiome3Pal3 = [16]uint8{
+	0:  0,
+	1:  1,
+	2:  4,
+	3:  4,
+	4:  4,
+	5:  7,
+	6:  7,
+	7:  7,
+	8:  4,
+	9:  4,
+	10: 7,
+	11: 7,
+	12: 7,
+	13: 4,
+	14: 4,
+	15: 7,
 }
 
 func wrapMod(v, m int) int {
@@ -843,6 +867,10 @@ func buildGround16x6() *bakeart.Canvas {
 		fillRectWrapX(c, ax-2, 31, 5, 1, 13)
 		setWrapX(c, ax, 32, 13)
 		fillRectWrapX(c, ax-6, 35, 13, 2, 15)
+		// Warm golden-amber bounce light on the stone sill directly beneath the port lantern.
+		fillRectWrapX(c, ax-4, 35, 9, 1, 8)
+		setWrapX(c, ax-5, 35, 9)
+		setWrapX(c, ax+5, 35, 9)
 		fillRectWrapX(c, ax-6, 37, 13, 1, 1)
 
 		// Draped hanging harbor rope anchored to brass mooring rings at both ends!
@@ -878,10 +906,14 @@ func buildGround16x6() *bakeart.Canvas {
 	}
 
 	for x := 0; x < 128; x++ {
-		c.Set(x, 0, 1)
 		local64 := x % 64
 		if local64 >= 24 && local64 < 40 {
 			dx := local64 - 24
+			if dx == 0 || dx == 15 {
+				c.Set(x, 0, 1)
+			} else {
+				c.Set(x, 0, 7)
+			}
 			c.Set(x, 1, 5)
 			c.Set(x, 2, 5)
 			c.Set(x, 3, 6)
@@ -907,6 +939,11 @@ func buildGround16x6() *bakeart.Canvas {
 			}
 		} else {
 			px := x % 8
+			if px == 0 {
+				c.Set(x, 0, 1)
+			} else {
+				c.Set(x, 0, 4)
+			}
 			c.Set(x, 1, 2)
 			c.Set(x, 2, 2)
 			c.Set(x, 3, 3)
@@ -942,23 +979,25 @@ func buildGround16x6() *bakeart.Canvas {
 // buildBridge2x2 crafts the 16x16 suspended crimson-trimmed wooden harbor gangplank.
 func buildBridge2x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 16)
-	// Top crimson handrail (y=1..4, seamless across x=0..15)
-	c.FillRect(0, 1, 16, 1, 1)
+	// Top crimson handrail (y=1..4, seamless across x=0..15) with deep crimson sel-out.
+	c.FillRect(0, 1, 16, 1, 4)
 	c.FillRect(0, 2, 16, 1, 13)
-	c.FillRect(0, 3, 16, 1, 4)
-	c.FillRect(0, 4, 16, 1, 1)
+	c.FillRect(0, 3, 16, 1, 13)
+	c.FillRect(0, 4, 16, 1, 4)
 
 	// Two vertical crimson rail balusters (x=2..4 and x=10..12) with brass studs
-	// and crisp 1px {0,0,1} dark ink caps at y=0 above each finial.
+	// and crisp 1px dark sel-out caps at y=0 above each finial.
 	for _, bx := range []int{2, 10} {
-		c.Set(bx+1, 0, 1)
-		c.FillRect(bx, 1, 3, 7, 1)
+		c.Set(bx+1, 0, 4)
+		c.FillRect(bx, 1, 3, 6, 4)
 		c.FillRect(bx+1, 2, 1, 6, 13)
 		c.Set(bx+1, 1, 8)
+		c.Set(bx+2, 5, 1)
+		c.Set(bx+2, 6, 1)
 	}
 
-	// Wooden gangplank deck (y=7..12, seamless horizontally)
-	c.FillRect(0, 7, 16, 1, 1)
+	// Wooden gangplank deck (y=7..13, seamless horizontally) with warm umber sel-out on top edge.
+	c.FillRect(0, 7, 16, 1, 4)
 	c.FillRect(0, 8, 16, 2, 2)
 	c.FillRect(0, 10, 16, 1, 3)
 	c.FillRect(0, 11, 16, 1, 13)
@@ -982,6 +1021,7 @@ func buildBridge2x2() *bakeart.Canvas {
 			c.Set(x, 14, 1)
 		}
 	}
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
@@ -991,7 +1031,7 @@ func buildLedge3x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(24, 16)
 
 	for x := 3; x <= 20; x++ {
-		c.Set(x, 1, 1)
+		c.Set(x, 1, 7)
 		phase := x % 4
 		if phase == 0 {
 			c.Set(x, 2, 6)
@@ -1021,37 +1061,37 @@ func buildLedge3x2() *bakeart.Canvas {
 		c.Set(x, 7, 1)
 	}
 
-	// Upturned left pagoda eave (with continuous 1px {0,0,1} top & side ink outline)
-	c.Set(1, 0, 1)
-	c.Set(2, 0, 1)
-	c.Set(0, 1, 1)
+	// Upturned left pagoda eave (hue-shifted 1px sel-out on lit top/side, ink on underside)
+	c.Set(1, 0, 4)
+	c.Set(2, 0, 4)
+	c.Set(0, 1, 4)
 	c.Set(1, 1, 8)
 	c.Set(2, 1, 14)
-	c.Set(0, 2, 1)
+	c.Set(0, 2, 4)
 	c.Set(1, 2, 8)
 	c.Set(2, 2, 5)
-	c.Set(0, 3, 1)
+	c.Set(0, 3, 7)
 	c.Set(1, 3, 5)
 	c.Set(2, 3, 6)
-	c.Set(1, 4, 1)
+	c.Set(1, 4, 7)
 	c.Set(2, 4, 6)
 	c.Set(2, 5, 1)
 	c.Set(3, 5, 7)
 	c.Set(2, 6, 1)
 
-	// Upturned right pagoda eave (with continuous 1px {0,0,1} top & side ink outline)
-	c.Set(22, 0, 1)
-	c.Set(21, 0, 1)
-	c.Set(23, 1, 1)
+	// Upturned right pagoda eave (hue-shifted 1px sel-out on lit top/side, ink on underside)
+	c.Set(22, 0, 4)
+	c.Set(21, 0, 4)
+	c.Set(23, 1, 4)
 	c.Set(22, 1, 8)
 	c.Set(21, 1, 14)
-	c.Set(23, 2, 1)
+	c.Set(23, 2, 4)
 	c.Set(22, 2, 8)
 	c.Set(21, 2, 5)
-	c.Set(23, 3, 1)
+	c.Set(23, 3, 7)
 	c.Set(22, 3, 5)
 	c.Set(21, 3, 6)
-	c.Set(22, 4, 1)
+	c.Set(22, 4, 7)
 	c.Set(21, 4, 6)
 	c.Set(21, 5, 1)
 	c.Set(20, 5, 7)
@@ -1071,17 +1111,18 @@ func buildLedge3x2() *bakeart.Canvas {
 			c.Set(x, 13, 4)
 			c.Set(x, 14, 1)
 		} else {
-			c.Set(x, 12, 1)
-			c.Set(x, 13, 1)
+			c.Set(x, 12, 4)
+			c.Set(x, 13, 4)
 		}
 	}
-	c.Set(3, 8, 1)
-	c.Set(3, 9, 1)
+	c.Set(3, 8, 4)
+	c.Set(3, 9, 4)
 	c.Set(3, 10, 1)
-	c.Set(20, 8, 1)
-	c.Set(20, 9, 1)
+	c.Set(20, 8, 4)
+	c.Set(20, 9, 4)
 	c.Set(20, 10, 1)
 
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
@@ -1104,7 +1145,8 @@ func buildDecorA2x1() *bakeart.Canvas {
 	c.Set(12, 4, 14)
 	c.FillRect(11, 6, 3, 1, 13)
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome3Pal3, 1)
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
@@ -1133,14 +1175,15 @@ func buildDecorB2x2() *bakeart.Canvas {
 	c.FillRect(9, 11, 4, 1, 13)
 	c.FillRect(10, 12, 2, 2, 13)
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome3Pal3, 1)
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
 // buildDecorC2x1 crafts the 16x8 repeatable crimson lacquered dock railing.
 func buildDecorC2x1() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 8)
-	c.FillRect(0, 1, 16, 1, 1)
+	c.FillRect(0, 1, 16, 1, 4)
 	c.FillRect(0, 2, 16, 1, 13)
 	c.FillRect(0, 3, 16, 1, 4)
 	c.FillRect(0, 4, 16, 1, 1)
@@ -1149,11 +1192,15 @@ func buildDecorC2x1() *bakeart.Canvas {
 	c.FillRect(0, 7, 16, 1, 1)
 
 	for _, px := range []int{2, 10} {
-		c.FillRect(px, 0, 3, 8, 1)
+		c.FillRect(px, 0, 3, 4, 4)
+		c.FillRect(px, 4, 3, 4, 4)
+		c.Set(px+2, 5, 1)
+		c.Set(px+2, 6, 1)
 		c.Set(px+1, 0, 8)
 		c.FillRect(px+1, 1, 1, 7, 13)
 		c.Set(px+1, 7, 4)
 	}
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
@@ -1243,7 +1290,8 @@ func buildShrine4x4() *bakeart.Canvas {
 	c.FillRect(4, 30, 24, 1, 7)
 	c.FillRect(10, 29, 12, 1, 15)
 
-	c.AutoOutline(1)
+	bakeart.AutoSelOut(c, selOutMapBiome3Pal3, 1)
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
@@ -1252,13 +1300,14 @@ func buildShrine4x4() *bakeart.Canvas {
 func buildCatTunnel4x3() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 24)
 
-	// Row 0 top timber overhang planks
-	c.FillRect(0, 0, 32, 1, 1)
+	// Row 0 top timber overhang planks (warm umber sel-out on top edge matching dock planks)
+	c.FillRect(0, 0, 32, 1, 4)
 	c.FillRect(0, 1, 32, 2, 2)
 	c.FillRect(0, 3, 32, 2, 3)
 	c.FillRect(0, 5, 32, 1, 4)
 	c.FillRect(0, 6, 32, 1, 1)
 	for x := 0; x < 32; x += 8 {
+		c.Set(x, 0, 1)
 		c.Set(x, 1, 3)
 		c.Set(x, 2, 4)
 		c.Set(x, 3, 4)
@@ -1289,8 +1338,10 @@ func buildCatTunnel4x3() *bakeart.Canvas {
 					x = 31 - d
 				}
 				var col uint8 = 3
-				if d == 0 || d == depth-1 {
+				if d == 0 {
 					col = 1
+				} else if d == depth-1 {
+					col = 4
 				} else if d == 1 {
 					col = 2
 				} else if d == depth-2 {
@@ -1328,11 +1379,11 @@ func buildCatTunnel4x3() *bakeart.Canvas {
 	c.FillRect(14, 11, 4, 1, 14)
 	c.FillRect(14, 13, 4, 1, 9)
 
-	// Two warm hanging mini-lanterns flanking the archway
+	// Two warm hanging mini-lanterns flanking the archway (warm bronze sel-out frame, ink underside)
 	drawMiniLantern := func(lx int) {
-		c.Set(lx+1, 15, 1)
+		c.Set(lx+1, 15, 4)
 		c.FillRect(lx, 16, 3, 1, 13)
-		c.FillRect(lx-1, 17, 5, 4, 1)
+		c.FillRect(lx-1, 17, 5, 4, 4)
 		c.FillRect(lx, 17, 3, 4, 8)
 		c.Set(lx+1, 18, 14)
 		c.Set(lx+1, 19, 14)
@@ -1344,6 +1395,7 @@ func buildCatTunnel4x3() *bakeart.Canvas {
 	drawMiniLantern(6)
 	drawMiniLantern(23)
 
+	bakeart.PruneExtBlackDoubles(c, 1, nil)
 	return c
 }
 
@@ -1352,8 +1404,10 @@ func buildPillar4x4() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 32)
 	c.FillRect(0, 0, 32, 32, 6)
 
-	// Row 0: Carved sea-jade cap cornice & crimson lacquer fascia
-	c.FillRect(0, 0, 32, 1, 1)
+	// Row 0: Carved sea-jade cap cornice & crimson lacquer fascia (sea-jade sel-out on lit top edge)
+	c.FillRect(1, 0, 30, 1, 7)
+	c.Set(0, 0, 1)
+	c.Set(31, 0, 1)
 	c.FillRect(1, 1, 30, 2, 5)
 	c.FillRect(1, 3, 30, 1, 6)
 	c.FillRect(1, 4, 30, 1, 7)
@@ -1465,18 +1519,18 @@ func buildHazard2x2() *bakeart.Canvas {
 	//   'E' = 14 {7,7,4} warm cream specular blade edge
 	//   'F' = 15 {4,3,5} lavender-steel highlight
 	rows := [16]string{
-		"...1............",
-		"..1E1......1....",
-		"..151.....1E1...",
-		".1E561....151...",
-		".15F61...1E561..",
-		".15FD61..15F61..",
-		"1E5DD61..15FD61.",
-		"15FD8D611E5DD61.",
-		"156DED4115FD8D61",
-		"166D8D41156DED41",
-		"1658D441165D8D41",
-		"1111111111111111",
+		"...7............",
+		"..7E7......7....",
+		"..757.....7E7...",
+		".7E567....757...",
+		".75F67...7E567..",
+		".75FD67..75F67..",
+		"7E5DD61..75FD67.",
+		"75FD8D617E5DD61.",
+		"756DED4175FD8D61",
+		"766D8D41756DED41",
+		"7658D441765D8D41",
+		"4444444444444444",
 		"DD8EDD41DD8EDD41",
 		"55FF667155FF6671",
 		"6667774166677741",
@@ -1581,34 +1635,84 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Automated hygiene check on props & landmarks.
-	auditPieces := []struct {
-		name string
-		c    *bakeart.Canvas
-	}{
-		{"bridge", bridge},
-		{"ledge", ledge},
-		{"decorA", decorA},
-		{"decorB", decorB},
-		{"decorC", decorC},
-		{"shrine", shrine},
-		{"tunnel", tunnel},
-		{"pillar", pillar},
-		{"hazard", hazard},
+	// Automated hygiene & Sel-Out V2 audit on solid terrain, props, and landmarks.
+	checkNonZeroTiles := func(label string, bank []byte) {
+		n := len(bank) / 32
+		for i := 0; i < n; i++ {
+			nonZero := false
+			for _, b := range bank[i*32 : (i+1)*32] {
+				if b != 0 {
+					nonZero = true
+					break
+				}
+			}
+			if !nonZero {
+				fmt.Fprintf(os.Stderr, "FAIL: %s tile %d is completely blank\n", label, i)
+				os.Exit(1)
+			}
+		}
 	}
+	checkNonZeroTiles("biome3FgTiles", fgTiles)
+	checkNonZeroTiles("biome3ExtraTiles", extraTiles)
+
+	// Solid collision regions must have zero transparent pixels.
+	checkSolidRegion := func(label string, c *bakeart.Canvas, x0, y0, w, h int) {
+		for y := y0; y < y0+h; y++ {
+			for x := x0; x < x0+w; x++ {
+				if c.Get(x, y) == 0 {
+					fmt.Fprintf(os.Stderr, "FAIL: solid region %s has transparent hole at (%d,%d)\n", label, x, y)
+					os.Exit(1)
+				}
+			}
+		}
+	}
+	checkSolidRegion("ground", ground, 0, 0, ground.W, ground.H)
+	checkSolidRegion("pillar", pillar, 0, 0, pillar.W, pillar.H)
+	checkSolidRegion("tunnel-lintel", tunnel, 0, 0, tunnel.W, 16)
+
+	auditPieces := []struct {
+		name           string
+		c              *bakeart.Canvas
+		seamMask       uint8
+		allowOpenHoles bool // true only for intentional architectural openings (bridge rail window, Torii gate)
+	}{
+		{"bridge", bridge, bakeart.SeamLeft | bakeart.SeamRight, true},
+		{"ledge", ledge, 0, false},
+		{"decorA", decorA, bakeart.SeamBottom, false},
+		{"decorB", decorB, bakeart.SeamBottom, false},
+		{"decorC", decorC, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamBottom, false},
+		{"shrine", shrine, bakeart.SeamBottom, true},
+		{"tunnel", tunnel, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamBottom, false},
+		{"pillar", pillar, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamBottom, false},
+		{"hazard", hazard, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamBottom, false},
+	}
+	auditFailed := false
 	for _, ap := range auditPieces {
-		a := ap.c.AuditSprite()
-		fmt.Printf("  audit %-8s: nonZero=%4d holes=%d strays=%d bounds=[%d..%d, %d..%d]\n",
-			ap.name, a.NonZeroPixels, a.InteriorHoleCount, a.StrayPixelCount, a.MinX, a.MaxX, a.MinY, a.MaxY)
+		v2 := bakeart.AuditSpriteV2(ap.c, bakeart.SelOutOpts{
+			InkIdx:         1,
+			MaxBlackExtPct: 35,
+			AllowSeamMask:  ap.seamMask,
+		})
+		fmt.Printf("  audit %-8s: nonZero=%4d extBlack=%2d%% doubles=%d holes=%d strays=%d bounds=[%d..%d, %d..%d]\n",
+			ap.name, v2.Hygiene.NonZeroPixels, v2.SelOut.BlackExteriorPct, v2.SelOut.ExtBlackDoubleCount,
+			v2.Hygiene.InteriorHoleCount, v2.Hygiene.StrayPixelCount,
+			v2.Hygiene.MinX, v2.Hygiene.MaxX, v2.Hygiene.MinY, v2.Hygiene.MaxY)
+		if v2.Hygiene.StrayPixelCount > 0 || !v2.SelOut.Pass || (!ap.allowOpenHoles && v2.Hygiene.InteriorHoleCount > 0) {
+			fmt.Fprintf(os.Stderr, "FAIL: audit %s failed: %v\n", ap.name, v2.Reasons)
+			auditFailed = true
+		}
+	}
+	if auditFailed {
+		os.Exit(1)
 	}
 
 	// 5. Emit examples/chibitenshi/art_biome3.go
 	var sb strings.Builder
 	sb.WriteString(bakeart.ApacheHeader)
+	sb.WriteString("\n// Code generated by examples/chibitenshi/tools/bake_biome3; DO NOT EDIT.\n")
 	sb.WriteString("\npackage main\n\n")
 	sb.WriteString("// Stage 3: Lantern Cloud Harbor (twilight dusk panorama, animated teal\n")
-	sb.WriteString("// sea-of-clouds, weathered dock piers, pagoda eaves, and harbor lanterns).\n")
-	sb.WriteString("// Generated by examples/chibitenshi/tools/bake_biome3/main.go.\n\n")
+	sb.WriteString("// sea-of-clouds, weathered dock piers, pagoda eaves, and harbor lanterns).\n\n")
 	sb.WriteString(bakeart.FormatGoPalette("biome3Pal0", bakeart.Biome3Pal0))
 	sb.WriteString("\n")
 	sb.WriteString(bakeart.FormatGoPalette("biome3Pal3", bakeart.Biome3Pal3))

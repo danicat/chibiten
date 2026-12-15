@@ -31,9 +31,9 @@ import (
 
 const (
 	expectedSongCount = 12
-	expectedSFXCount  = 23
+	expectedSFXCount  = 25
 	romTargetBytes    = 36 * 1024 // 36,864 B informational target
-	romCeilingBytes   = 64 * 1024 // 65,536 B hard ROM ceiling
+	romCeilingBytes   = 128 * 1024 // 131,072 B ROM ceiling (CSB1 uses 32-bit Song/SFX offsets; 64 KB limit is per-song/directory only)
 	bytesPerLine      = 32
 )
 
@@ -64,7 +64,7 @@ func main() {
 	audioDir := flag.String("audio-dir", "examples/chibitenshi/audio", "directory containing .cmml song files")
 	outFile := flag.String("out", "examples/chibitenshi/soundbank.go", "output Go file for ROM-resident sound bank")
 	dryRun := flag.Bool("dry-run", false, "validate and print summary without writing output file")
-	onlyExisting := flag.Bool("only-existing", false, "compile only the .cmml files currently present on disk (skip 12-song/23-SFX count enforcement)")
+	onlyExisting := flag.Bool("only-existing", false, "compile only the .cmml files currently present on disk (skip 12-song/25-SFX count enforcement)")
 	flag.Parse()
 
 	if err := run(*audioDir, *outFile, *dryRun, *onlyExisting); err != nil {
@@ -175,10 +175,10 @@ func run(audioDir, outFile string, dryRun, onlyExisting bool) error {
 	}
 	targetPct := float64(len(encoded)) * 100.0 / float64(romTargetBytes)
 	ceilingPct := float64(len(encoded)) * 100.0 / float64(romCeilingBytes)
-	fmt.Printf("  Total ROM Size: %d B (%.1f%% of 36 KB target / %.1f%% of 64 KB ceiling)\n",
+	fmt.Printf("  Total ROM Size: %d B (%.1f%% of 36 KB target / %.1f%% of 128 KB ceiling)\n",
 		len(encoded), targetPct, ceilingPct)
 	if len(encoded) > romCeilingBytes {
-		return fmt.Errorf("encoded sound bank %d B exceeds 64 KB (%d B) hard ROM ceiling", len(encoded), romCeilingBytes)
+		return fmt.Errorf("encoded sound bank %d B exceeds 128 KB (%d B) ROM ceiling", len(encoded), romCeilingBytes)
 	}
 
 	if dryRun {

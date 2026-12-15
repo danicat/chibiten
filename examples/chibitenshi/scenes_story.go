@@ -21,6 +21,15 @@ import (
 	"github.com/danicat/chibiten/ui"
 )
 
+const modeAwareness uint8 = 9
+
+var (
+	awarenessPage        uint8
+	awarenessPromptShown bool
+	awarenessDebounce    uint8
+	awarenessPageDirty   bool
+)
+
 //chibiten:rodata
 var hopArc12 = [13]int16{0, -2, -3, -5, -5, -6, -6, -6, -5, -5, -3, -2, 0}
 
@@ -52,6 +61,10 @@ func (g *chibiTenshiGame) initCutsceneBox() {
 }
 
 func (g *chibiTenshiGame) startCutscene(cutID, nextMode uint8) {
+	if cutID == cutAwareness {
+		director.Go(modeAwareness, scene.FadeOut(2))
+		return
+	}
 	g.cutscene = cutsceneState{
 		active:   true,
 		inStage:  false,
@@ -215,124 +228,189 @@ func (g *chibiTenshiGame) updateBossBanter() bool {
 	return true
 }
 
-func (g *chibiTenshiGame) drawDialogueBoxFrame(scr *chibiten.Screen, baseCol uint8, box cutsceneBox) {
-	// Top border (Row 19, Cols 1..38)
-	scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, 19, tileDlgBoxTL, 3, false, false, true)
-	for c := uint8(2); c <= 37; c++ {
-		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, 19, tileDlgBoxTL+1, 3, false, false, true)
-	}
-	scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, 19, tileDlgBoxTL+2, 3, false, false, true)
+func (g *chibiTenshiGame) drawDialogueBoxFrame(scr *chibiten.Screen, baseCol, baseRow uint8, box cutsceneBox) {
+	row19 := (baseRow + 19) & 31
+	row20 := (baseRow + 20) & 31
+	row26 := (baseRow + 26) & 31
 
-	// Speaker nameplate on Row 19 Cols 4..22
+	if box.speaker == speakerNarrator {
+		// Narrator box: clean outer beveled frame at Cols 1..38, Rows 19..26.
+		scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, row19, tileDlgBoxTL, 3, false, false, true)
+		for c := uint8(2); c <= 37; c++ {
+			scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row19, tileDlgBoxTL+1, 3, false, false, true)
+		}
+		scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, row19, tileDlgBoxTL+2, 3, false, false, true)
+
+		for r := uint8(20); r <= 25; r++ {
+			pr := (baseRow + r) & 31
+			scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, pr, tileDlgBoxTL+3, 3, false, false, true)
+			for c := uint8(2); c <= 37; c++ {
+				scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, pr, tileHudBarTop, 3, false, false, true)
+			}
+			scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, pr, tileDlgBoxTL+4, 3, false, false, true)
+		}
+
+		scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, row26, tileDlgBoxTL+5, 3, false, false, true)
+		for c := uint8(2); c <= 37; c++ {
+			scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row26, tileDlgBoxTL+6, 3, false, false, true)
+		}
+		scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, row26, tileDlgBoxTL+7, 3, false, false, true)
+		return
+	}
+
+	// Shining Force II-style tall portrait window (Cols 1..8, Rows 17..26; inner 6x8 well
+	// at Cols 2..7, Rows 18..25) joined seamlessly to the dialogue text box (Cols 8..38, Rows 19..26).
+	row17 := (baseRow + 17) & 31
+	row18 := (baseRow + 18) & 31
+	divCol := (baseCol + 8) & 63
+
+	// Portrait top border (Row 17, Cols 1..8)
+	scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, row17, tileDlgBoxTL, 3, false, false, true)
+	for c := uint8(2); c <= 7; c++ {
+		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row17, tileDlgBoxTL+1, 3, false, false, true)
+	}
+	scr.SetTile(chibiten.PlaneA, divCol, row17, tileDlgBoxTL+2, 3, false, false, true)
+
+	// Upper portrait well (Row 18, Cols 1..8)
+	scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, row18, tileDlgBoxTL+3, 3, false, false, true)
+	for c := uint8(2); c <= 7; c++ {
+		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row18, tileHudBarTop, 3, false, false, true)
+	}
+	scr.SetTile(chibiten.PlaneA, divCol, row18, tileDlgBoxTL+4, 3, false, false, true)
+
+	// Row 19: portrait well (Cols 1..7) + T-junction (Col 8) + dialogue top border (Cols 9..38)
+	scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, row19, tileDlgBoxTL+3, 3, false, false, true)
+	for c := uint8(2); c <= 7; c++ {
+		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row19, tileHudBarTop, 3, false, false, true)
+	}
+	scr.SetTile(chibiten.PlaneA, divCol, row19, tileDlgDivTop, 3, false, false, true)
+	for c := uint8(9); c <= 37; c++ {
+		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row19, tileDlgBoxTL+1, 3, false, false, true)
+	}
+	scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, row19, tileDlgBoxTL+2, 3, false, false, true)
+
+	// Rows 20..25: portrait well (Cols 1..7) + vertical divider (Col 8) + dialogue interior (Cols 9..38)
+	for r := uint8(20); r <= 25; r++ {
+		pr := (baseRow + r) & 31
+		scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, pr, tileDlgBoxTL+3, 3, false, false, true)
+		for c := uint8(2); c <= 7; c++ {
+			scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, pr, tileHudBarTop, 3, false, false, true)
+		}
+		scr.SetTile(chibiten.PlaneA, divCol, pr, tileDlgDivV, 3, false, false, true)
+		for c := uint8(9); c <= 37; c++ {
+			scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, pr, tileHudBarTop, 3, false, false, true)
+		}
+		scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, pr, tileDlgBoxTL+4, 3, false, false, true)
+	}
+
+	// Row 26: unified bottom border with T-junction at Col 8
+	scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, row26, tileDlgBoxTL+5, 3, false, false, true)
+	for c := uint8(2); c <= 7; c++ {
+		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row26, tileDlgBoxTL+6, 3, false, false, true)
+	}
+	scr.SetTile(chibiten.PlaneA, divCol, row26, tileDlgDivBot, 3, false, false, true)
+	for c := uint8(9); c <= 37; c++ {
+		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, row26, tileDlgBoxTL+6, 3, false, false, true)
+	}
+	scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, row26, tileDlgBoxTL+7, 3, false, false, true)
+
+	// Integrated speaker nameplate on Row 20 (Cols 9..37).
 	spk := getSpeakerName(box.speaker)
 	if len(spk) > 0 {
-		col := baseCol + 4
-		scr.SetTile(chibiten.PlaneA, col&63, 19, g.hudFont.Tile(' '), 3, false, false, true)
-		col++
-		for i := 0; i < len(spk) && i < 17; i++ {
-			scr.SetTile(chibiten.PlaneA, col&63, 19, g.hudFont.Tile(spk[i]), 3, false, false, true)
+		scr.SetTile(chibiten.PlaneA, (baseCol+9)&63, row20, tileDlgNameGem, 3, false, false, true)
+		col := uint8(11)
+		for i := 0; i < len(spk) && i < 16; i++ {
+			scr.SetTile(chibiten.PlaneA, (baseCol+col)&63, row20, g.hudFont.Tile(spk[i]), 3, false, false, true)
 			col++
 		}
-		scr.SetTile(chibiten.PlaneA, col&63, 19, g.hudFont.Tile(' '), 3, false, false, true)
-	}
-
-	// Interior fill (Rows 20..24, Cols 1..38)
-	for r := uint8(20); r <= 24; r++ {
-		scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, r, tileDlgBoxTL+3, 3, false, false, true)
-		for c := uint8(2); c <= 37; c++ {
-			scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, r, tileHudBarTop, 3, false, false, true)
+		// Leave one pastel space tile after the name, then draw the filigree rule to Col 37.
+		col++
+		for col <= 37 {
+			scr.SetTile(chibiten.PlaneA, (baseCol+col)&63, row20, tileDlgNameRule, 3, false, false, true)
+			col++
 		}
-		scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, r, tileDlgBoxTL+4, 3, false, false, true)
 	}
-
-	// Bottom border (Row 25, Cols 1..38)
-	scr.SetTile(chibiten.PlaneA, (baseCol+1)&63, 25, tileDlgBoxTL+5, 3, false, false, true)
-	for c := uint8(2); c <= 37; c++ {
-		scr.SetTile(chibiten.PlaneA, (baseCol+c)&63, 25, tileDlgBoxTL+6, 3, false, false, true)
-	}
-	scr.SetTile(chibiten.PlaneA, (baseCol+38)&63, 25, tileDlgBoxTL+7, 3, false, false, true)
 }
 
-func (g *chibiTenshiGame) drawDialogueChar(scr *chibiten.Screen, baseCol uint8, box cutsceneBox, idx uint16) {
+func (g *chibiTenshiGame) drawDialogueChar(scr *chibiten.Screen, baseCol, baseRow uint8, box cutsceneBox, idx uint16) {
+	startCol := baseCol + 9
+	if box.speaker == speakerNarrator {
+		startCol = baseCol + 5
+	}
 	n1 := uint16(len(box.line1))
 	if idx < n1 {
-		col := (baseCol + 3 + uint8(idx)) & 63
-		scr.SetTile(chibiten.PlaneA, col, 21, g.hudFont.Tile(box.line1[idx]), 3, false, false, true)
+		col := (startCol + uint8(idx)) & 63
+		scr.SetTile(chibiten.PlaneA, col, (baseRow+21)&31, g.hudFont.Tile(box.line1[idx]), 3, false, false, true)
 		return
 	}
 	idx -= n1
 	n2 := uint16(len(box.line2))
 	if idx < n2 {
-		col := (baseCol + 3 + uint8(idx)) & 63
-		scr.SetTile(chibiten.PlaneA, col, 22, g.hudFont.Tile(box.line2[idx]), 3, false, false, true)
+		col := (startCol + uint8(idx)) & 63
+		scr.SetTile(chibiten.PlaneA, col, (baseRow+22)&31, g.hudFont.Tile(box.line2[idx]), 3, false, false, true)
 		return
 	}
 	idx -= n2
 	if idx < uint16(len(box.line3)) {
-		col := (baseCol + 3 + uint8(idx)) & 63
-		scr.SetTile(chibiten.PlaneA, col, 23, g.hudFont.Tile(box.line3[idx]), 3, false, false, true)
+		col := (startCol + uint8(idx)) & 63
+		scr.SetTile(chibiten.PlaneA, col, (baseRow+23)&31, g.hudFont.Tile(box.line3[idx]), 3, false, false, true)
 	}
 }
 
-func (g *chibiTenshiGame) drawDialogueOverlayAt(scr *chibiten.Screen, baseCol uint8) {
+func (g *chibiTenshiGame) drawDialogueOverlayAt(scr *chibiten.Screen, baseCol, baseRow uint8, offX, offY int16) {
 	box := getCutsceneBox(g.cutscene.cutID, g.cutscene.boxIdx)
 	if !g.cutscene.boxDrawn || g.cutscene.prevBoxIdx != g.cutscene.boxIdx {
-		g.drawDialogueBoxFrame(scr, baseCol, box)
+		g.drawDialogueBoxFrame(scr, baseCol, baseRow, box)
 		g.cutscene.boxDrawn = true
 		g.cutscene.prevBoxIdx = g.cutscene.boxIdx
 		g.cutscene.drawnChars = 0
 	}
 	for g.cutscene.drawnChars < g.cutscene.charIdx {
-		g.drawDialogueChar(scr, baseCol, box, g.cutscene.drawnChars)
+		g.drawDialogueChar(scr, baseCol, baseRow, box, g.cutscene.drawnChars)
 		g.cutscene.drawnChars++
 	}
-	caretCol := (baseCol + 36) & 63
+	caretCol := (baseCol + 37) & 63
+	if box.speaker == speakerNarrator {
+		caretCol = (baseCol + 36) & 63
+	}
+	caretRow := (baseRow + 25) & 31
 	if g.cutscene.waitAdvance && (g.frame&16) == 0 {
-		scr.SetTile(chibiten.PlaneA, caretCol, 24, tileDlgArrow, 2, false, false, true)
+		scr.SetTile(chibiten.PlaneA, caretCol, caretRow, tileDlgArrow, 2, false, false, true)
 	} else {
-		scr.SetTile(chibiten.PlaneA, caretCol, 24, tileHudBarTop, 3, false, false, true)
+		scr.SetTile(chibiten.PlaneA, caretCol, caretRow, tileHudBarTop, 3, false, false, true)
+	}
+	if box.speaker != speakerNarrator {
+		// Pixel-lock the 48x64 (6x8) tall anime portrait edge-to-edge inside the
+		// Cols 2..7, Rows 18..25 well, compensating for Plane A sub-tile scroll.
+		drawDialoguePortrait(scr, box.speaker, !g.cutscene.waitAdvance, 16+offX, 144+offY, uint8(g.frame))
 	}
 }
 
 // drawBossBanterOverlay renders the in-stage dialogue box on Plane A or restores
-// Rows 19..25 directly from ROM tilemap data in a single VBlank upon closing.
+// visible Rows 17..27, Cols 0..39 (offset by camX>>3, camY>>3) directly from ROM
+// tilemap data upon closing so zero tall-portrait border tiles linger after scrolling.
 func (g *chibiTenshiGame) drawBossBanterOverlay(scr *chibiten.Screen) {
 	baseCol := max(g.camX>>3, 0)
+	baseRow := max(g.camY>>3, 0)
 	if g.cutscene.restorePlane {
 		m := g.activeStageMap()
-		if m != nil && !m.IsChunked && m.HeightTiles == 32 {
-			// Restore only the 38 columns dirtied by the dialogue box (baseCol+1..baseCol+38)
-			// using direct shift indexing and batched MapHLine calls (zero 68000 multiplies).
-			startX := baseCol + 1
-			maxCols := int16(m.WidthTiles)
-			tiles := m.Tiles
+		if m != nil {
+			startX := baseCol
 			col0 := uint16(startX & 63)
-			firstLen := uint16(38)
+			firstLen := uint16(40)
 			if col0+firstLen > 64 {
 				firstLen = 64 - col0
 			}
-			secondLen := uint16(38) - firstLen
-			for r := uint16(19); r <= 25; r++ {
-				rowOff := int(r) << 1
-				for c := range uint16(38) {
-					tx := startX + int16(c)
-					if tx >= 0 && tx < maxCols {
-						off := (int(tx) << 6) | rowOff
-						skyRowBuf[c] = (uint16(tiles[off]) << 8) | uint16(tiles[off+1])
-					} else {
-						skyRowBuf[c] = 0
-					}
+			secondLen := uint16(40) - firstLen
+			for r := int16(17); r <= 27; r++ {
+				wr := baseRow + r
+				planeRow := uint16(wr & 31)
+				for c := range uint16(40) {
+					skyRowBuf[c] = readMapTile48(m, startX+int16(c), wr)
 				}
-				scr.MapHLine(chibiten.PlaneA, skyRowBuf[:firstLen], col0, r, firstLen)
+				scr.MapHLine(chibiten.PlaneA, skyRowBuf[:firstLen], col0, planeRow, firstLen)
 				if secondLen > 0 {
-					scr.MapHLine(chibiten.PlaneA, skyRowBuf[firstLen:38], 0, r, secondLen)
-				}
-			}
-		} else if m != nil {
-			for r := uint8(19); r <= 25; r++ {
-				for c := int16(1); c <= 38; c++ {
-					tx := baseCol + c
-					scr.SetTileCell(chibiten.PlaneA, uint8(tx&63), r, chibiten.TileCellFromRaw(m.TileAt(tx, int16(r))))
+					scr.MapHLine(chibiten.PlaneA, skyRowBuf[firstLen:40], 0, planeRow, secondLen)
 				}
 			}
 		}
@@ -342,7 +420,15 @@ func (g *chibiTenshiGame) drawBossBanterOverlay(scr *chibiten.Screen) {
 	if !g.cutscene.active || !g.cutscene.inStage {
 		return
 	}
-	g.drawDialogueOverlayAt(scr, uint8(baseCol&63))
+	offX := int16(0)
+	if g.camX > 0 {
+		offX = -(g.camX & 7)
+	}
+	offY := int16(0)
+	if g.camY > 0 {
+		offY = -(g.camY & 7)
+	}
+	g.drawDialogueOverlayAt(scr, uint8(baseCol&63), uint8(baseRow&31), offX, offY)
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +451,8 @@ func (g *chibiTenshiGame) enterCutscene(scr *chibiten.Screen) {
 	switch g.cutscene.cutID {
 	case cutIntro:
 		seedBossVRAM(scr, bossCountNemu, 0)
+	case cutS2Clear:
+		seedBossVRAM(scr, bossHoneybell, 0)
 	case cutS3Clear:
 		seedBossVRAM(scr, bossTicktock, 12)
 	case cutEnding, cutSecret100:
@@ -390,18 +478,17 @@ func (g *chibiTenshiGame) enterCutscene(scr *chibiten.Screen) {
 		scr.SetTile(chibiten.PlaneA, c, 18, tileMeadowBase+uint16(c&15), 3, false, false, false)
 	}
 
-	// Bottom letterbox hint bar (Rows 26..27)
-	scr.MapFillRect(chibiten.PlaneA, topCell, 0, 26, 40, 1, 0)
-	scr.MapFillRect(chibiten.PlaneA, botCell, 0, 27, 40, 1, 0)
-	g.centerHudText(scr, chibiten.PlaneA, 26, "A:NEXT   START:SKIP")
+	// Bottom letterbox hint bar (Row 27) so the Row 26 dialogue border never overlaps it
+	scr.MapFillRect(chibiten.PlaneA, topCell, 0, 27, 40, 1, 0)
+	g.centerHudText(scr, chibiten.PlaneA, 27, "A:NEXT   START:SKIP")
 
 	if g.cutscene.cutID == cutSecret100 {
 		g.centerText(scr, 6, "ALL STAR TREATS COLLECTED!")
 	}
 
-	// Pre-draw the 9-slice dialogue box on Rows 19..25
+	// Pre-draw the 9-slice dialogue box (Rows 17..26 tall portrait, Rows 19..26 text)
 	box := getCutsceneBox(g.cutscene.cutID, g.cutscene.boxIdx)
-	g.drawDialogueBoxFrame(scr, 0, box)
+	g.drawDialogueBoxFrame(scr, 0, 0, box)
 	g.cutscene.boxDrawn = true
 	g.cutscene.prevBoxIdx = g.cutscene.boxIdx
 	g.cutscene.drawnChars = 0
@@ -452,7 +539,7 @@ func (g *chibiTenshiGame) updateCutscene() {
 		case cutEnding:
 			director.Go(modeCredits, scene.FadeOut(2))
 		case cutSecret100:
-			director.Go(modeTitle, scene.FadeOut(2))
+			director.Go(modeAwareness, scene.FadeOut(2))
 		default:
 			director.Go(g.cutscene.nextMode, scene.FadeOut(2))
 		}
@@ -461,7 +548,7 @@ func (g *chibiTenshiGame) updateCutscene() {
 
 func (g *chibiTenshiGame) drawCutscene(scr *chibiten.Screen) {
 	g.scroller.Sync(scr, nil, g.frame)
-	g.drawDialogueOverlayAt(scr, 0)
+	g.drawDialogueOverlayAt(scr, 0, 0, 0, 0)
 	g.drawParticles(scr)
 
 	box := getCutsceneBox(g.cutscene.cutID, g.cutscene.boxIdx)
@@ -534,17 +621,30 @@ func (g *chibiTenshiGame) drawCutscene(scr *chibiten.Screen) {
 	}
 	drawPaprika(scr, formCatGirl, 96, py, g.paprikaDrawAct, g.paprikaDrawIdx, false, false)
 
-	// Shoyu (X=48, Y=145) & Sophie (X=140, Y=145)
-	showCompanions := true
+	// Shoyu (X=48, Y=145) & Sophie (X=140, Y=145) — stage-accurate companion staging
+	showShoyu := false
+	showSophie := false
 	shoyuX := int16(48)
 	sophieX := int16(140)
-	if g.cutscene.cutID == cutIntro && g.cutscene.boxIdx == 3 {
-		showCompanions = false
-	} else if g.cutscene.cutID == cutIntro && g.cutscene.boxIdx == 2 {
-		shoyuX = 32
-		sophieX = 70
+	switch g.cutscene.cutID {
+	case cutIntro:
+		if g.cutscene.boxIdx != 3 {
+			showShoyu = true
+			showSophie = true
+		}
+		if g.cutscene.boxIdx == 2 {
+			shoyuX = 32
+			sophieX = 70
+		}
+	case cutS1Clear:
+		showShoyu = true
+	case cutS3Clear:
+		showSophie = true
+	case cutEnding, cutSecret100:
+		showShoyu = true
+		showSophie = true
 	}
-	if showCompanions {
+	if showShoyu {
 		sy := int16(145 - companionH)
 		sFrame := compIdle
 		if box.speaker == speakerShoyu {
@@ -554,7 +654,8 @@ func (g *chibiTenshiGame) drawCutscene(scr *chibiten.Screen) {
 			sFrame = compIdle1
 		}
 		drawShoyu(scr, shoyuX-companionW/2, sy, sFrame, false, true)
-
+	}
+	if showSophie {
 		soy := int16(145 - companionH)
 		soFrame := compIdle
 		if box.speaker == speakerSophie {
@@ -581,6 +682,14 @@ func (g *chibiTenshiGame) drawCutscene(scr *chibiten.Screen) {
 				bossHop = hopY
 				bossFrame = 4 + uint8((g.frame>>3)&1)
 			}
+		}
+	case cutS2Clear:
+		bossKind = bossHoneybell
+		bossW = 48
+		bossH = 48
+		bossFrame = uint8((g.frame >> 4) & 3)
+		if box.speaker == speakerHoneybell {
+			bossHop = hopY
 		}
 	case cutS3Clear:
 		bossKind = bossTicktock
@@ -793,8 +902,12 @@ func (g *chibiTenshiGame) drawStageClear(scr *chibiten.Screen) {
 	}
 	drawPaprika(scr, g.form, 160, 145, act, animIdx, false, false)
 	cheerFrame := compHappy + uint8((g.frame>>3)&1)
-	drawSophie(scr, 96-companionW/2, 145-companionH, cheerFrame, false, true)
-	drawShoyu(scr, 224-companionW/2, 145-companionH, cheerFrame, true, true)
+	if g.stageIdx == 2 || g.stageIdx == 4 {
+		drawSophie(scr, 96-companionW/2, 145-companionH, cheerFrame, false, true)
+	}
+	if g.stageIdx == 0 || g.stageIdx == 4 {
+		drawShoyu(scr, 224-companionW/2, 145-companionH, cheerFrame, true, true)
+	}
 
 	g.tickBiomeWaterAnim(scr, g.stageIdx)
 }
@@ -1001,9 +1114,9 @@ func (g *chibiTenshiGame) streamCreditsRow(scr *chibiten.Screen, rowIdx uint16) 
 
 func (g *chibiTenshiGame) finishCredits() {
 	if (g.save.flags & saveFlagCrown100) != 0 {
-		g.startCutscene(cutSecret100, modeTitle)
+		g.startCutscene(cutSecret100, modeAwareness)
 	} else {
-		director.Go(modeTitle, scene.FadeOut(2))
+		director.Go(modeAwareness, scene.FadeOut(2))
 	}
 }
 
@@ -1103,4 +1216,106 @@ func (g *chibiTenshiGame) drawCredits(scr *chibiten.Screen) {
 	scr.AddSprite(288, 176-bob, tileStarChime, 2, 2, 2, false, false, true)
 
 	g.tickBiomeWaterAnim(scr, 0)
+}
+
+// ---------------------------------------------------------------------------
+// Paprika Dedication & Feline Low-Grade Lymphoma Awareness Tribute
+
+func (g *chibiTenshiGame) drawAwarenessPageText(scr *chibiten.Screen, page uint8) {
+	fillCell := chibiten.MakeTileCell(tileHudBarTop, 3, false, false, true).Raw()
+	scr.MapFillRect(chibiten.PlaneA, fillCell, 3, 11, 34, 15, 0)
+
+	count := getAwarenessPageLineCount(page)
+	for i := uint8(0); i < count && i < 13; i++ {
+		line := getAwarenessPageLine(page, i)
+		if len(line) > 0 {
+			g.centerHudText(scr, chibiten.PlaneA, 11+i, line)
+		}
+	}
+}
+
+func (g *chibiTenshiGame) enterAwareness(scr *chibiten.Screen) {
+	g.loadStageAssets(scr, 4)
+	g.buildBiomeSky(scr, 4)
+
+	desc := getStageDesc(4)
+	g.scroller.StartRow = 0
+	g.scroller.RowsPerFrame = 0
+	g.scroller.Reset(scr, 0, 0, 0, desc.parallax)
+	scr.HideWindow()
+	scr.ClearPlane(chibiten.PlaneA)
+	scr.SetScroll(chibiten.PlaneA, 0, 0)
+
+	awarenessPage = 0
+	awarenessPromptShown = false
+	awarenessDebounce = 30
+	awarenessPageDirty = false
+
+	// 6x8 inner portrait well (Cols 17..22, Rows 1..8 = 48x64 px at x=136, y=8)
+	// above the framed tribute text panel (Cols 2..37, Rows 10..26).
+	drawFramedPanel(scr, chibiten.PlaneA, 16, 0, 23, 9)
+	drawFramedPanel(scr, chibiten.PlaneA, 2, 10, 37, 26)
+	g.drawAwarenessPageText(scr, 0)
+
+	playSong(songEnding)
+}
+
+func (g *chibiTenshiGame) updateAwareness() {
+	g.modeTimer++
+	g.updateParticles()
+
+	if (g.modeTimer & 31) == 0 {
+		px := int16(24 + ((g.modeTimer * 29) & 255))
+		kind := partSparkle
+		if (g.modeTimer & 32) != 0 {
+			kind = partHeart
+		}
+		g.spawnParticle(px, 208, 0, -1, 56, kind)
+	}
+
+	if awarenessDebounce > 0 {
+		awarenessDebounce--
+		return
+	}
+
+	if !director.Transitioning() && (input.JustPressed(0, input.BtnA) || input.JustPressed(0, input.BtnStart)) {
+		playSFX(sfxTextBlip)
+		if awarenessPage == 0 {
+			awarenessPage = 1
+			awarenessDebounce = 30
+			awarenessPromptShown = false
+			awarenessPageDirty = true
+		} else {
+			director.Go(modeTitle, scene.FadeOut(2))
+		}
+	}
+}
+
+func (g *chibiTenshiGame) drawAwareness(scr *chibiten.Screen) {
+	g.scroller.Sync(scr, nil, g.frame)
+	g.drawParticles(scr)
+
+	if awarenessPageDirty {
+		g.drawAwarenessPageText(scr, awarenessPage)
+		awarenessPageDirty = false
+	}
+
+	if awarenessDebounce == 0 {
+		wantShow := (g.frame & 32) == 0
+		if wantShow != awarenessPromptShown {
+			awarenessPromptShown = wantShow
+			if wantShow {
+				if awarenessPage == 0 {
+					g.centerHudText(scr, chibiten.PlaneA, 24, "PRESS A OR START: NEXT")
+				} else {
+					g.centerHudText(scr, chibiten.PlaneA, 24, "PRESS A OR START: TITLE")
+				}
+			} else {
+				g.centerHudText(scr, chibiten.PlaneA, 24, "                       ")
+			}
+		}
+	}
+
+	drawDialoguePortrait(scr, speakerPaprika, false, 136, 8, uint8(g.frame))
+	g.tickBiomeWaterAnim(scr, 4)
 }

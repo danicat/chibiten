@@ -217,7 +217,7 @@ arrange {
   section title_a (4 bars) {
     fm1   warm_bass:    t_bass_a @mf
     fm2   angel_bell:   t_lead_a @macro(off) @pan=L @vib(6t,3t,2) @f
-    fm4   angel_bell:   t_lead_a @delay=3t @pan=R @vol=-24
+    fm4   angel_bell:   t_lead_a @delay=3t @pan=R @vol=-26
     fm3   angel_organ:  t_chords_a @mp
     fm5   sky_epiano:   t_ep_a @pan=R @mp
     fm6   t_beat_intro: t_beat_intro*3 t_beat_fill_a
@@ -226,13 +226,13 @@ arrange {
   }
 
   section title_a2 (4 bars) {
-    fm1   warm_bass:   t_bass_a2 @f
+    fm1   warm_bass:   t_bass_a2 @mf
     fm2   angel_bell:  t_lead_a2 @pan=L @vib(6t,3t,2) @f
-    fm4   angel_bell:  t_lead_a2 @delay=3t @pan=R @vol=-22
-    fm3   angel_organ: t_chords_a2 @mf
+    fm4   angel_bell:  t_lead_a2 @delay=3t @pan=R @vol=-26
+    fm3   angel_organ: t_chords_a2 @mp
     fm5   sky_epiano:  t_ep_a2 @pan=R @mf
     fm6   t_beat_soft: t_beat_soft*3 t_beat_fill_a
-    psg1  psg_sparkle: t_arp_a2 @mf
+    psg1  psg_sparkle: t_arp_a2 @mp
     noise psg_hats:    t_hats_soft*4
   }
 
@@ -249,12 +249,12 @@ arrange {
 
   section title_c (4 bars) {
     fm1   warm_bass:    t_bass_c @f
-    fm2   angel_bell:   t_lead_c @macro(warm_shimmer) @pan=L @vib(5t,3t,2) @ff
-    fm4   angel_bell:   t_lead_c @delay=3t @pan=R @vol=-22
-    fm3   angel_organ:  t_chords_c @mf
+    fm2   angel_bell:   t_lead_c @macro(warm_shimmer) @pan=L @vib(5t,3t,2) @f
+    fm4   angel_bell:   t_lead_c @delay=3t @pan=R @vol=-26
+    fm3   angel_organ:  t_chords_c @mp
     fm5   sky_flute:    t_flute_c @pan=R @mf
     fm6   t_beat_dance: t_beat_dance*3 t_beat_fill_c
-    psg1  psg_sparkle:  t_arp_c @mf
+    psg1  psg_sparkle:  t_arp_c @mp
     psg2  psg_chime:    t_chime_c @mp
     noise psg_hats:     t_hats_dance*3 t_hats_fill
   }

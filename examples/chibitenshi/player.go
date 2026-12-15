@@ -24,20 +24,22 @@ import (
 
 const (
 	// SubShift9 movement & physics tuning constants (1 px/f = 512).
-	walkSpeedGirl    int16 = 2 << physics.SubShift9  // 2.0 px/f
-	walkSpeedCat     int16 = 3 << physics.SubShift9  // 3.0 px/f
-	jumpVelGirl      int16 = -5 << physics.SubShift9 // -5.0 px/f
-	jumpVelCat       int16 = -6 << physics.SubShift9 // -6.0 px/f
-	jumpCutVel       int16 = -2 << physics.SubShift9 // -2.0 px/f
-	knockbackVX      int16 = 2 << physics.SubShift9  // 2.0 px/f
-	knockbackVY      int16 = -3 << physics.SubShift9 // -3.0 px/f
-	lungeSpeed       int16 = 2304                    // 4.5 px/f
-	windGustDeltaVX  int16 = 896                     // 1.75 px/f
-	seraphGlideBonus int16 = 256                     // 0.5 px/f
-	updraftCapCat    int16 = -384                    // -0.75 px/f
-	updraftCapGirl   int16 = -1792                   // -3.5 px/f
-	updraftStepCat   int16 = 64                      // 0.125 px/f^2
-	updraftStepGirl  int16 = 192                     // 0.375 px/f^2
+	walkSpeedGirl    int16 = 1357                         // 2.65 px/f
+	walkSpeedCat     int16 = 1664                         // 3.25 px/f
+	jumpVelGirl      int16 = -2816                        // -5.5 px/f
+	jumpVelCat       int16 = -3072                        // -6.0 px/f
+	jumpCutVel       int16 = -2 << physics.SubShift9      // -2.0 px/f
+	angelGlideSpeed  int16 = 3 << physics.SubShift9       // 3.0 px/f
+	angelGlideFallVY int16 = 1 << (physics.SubShift9 - 2) // 0.25 px/f
+	knockbackVX      int16 = 2 << physics.SubShift9       // 2.0 px/f
+	knockbackVY      int16 = -3 << physics.SubShift9      // -3.0 px/f
+	lungeSpeed       int16 = 2304                         // 4.5 px/f
+	windGustDeltaVX  int16 = 896                          // 1.75 px/f
+	seraphGlideBonus int16 = 256                          // 0.5 px/f
+	updraftCapCat    int16 = -384                         // -0.75 px/f
+	updraftCapGirl   int16 = -1792                        // -3.5 px/f
+	updraftStepCat   int16 = 64                           // 0.125 px/f^2
+	updraftStepGirl  int16 = 192                          // 0.375 px/f^2
 	gravityNormal    int16 = 1 << (physics.SubShift9 - 2)
 	gravityUpdraft   int16 = 1 << (physics.SubShift9 - 3)
 	maxFallSpeed     int16 = 5 << physics.SubShift9
@@ -50,6 +52,48 @@ func clampCameraX(px, worldPx int16) int16 {
 		cam = maxCam
 	}
 	return cam
+}
+
+func clampCameraY(py, worldHPx int16) int16 {
+	maxCam := max(worldHPx-chibiten.ScreenHeight, 0)
+	cam := max(py-120, 0)
+	if cam > maxCam {
+		cam = maxCam
+	}
+	return cam
+}
+
+func (g *chibiTenshiGame) updateCameraY(py, worldHPx int16) {
+	g.maxCamY = max(worldHPx-chibiten.ScreenHeight, 0)
+	if g.maxCamY == 0 {
+		g.camY = 0
+		return
+	}
+	sy := py - g.camY
+	if sy < 84 {
+		ty := max(py-84, 0)
+		step := int16(3)
+		if paprikaBody.Grounded {
+			step = 4
+		}
+		if g.camY-ty > step {
+			g.camY -= step
+		} else {
+			g.camY = ty
+		}
+	} else if sy > 152 {
+		ty := min(py-152, g.maxCamY)
+		if ty-g.camY > 4 {
+			g.camY += 4
+		} else {
+			g.camY = ty
+		}
+	}
+	if g.camY < 0 {
+		g.camY = 0
+	} else if g.camY > g.maxCamY {
+		g.camY = g.maxCamY
+	}
 }
 
 // resetStage initializes or restores stage state from immutable ROM stage descriptors.
@@ -107,6 +151,10 @@ func (g *chibiTenshiGame) resetStage(stageIdx uint8, useCheckpoint bool) {
 	g.paused = false
 	g.pauseCursor = 0
 	g.enemyDefeatCount = 0
+	g.abilityBannerTimer = 0
+	g.abilityBannerID = 0
+	g.bossIntroTimer = 0
+	g.bossGateClosed = false
 	if g.cutscene.inStage {
 		g.cutscene.active = false
 		g.cutscene.inStage = false
@@ -118,6 +166,7 @@ func (g *chibiTenshiGame) resetStage(stageIdx uint8, useCheckpoint bool) {
 		g.checkpointReached = false
 		g.checkpointX = desc.checkpointX
 		g.checkpointY = desc.checkpointY
+		g.shrineCollected = false
 		g.stageStars = 0
 		g.npcSpoken[0] = false
 		g.npcSpoken[1] = false
@@ -148,7 +197,10 @@ func (g *chibiTenshiGame) resetStage(stageIdx uint8, useCheckpoint bool) {
 	g.initStageGizmos(desc)
 	g.initStageBoss(desc)
 
+	worldHPx := stageHeightPx(desc)
 	g.camX = clampCameraX(sx, int16(desc.widthTiles<<3))
+	g.maxCamY = max(worldHPx-chibiten.ScreenHeight, 0)
+	g.camY = clampCameraY(sy, worldHPx)
 }
 
 // updateParticles ticks active particles at half-rate sub-motion using swap-remove
@@ -255,8 +307,8 @@ func (g *chibiTenshiGame) collectStarTreat(isDrop bool) bool {
 	return false
 }
 
-// moveAndCollideStage resolves Paprika's physics body directly against a flat 32-row
-// ROM stage map without invoking 68000 32-bit multiplies or redundant subpixel shifts.
+// moveAndCollideStage resolves Paprika's physics body directly against a multi-height
+// (32-row or 48-row) ROM stage map without invoking 68000 32-bit multiplies or redundant subpixel shifts.
 func moveAndCollideStage(b *physics.Body, m *tilemap.Map, curX, curY int16) (int16, int16) {
 	if m == nil {
 		b.Integrate()
@@ -305,7 +357,11 @@ func moveAndCollideStage(b *physics.Body, m *tilemap.Map, curX, curY int16) (int
 		newFeet := nextYpx + bot
 		if curFeet == newFeet && (curFeet&7) == 0 {
 			ty := curFeet >> 3
-			if ty >= 0 && ty < 32 {
+			maxRows := int16(m.HeightTiles)
+			if maxRows == 0 {
+				maxRows = 32
+			}
+			if ty >= 0 && ty < maxRows {
 				txL := max(leftEdge>>3, 0)
 				txR := min(rightEdge>>3, int16(m.WidthTiles)-1)
 				for tx := txL; tx <= txR; tx++ {
@@ -383,8 +439,9 @@ func (g *chibiTenshiGame) updateDeathTumble(desc *stageDesc) {
 	g.deathTimer--
 	paprikaBody.ApplyGravity(gravityNormal, maxFallSpeed)
 	paprikaBody.Y += int32(paprikaBody.VY)
-	if paprikaBody.Y > int32(260)<<physics.SubShift9 {
-		paprikaBody.Y = int32(260) << physics.SubShift9
+	maxY := int32(stageHeightPx(desc)+36) << physics.SubShift9
+	if paprikaBody.Y > maxY {
+		paprikaBody.Y = maxY
 	}
 	g.updateParticles()
 	if g.deathTimer == 0 {
@@ -462,7 +519,7 @@ func (g *chibiTenshiGame) solidBoxOverlap(m *tilemap.Map, x0, y0, x1, y1 int16) 
 // Returns true if a transformation succeeded (consuming the rest of the frame with hitstop).
 func (g *chibiTenshiGame) tryTransformForm(m *tilemap.Map, cat bool, px, py, minXpx, maxXpx int16) bool {
 	if cat {
-		if g.solidBoxOverlap(m, px-8, py-24, px+7, py-17) {
+		if g.solidBoxOverlap(m, px-girlHalfW, py-girlTop, px+girlHalfW-1, py-catTop-1) {
 			playSFX(sfxTunnelDeny)
 			g.blockedSwapTimer = 12
 			g.spawnParticle(px, py-18, 0, -1, 14, partSparkle)
@@ -483,10 +540,10 @@ func (g *chibiTenshiGame) tryTransformForm(m *tilemap.Map, cat bool, px, py, min
 		return true
 	}
 
-	leftCol := (px - 12) >> 3
-	rightCol := (px + 11) >> 3
-	rowTop := (py - 16) >> 3
-	rowBot := (py + 7) >> 3
+	leftCol := (px - catHalfW) >> 3
+	rightCol := (px + catHalfW - 1) >> 3
+	rowTop := (py - catTop) >> 3
+	rowBot := (py + catBottom - 1) >> 3
 	leftSolid := false
 	rightSolid := false
 	for r := rowTop; r <= rowBot; r++ {
@@ -506,9 +563,9 @@ func (g *chibiTenshiGame) tryTransformForm(m *tilemap.Map, cat bool, px, py, min
 		return false
 	}
 	if leftSolid {
-		newPX = ((leftCol + 1) << 3) + 12
+		newPX = ((leftCol + 1) << 3) + catHalfW
 	} else if rightSolid {
-		newPX = (rightCol << 3) - 12
+		newPX = (rightCol << 3) - catHalfW
 	}
 	if newPX < minXpx {
 		newPX = minXpx
@@ -517,7 +574,7 @@ func (g *chibiTenshiGame) tryTransformForm(m *tilemap.Map, cat bool, px, py, min
 	}
 
 	// Re-validate the entire candidate Pure Cat box against solid tiles and closed Slumber Gates.
-	if g.solidBoxOverlap(m, newPX-12, py-16, newPX+11, py+7) || g.boxHitsClosedGate(newPX-12, py-16, newPX+12, py+8) {
+	if g.solidBoxOverlap(m, newPX-catHalfW, py-catTop, newPX+catHalfW-1, py+catBottom-1) || g.boxHitsClosedGate(newPX-catHalfW, py-catTop, newPX+catHalfW, py+catBottom) {
 		playSFX(sfxTunnelDeny)
 		g.blockedSwapTimer = 12
 		g.spawnParticle(px, py-18, 0, -1, 14, partSparkle)
@@ -608,7 +665,6 @@ func (g *chibiTenshiGame) updateJumpAndGlide(cat bool, px, py int16, held input.
 		g.spawnParticle(px-8, py-4, -1, 1, 22, partFeather)
 		g.spawnParticle(px+6, py-4, 1, 1, 22, partFeather)
 	} else if inUpdraft && btnAHeld {
-		g.fluttering = true
 		g.jumpCutAllowed = false
 		paprikaBody.Grounded = false
 		skipGravity = true
@@ -619,34 +675,49 @@ func (g *chibiTenshiGame) updateJumpAndGlide(cat bool, px, py int16, held input.
 				paprikaBody.VY += updraftStepCat
 			}
 		} else {
+			g.fluttering = true
 			if paprikaBody.VY > updraftCapGirl {
 				paprikaBody.VY = max(paprikaBody.VY-updraftStepGirl, updraftCapGirl)
 			} else {
 				paprikaBody.VY += updraftStepCat
 			}
+			g.emitFlutterFX(px, py)
 		}
-		g.emitFlutterFX(px, py)
 	} else if g.jumpCutAllowed && !paprikaBody.Grounded && !btnAHeld && paprikaBody.VY < jumpCutVel {
 		paprikaBody.VY = jumpCutVel
 		g.jumpCutAllowed = false
-	} else if !paprikaBody.Grounded && btnAHeld && paprikaBody.VY > 0 {
+	} else if !cat && !paprikaBody.Grounded && btnAHeld && paprikaBody.VY > 0 {
 		g.fluttering = true
 		g.jumpCutAllowed = false
 		skipGravity = true
-		if cat {
-			paprikaBody.VY = int16(1 << physics.SubShift9)
-		} else {
-			paprikaBody.VY = int16(1 << (physics.SubShift9 - 1))
-		}
+		paprikaBody.VY = angelGlideFallVY
 		g.emitFlutterFX(px, py)
 	}
 
-	// Upgrade 4: Flutter Glide horizontal momentum boost for Cat-Girl.
-	if !cat && g.fluttering && (g.save.upgrades&upgSeraphWave) != 0 && g.hurtLockTimer == 0 {
+	// Angel Form horizontal air cruise while hover-gliding or riding updrafts.
+	if !cat && g.fluttering && g.hurtLockTimer == 0 {
+		glideSpeed := angelGlideSpeed
+		if (g.save.upgrades & upgSeraphWave) != 0 {
+			glideSpeed += seraphGlideBonus
+		}
 		if (held & input.BtnRight) != 0 {
-			paprikaBody.VX += seraphGlideBonus
+			paprikaBody.VX = glideSpeed
+			if g.boss.active && g.boss.windDir != 0 {
+				if g.boss.windDir > 0 {
+					paprikaBody.VX += windGustDeltaVX
+				} else {
+					paprikaBody.VX -= windGustDeltaVX
+				}
+			}
 		} else if (held & input.BtnLeft) != 0 {
-			paprikaBody.VX -= seraphGlideBonus
+			paprikaBody.VX = -glideSpeed
+			if g.boss.active && g.boss.windDir != 0 {
+				if g.boss.windDir > 0 {
+					paprikaBody.VX += windGustDeltaVX
+				} else {
+					paprikaBody.VX -= windGustDeltaVX
+				}
+			}
 		}
 	}
 	return inUpdraft, skipGravity
@@ -763,16 +834,47 @@ func (g *chibiTenshiGame) updatePlay() {
 	if g.happyTimer > 0 {
 		g.happyTimer--
 	}
+	if g.abilityBannerTimer > 0 {
+		g.abilityBannerTimer--
+	}
 
 	cat := g.form == formPureCat
 	px := int16(paprikaBody.X >> physics.SubShift9)
 	py := int16(paprikaBody.Y >> physics.SubShift9)
 	worldPx := int16(desc.widthTiles << 3)
+	worldHPx := stageHeightPx(desc)
+	pitY := worldHPx - 16
 	minXpx := int16(12)
 	if g.arenaLocked && g.arenaSealX+12 > minXpx {
 		minXpx = g.arenaSealX + 12
 	}
 	maxXpx := worldPx - 12
+
+	// Smooth boss intro pan: lock player input while letting gravity settle Paprika onto the arena floor.
+	if g.bossIntroTimer > 0 {
+		paprikaBody.VX = 0
+		g.moving = false
+		g.fluttering = false
+		paprikaBody.ApplyGravity(gravityNormal, maxFallSpeed)
+		px, py = moveAndCollideStage(&paprikaBody, m, px, py)
+		if px < minXpx {
+			paprikaBody.X = int32(minXpx) << physics.SubShift9
+			paprikaBody.VX = 0
+			px = minXpx
+		} else if px >= maxXpx {
+			maxXFixed := int32(maxXpx) << physics.SubShift9
+			if paprikaBody.X > maxXFixed {
+				paprikaBody.X = maxXFixed
+				paprikaBody.VX = 0
+				px = maxXpx
+			}
+		}
+		g.updateBossAndClimax(desc, px, py)
+		if g.hasParticles {
+			g.updateParticles()
+		}
+		return
+	}
 
 	// BtnC: dual-form transformation.
 	if (held&input.BtnC) != 0 && g.transformTimer == 0 && input.JustPressed(0, input.BtnC) {
@@ -861,7 +963,7 @@ func (g *chibiTenshiGame) updatePlay() {
 	// Update interactive gizmos BEFORE Slumber Gate pushout so moving platforms cannot shove Paprika into a closed gate.
 	g.onMovingPlat = false
 	if g.gizmoCount > 0 && !(g.arenaLocked && g.bossActive && !g.hasArenaGizmos) {
-		if g.timedBellActive || (g.camX+384 >= g.gizmoMinX && g.camX-64 <= g.gizmoMaxX+48) || (px+244 >= g.gizmoMinX && px-204 <= g.gizmoMaxX+48) {
+		if g.timedBellActive || (g.camX+344 >= g.gizmoMinX && g.camX-48 <= g.gizmoMaxX+48) || (px+48 >= g.gizmoMinX && px-48 <= g.gizmoMaxX+48) {
 			g.updateGizmos(m, px, py)
 		}
 	}
@@ -904,8 +1006,8 @@ func (g *chibiTenshiGame) updatePlay() {
 		}
 	}
 
-	// Safe ground spot tracking (every 8 frames when solidly grounded off moving platforms with Cat-Girl headroom).
-	if paprikaBody.Grounded && !g.onMovingPlat && (g.frame&7) == 0 {
+	// Safe ground spot tracking (every 8 frames on odd frame 5 when solidly grounded off moving platforms with Cat-Girl headroom).
+	if paprikaBody.Grounded && !g.onMovingPlat && (g.frame&7) == 5 {
 		aL := stageAttrAtPx(m, px-6, py+9)
 		aR := stageAttrAtPx(m, px+6, py+9)
 		if (aL == tilemap.AttrSolid || aL == tilemap.AttrOneWay) &&
@@ -916,8 +1018,8 @@ func (g *chibiTenshiGame) updatePlay() {
 		}
 	}
 
-	// Pit recovery (py > 208).
-	if py > 208 {
+	// Pit recovery (py > pitY).
+	if py > pitY {
 		px, py = g.handlePitRecovery(m, px, py, minXpx)
 	}
 	footY := py + 8
@@ -951,7 +1053,11 @@ func (g *chibiTenshiGame) updatePlay() {
 	if g.chimeSpawned && !g.chimeCollected {
 		g.checkStarChimePickup(px, py, footY)
 	}
-	g.updateCompanions(desc, px, footY, held)
+	if (g.shoyu.x >= 0 && (abs16(px-g.shoyu.x) <= 96 || g.shoyu.heartTick > 0 || g.shoyu.cheerTick > 0)) ||
+		(g.sophie.x >= 0 && (abs16(px-g.sophie.x) <= 96 || g.sophie.heartTick > 0 || g.sophie.cheerTick > 0)) ||
+		g.nearNpc != 0 {
+		g.updateCompanions(desc, px, footY, held)
+	}
 	if g.hasParticles {
 		g.updateParticles()
 	}
@@ -961,10 +1067,13 @@ func (g *chibiTenshiGame) updatePlay() {
 		g.triggerArenaLock(desc)
 	}
 
-	// Camera update: locked during boss/climax arenas, otherwise smooth horizontal follow.
-	if g.arenaLocked {
-		g.camX = int16(desc.arenaStartCol << 3)
-	} else {
-		g.camX = clampCameraX(px, worldPx)
+	// Camera update: locked horizontally during boss/climax arenas (after intro pan finishes), smooth 2D vertical follow.
+	if g.bossIntroTimer == 0 {
+		if g.arenaLocked {
+			g.camX = int16(desc.arenaStartCol << 3)
+		} else {
+			g.camX = clampCameraX(px, worldPx)
+		}
+		g.updateCameraY(py, worldHPx)
 	}
 }

@@ -373,7 +373,7 @@ arrange {
   section end_intro (4 bars) {
     fm1   warm_bass:     e_bass_intro @mp
     fm2   angel_bell:    e_lead_intro @macro(off) @pan=L @vib(6t,3t,2) @f
-    fm4   angel_bell:    e_lead_intro @delay=3t @pan=R @vol=-24
+    fm4   angel_bell:    e_lead_intro @delay=3t @pan=R @vol=-26
     fm3   cloud_strings: e_chords_intro @mp
     fm5   sky_flute:     e_cnt_intro @pan=R @mp
     fm6   e_beat_intro:  e_beat_intro*3 e_beat_fill_soft
@@ -385,7 +385,7 @@ arrange {
   section end_a (4 bars) {
     fm1   warm_bass:     e_bass_a @mf
     fm2   sky_flute:     e_lead_a @pan=L @vib(5t,3t,2) @f
-    fm4   sky_flute:     e_lead_a @delay=3t @pan=R @vol=-24
+    fm4   sky_flute:     e_lead_a @delay=3t @pan=R @vol=-26
     fm3   angel_organ:   e_chords_a @mp
     fm5   angel_bell:    e_cnt_a @pan=R @mp
     fm6   e_beat_stroll: e_beat_stroll*3 e_beat_fill_soft
@@ -394,47 +394,47 @@ arrange {
   }
 
   section end_a2 (4 bars) {
-    fm1   slap_bass:   e_bass_a2 @f
+    fm1   slap_bass:   e_bass_a2 @mf
     fm2   hero_brass:  e_lead_a2 @pan=L @vib(5t,3t,2) @f
-    fm4   hero_brass:  e_lead_a2 @delay=3t @pan=R @vol=-24
-    fm3   angel_organ: e_chords_a2 @mf
+    fm4   hero_brass:  e_lead_a2 @delay=3t @pan=R @vol=-26
+    fm3   angel_organ: e_chords_a2 @mp
     fm5   sky_flute:   e_cnt_a2 @pan=R @mf
     fm6   e_beat_joy:  e_beat_joy*3 e_beat_fill_joy
-    psg1  psg_sparkle: e_arp_a2 @mf
+    psg1  psg_sparkle: e_arp_a2 @mp
     noise psg_hats:    e_hats_joy*3 e_hats_fill
   }
 
   section end_b (4 bars) {
     fm1   slap_bass:     e_bass_b @mf
     fm2   hero_brass:    e_lead_b @pan=L @vib(5t,3t,2) @mf
-    fm3   angel_organ:   e_chords_b @mf
-    fm4   cloud_strings: e_strings_b @pan=R @mf
-    fm5   angel_bell:    e_cnt_b @pan=R @mf
+    fm3   angel_organ:   e_chords_b @mp
+    fm4   cloud_strings: e_strings_b @pan=R @mp
+    fm5   angel_bell:    e_cnt_b @pan=R @mp
     fm6   e_beat_stroll: e_beat_stroll*3 e_beat_fill_joy
     psg1  psg_sparkle:   e_arp_b @mp
     noise psg_hats:      e_hats_soft*3 e_hats_fill
   }
 
   section end_climax1 (4 bars) {
-    fm1   slap_bass:   e_bass_c1 @ff
-    fm2   hero_brass:  e_lead_c1 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   joy_saw:     e_lead_c1 @delay=3t @pan=R @vol=-22
-    fm3   angel_organ: e_chords_c1 @mf
-    fm5   angel_bell:  e_cnt_a @pan=R @f
+    fm1   slap_bass:   e_bass_c1 @f
+    fm2   hero_brass:  e_lead_c1 @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:     e_lead_c1 @delay=3t @pan=R @vol=-26
+    fm3   angel_organ: e_chords_c1 @mp
+    fm5   angel_bell:  e_cnt_a @pan=R @mf
     fm6   e_beat_joy:  e_beat_joy*3 e_beat_fill_joy
-    psg1  psg_sparkle: e_arp_c1 @mf
+    psg1  psg_sparkle: e_arp_c1 @mp
     psg2  psg_chime:   e_chime_c1 @mp
     noise psg_hats:    e_hats_climax*3 e_hats_fill
   }
 
   section end_climax2 (4 bars) {
-    fm1   slap_bass:   e_bass_c2 @ff
-    fm2   hero_brass:  e_lead_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   joy_saw:     e_twin_c2 @pan=R @vib(5t,3t,2) @f
-    fm3   angel_organ: e_chords_c2 @mf
-    fm5   angel_bell:  e_cnt_c2 @pan=R @f
+    fm1   slap_bass:   e_bass_c2 @f
+    fm2   hero_brass:  e_lead_c2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:     e_twin_c2 @pan=R @vib(5t,3t,2) @mf
+    fm3   angel_organ: e_chords_c2 @mp
+    fm5   angel_bell:  e_cnt_c2 @pan=R @mf
     fm6   e_beat_joy:  e_beat_joy*3 e_beat_fill_joy
-    psg1  psg_sparkle: e_arp_c2 @mf
+    psg1  psg_sparkle: e_arp_c2 @mp
     psg2  psg_chime:   e_chime_c2 @mp
     noise psg_hats:    e_hats_climax*3 e_hats_fill
   }
@@ -444,7 +444,7 @@ arrange {
     fm2   sky_flute:     e_lead_credits @macro(off) @pan=L @vib(5t,3t,2) @f
     fm3   sky_epiano:    e_chords_credits @mp
     fm4   cloud_strings: e_strings_credits @pan=R @mp
-    fm5   angel_bell:    e_five_chimes @macro(warm_shimmer) @pan=R @f
+    fm5   angel_bell:    e_five_chimes @macro(warm_shimmer) @pan=R @mf
     fm6   e_beat_stroll: e_beat_stroll*3 e_beat_fill_soft
     psg1  psg_sparkle:   e_arp_credits @mp
     psg2  psg_chime:     e_chime_credits @mp
@@ -454,7 +454,7 @@ arrange {
   section end_resolve (4 bars) {
     fm1   warm_bass:     e_bass_resolve @mp
     fm2   angel_bell:    e_lead_resolve @macro(warm_shimmer) @pan=L @vib(6t,3t,2) @f
-    fm4   angel_bell:    e_lead_resolve @delay=3t @pan=R @vol=-24
+    fm4   angel_bell:    e_lead_resolve @delay=3t @pan=R @vol=-26
     fm3   cloud_strings: e_chords_resolve @mp
     fm5   sky_flute:     e_cnt_resolve @macro(off) @pan=R @mp
     fm6   e_beat_intro:  e_beat_intro*3 e_beat_fill_soft

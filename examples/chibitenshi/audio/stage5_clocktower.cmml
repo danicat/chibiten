@@ -1,14 +1,20 @@
 // Chibi Tenshi Stage 5 Theme: "Starlit Clocktower Ascent"
 // Neoclassical Action 16-bit Mega Drive anthem in D Minor -> D Major -> D Minor (152 BPM).
-// 32-bar 10-channel arrangement (PSG3 idle for zero-ducking SFX):
-//   - Ceremonial clocktower fanfare intro (Bars 1-4, D Minor)
-//   - Driving neoclassical ascent with twin FM2+FM4 joy_saw leads in 3rds/6ths (Bars 5-8)
-//   - Escalating Baroque intensity with sky_epiano harpsichord runs (Bars 9-12)
-//   - Dominant lift into modulation (Bars 13-16, D Minor -> A7)
-//   - Heroic D Major Bridge explicitly quoting Paprika's Motif from Stage 1 (Bars 17-20)
-//   - Soaring D-F#-A-B-A continuation pivoting via A7 back to D Minor (Bars 21-24)
-//   - Peak Neoclassical Action chorus with bright_swell twin leads & tolling bells (Bars 25-28)
-//   - Grand climactic clockwork cadence & turnaround looping cleanly to Bar 1 (Bars 29-32)
+// 44-bar 3-Act 10-channel arrangement (~69.47s per loop, PSG3 idle for zero-ducking SFX):
+//   Act 1 (Bars 1-16, Clocktower Ascent Exposition, D Minor -> A7):
+//     - clk_intro (Bars 1-4): Ceremonial clocktower fanfare intro (D Minor)
+//     - clk_a1    (Bars 5-8): Driving neoclassical ascent with twin FM2+FM4 joy_saw leads
+//     - clk_a2    (Bars 9-12): Escalating Baroque intensity with sky_epiano :16 harpsichord runs
+//     - clk_pre   (Bars 13-16): Dominant lift into modulation (D Minor -> A7)
+//   Act 2 (Bars 17-28, Heroic D-Major Development -> A7):
+//     - clk_bridge_motif (Bars 17-20): Heroic D Major modulation quoting Paprika's Motif from Stage 1
+//     - clk_bridge2      (Bars 21-24): Soaring D-F#-A-B-A continuation in D Major
+//     - clk_bridge3      (Bars 25-28): Warm cloud_strings + sky_flute sky reflection pivoting via A7 to D Minor
+//   Act 3 (Bars 29-44, Neoclassical Climax & Turnaround, D Minor):
+//     - clk_chorus1 (Bars 29-32): Peak Neoclassical Action chorus with bright_swell twin leads
+//     - clk_chorus2 (Bars 33-36): Soaring deceptive-lift chorus continuation (Bb -> C -> Dm -> A7)
+//     - clk_cadenza (Bars 37-40): Twin Baroque :16 neoclassical runs & clockwork bell tolls
+//     - clk_outro   (Bars 41-44): Grand climactic clockwork cadence & turnaround looping cleanly to Bar 1
 
 import "chibitenshi_instruments.cmml"
 
@@ -54,13 +60,31 @@ pattern clk_bass_bridge2 =
   (D2 D3 D2 D3 D2 A2 F#2 A2):8 |
   (G1 G2 G1 G2 G1 D2 B1 D2):8 |
   (E1 E2 E1 E2 E1 B1 G1 B1):8 |
+  (A1 A2 A1 A2 A1 C#2 E2 A2):8 |
+
+pattern clk_bass_bridge3 =
+  B1:4 R:8 F#2:8 B2:4 F#2:4 |
+  G1:4 R:8 D2:8 G2:4 D2:4 |
+  E1:4 R:8 B1:8 E2:4 B1:4 |
   (A1 A2 A1 A2 A1 C#2 E2 G2):8 |
 
-// Peak Chorus: Full driving :16 octave slap bass!
-pattern clk_bass_chorus =
+// Act 3 Climax: Full driving :16 octave slap bass!
+pattern clk_bass_chorus1 =
   (D2 D3 D2 D3):16*3 (D2 A2 F2 A2):16 |
   (Bb1 Bb2 Bb1 Bb2):16*3 (Bb1 F2 D2 F2):16 |
   (G1 G2 G1 G2):16*3 (G1 D2 Bb1 D2):16 |
+  (A1 A2 A1 A2):16*2 (A1 C#2 E2 A2):16 (E2:8 A1:8) |
+
+pattern clk_bass_chorus2 =
+  (Bb1 Bb2 Bb1 Bb2):16*3 (Bb1 F2 D2 F2):16 |
+  (C2 C3 C2 C3):16*3 (C2 G2 E2 G2):16 |
+  (D2 D3 D2 D3):16*3 (D2 A2 F2 A2):16 |
+  (A1 A2 A1 A2):16*2 (A1 C#2 E2 A2):16 (E2:8 A1:8) |
+
+pattern clk_bass_cadenza =
+  (D2 D3 D2 D3):16*3 (D2 A2 F2 A2):16 |
+  (G1 G2 G1 G2):16*3 (G1 D2 Bb1 D2):16 |
+  (Bb1 Bb2 Bb1 Bb2):16*3 (Bb1 F2 D2 F2):16 |
   (A1 A2 A1 A2):16*2 (A1 C#2 E2 A2):16 (E2:8 A1:8) |
 
 pattern clk_bass_outro =
@@ -69,7 +93,7 @@ pattern clk_bass_outro =
   (Bb1:8 Bb2:16 Bb1:16 Bb1:8 Bb2:16 Bb1:16 Bb1:8 Bb2:16 Bb1:16 Bb1:8 F2:8) |
   (A1 A2 A1 A2):16*2 (A1:8 E2:8 A2:4) |
 
-// --- FM2: Lead A (Neoclassical Joy Saw & Heroic D-Major Brass Motif) ---
+// --- FM2: Primary Lead (Neoclassical Joy Saw, Heroic Brass Motif & Sky Flute Reflection) ---
 
 pattern clk_lead_intro =
   D5:4. F5:8 A5:4 D6:4 |
@@ -102,18 +126,38 @@ pattern clk_lead_bridge1 =
   B5:8 A5:8 F#5:8 D6:8 C#6:8 B5:8 A5:8 F#5:8 |
   G5:8 A5:8 B5:8 D6:8 A5:4. R:8 |
 
-// Bars 21-24: Soaring ascending D-F#-A-B-A leap resolving via A7 to D Minor!
+// Bars 21-24: Soaring ascending D-F#-A-B-A leap in D Major!
 pattern clk_lead_bridge2 =
   D5:8 F#5:8 A5:8 B5:8 A5:4 D6:4 |
   B5:4. A5:8 G5:8 B5:8 D6:4 |
   E6:4. D6:8 B5:8 G5:8 E5:4 |
   C#6:8 B5:8 A5:8 G5:8 E5:4 A5:4 |
 
-pattern clk_lead_chorus =
+// Bars 25-28: Warm sky_flute reflection pivoting via A7 back to D Minor!
+pattern clk_lead_bridge3 =
+  F#5:4. D5:8 B4:4 D5:8 F#5:8 |
+  G5:4. B5:8 A5:4 G5:4 |
+  E5:4. G5:8 B5:4 G5:8 E5:8 |
+  A5:4. G5:8 E5:4 C#5:8 E5:8 |
+
+pattern clk_lead_chorus1 =
   A5:8 D6:8 F6:8 E6:8 D6:8 C6:8 D6:4~ |
   :8 Bb5:8 D6:8 F6:8 D6:4 Bb5:4 |
   G5:8 Bb5:8 D6:8 G6:8 F6:8 D6:8 Bb5:8 D6:8 |
   E6:4. C#6:8 A5:4 E6:4 |
+
+pattern clk_lead_chorus2 =
+  F6:4. D6:8 Bb5:8 D6:8 F6:4 |
+  G6:4. E6:8 C6:8 E6:8 G6:4 |
+  A6:8 F6:8 D6:8 F6:8 A5:8 D6:8 F6:8 D6:8 |
+  E6:4. C#6:8 A5:4 E5:8 A5:8 |
+
+// Bars 37-40: Blistering Baroque :16 neoclassical arpeggio runs!
+pattern clk_lead_cadenza =
+  (D5 F5 A5 D6 F6 D6 A5 F5):16 (D5 F5 A5 D6 F6 E6 D6 A5):16 |
+  (G5 Bb5 D6 G6 D6 Bb5 G5 D5):16 (G5 Bb5 D6 G6 F6 D6 Bb5 G5):16 |
+  (F5 Bb5 D6 F6 D6 Bb5 F5 D5):16 (F5 Bb5 D6 F6 D6 Bb5 F5 D5):16 |
+  (E5 A5 C#6 E6 C#6 A5 E5 C#5):16 (E5 A5 C#6 E6):16 (A5:8 E6:8) |
 
 pattern clk_lead_outro =
   F6:4. D6:8 A5:4 F5:8 A5:8 |
@@ -121,7 +165,7 @@ pattern clk_lead_outro =
   D6:4. Bb5:8 F5:4 Bb5:8 D6:8 |
   E6:4 C#6:4 A5:4. R:8 |
 
-// --- FM4: Twin Harmonizing Lead B in 3rds/6ths ---
+// --- FM4: Twin Harmonizing Lead B in 3rds/6ths & Warm Cloud Strings Pad ---
 
 pattern clk_twin_a =
   F5:8 D5:8 A4:8 D5:8 F5:8 A5:8 G5:8 F5:8 |
@@ -153,11 +197,29 @@ pattern clk_twin_bridge2 =
   B5:4. B5:8 G5:8 E5:8 B4:4 |
   A5:8 G5:8 E5:8 E5:8 C#5:4 E5:4 |
 
-pattern clk_twin_chorus =
+pattern clk_pad_bridge3 =
+  D5:2 F#5:2 |
+  D5:2 B4:2 |
+  B4:2 E5:2 |
+  E5:2 C#5:4 E5:4 |
+
+pattern clk_twin_chorus1 =
   F5:8 A5:8 D6:8 C6:8 A5:8 A5:8 F5:4~ |
   :8 F5:8 Bb5:8 D6:8 Bb5:4 F5:4 |
   D5:8 G5:8 Bb5:8 D6:8 D6:8 Bb5:8 G5:8 Bb5:8 |
   C#6:4. A5:8 E5:4 C#6:4 |
+
+pattern clk_twin_chorus2 =
+  D6:4. Bb5:8 F5:8 Bb5:8 D6:4 |
+  E6:4. C6:8 G5:8 C6:8 E6:4 |
+  F6:8 D6:8 A5:8 D6:8 F5:8 A5:8 D6:8 A5:8 |
+  C#6:4. A5:8 E5:4 C#5:8 E5:8 |
+
+pattern clk_twin_cadenza =
+  (A4 D5 F5 A5 D6 A5 F5 D5):16 (A4 D5 F5 A5 D6 C6 A5 F5):16 |
+  (D5 G5 Bb5 D6 Bb5 G5 D5 Bb4):16 (D5 G5 Bb5 D6 D6 Bb5 G5 D5):16 |
+  (D5 F5 Bb5 D6 Bb5 F5 D5 Bb4):16 (D5 F5 Bb5 D6 Bb5 F5 D5 Bb4):16 |
+  (C#5 E5 A5 C#6 A5 E5 C#5 A4):16 (C#5 E5 A5 C#6):16 (E5:8 C#6:8) |
 
 pattern clk_twin_outro =
   D6:4. A5:8 F5:4 D5:8 F5:8 |
@@ -201,12 +263,30 @@ pattern clk_chords_bridge2 =
   [D4 F#4 A4 D5]:2. R:4 |
   [D4 G4 B4 D5]:2. R:4 |
   [E4 G4 B4 E5]:2. R:4 |
+  [A3 C#4 E4 A4]:2. R:4 |
+
+pattern clk_chords_bridge3 =
+  [D4 F#4 B4 D5]:2. R:4 |
+  [D4 G4 B4 D5]:2. R:4 |
+  [E4 G4 B4 E5]:2. R:4 |
   [A3 C#4 E4 A4]:2 [A3 C#4 E4 G4]:4@marcato R:4 |
 
-pattern clk_chords_chorus =
+pattern clk_chords_chorus1 =
   [D4 F4 A4 D5]:8@staccato R:8 R:4 [D4 F4 A4 D5]:4 R:4 |
   [Bb3 D4 F4 Bb4]:8@staccato R:8 R:4 [Bb3 D4 F4 Bb4]:4 R:4 |
   [G3 Bb3 D4 G4]:8@staccato R:8 R:4 [G3 Bb3 D4 G4]:4 R:4 |
+  [A3 C#4 E4 A4]:4@marcato R:4 [A3 C#4 E4 G4]:4@marcato R:4 |
+
+pattern clk_chords_chorus2 =
+  [Bb3 D4 F4 Bb4]:8@staccato R:8 R:4 [Bb3 D4 F4 Bb4]:4 R:4 |
+  [C4 E4 G4 C5]:8@staccato R:8 R:4 [C4 E4 G4 C5]:4 R:4 |
+  [D4 F4 A4 D5]:8@staccato R:8 R:4 [D4 F4 A4 D5]:4 R:4 |
+  [A3 C#4 E4 A4]:4@marcato R:4 [A3 C#4 E4 G4]:4@marcato R:4 |
+
+pattern clk_chords_cadenza =
+  [D4 F4 A4 D5]:4@marcato R:4 [D4 F4 A4 D5]:8@staccato R:8 R:4 |
+  [G3 Bb3 D4 G4]:4@marcato R:4 [G3 Bb3 D4 G4]:8@staccato R:8 R:4 |
+  [Bb3 D4 F4 Bb4]:4@marcato R:4 [Bb3 D4 F4 Bb4]:8@staccato R:8 R:4 |
   [A3 C#4 E4 A4]:4@marcato R:4 [A3 C#4 E4 G4]:4@marcato R:4 |
 
 pattern clk_chords_outro =
@@ -252,13 +332,31 @@ pattern clk_cnt_bridge2 =
   (D5 F#5 A5 F#5):8*2 |
   (G4 B4 D5 B4):8*2 |
   (E4 G4 B4 G4):8*2 |
-  (A4 C#5 E5 C#5 A4 C#5 E5 G5):8 |
+  (A4 C#5 E5 C#5 A4 C#5 E5 A5):8 |
 
-pattern clk_cnt_chorus =
+pattern clk_cnt_bridge3 =
+  R:2 (B4 D5 F#5 B5):8 |
+  R:2 (G4 B4 D5 G5):8 |
+  R:2 (E4 G4 B4 E5):8 |
+  (A4 C#5 E5 A5 E5 C#5 A4 E4):8 |
+
+pattern clk_cnt_chorus1 =
   (D5 F5 A5 F5 D5 F5 A5 D6):8 |
   (Bb4 D5 F5 D5):8*2 |
   (G4 Bb4 D5 Bb4):8*2 |
   (A4 C#5 E5 C#5):8*2 |
+
+pattern clk_cnt_chorus2 =
+  (Bb4 D5 F5 D5 Bb4 D5 F5 Bb5):8 |
+  (C5 E5 G5 E5 C5 E5 G5 C6):8 |
+  (D5 F5 A5 F5 D5 F5 A5 D6):8 |
+  (A4 C#5 E5 C#5 A4 C#5 E5 A5):8 |
+
+pattern clk_cnt_cadenza =
+  D6:4 R:4 A5:4 D6:4 |
+  G6:4 R:4 D6:4 G6:4 |
+  F6:4 R:4 D6:4 Bb5:4 |
+  E6:4 C#6:4 A5:4 E6:4 |
 
 pattern clk_cnt_outro =
   (D5 F5 A5 D6 A5 F5 D5 A4):8 |
@@ -304,11 +402,29 @@ pattern clk_arp_bridge2 =
   B4:4 G4:4 E4:4 G4:4 |
   A4:4 E5:4 A4:4 E5:4 |
 
-// Peak Chorus: Full driving :16 PSG sparkle arpeggios!
-pattern clk_arp_chorus =
+pattern clk_arp_bridge3 =
+  B4:4 R:4 B4:4 R:4 |
+  G4:4 R:4 D5:4 R:4 |
+  E4:4 R:4 E5:4 R:4 |
+  A4:4 R:4 A4:4 E5:4 |
+
+// Act 3 Climax: Full driving :16 PSG sparkle arpeggios!
+pattern clk_arp_chorus1 =
   (D6 A5 F5 A5):16*4 |
   (Bb5 F5 D5 F5):16*4 |
   (G5 D5 Bb4 D5):16*4 |
+  (A5 E5 A5 E5):16*4 |
+
+pattern clk_arp_chorus2 =
+  (Bb5 F5 D5 F5):16*4 |
+  (C6 G5 E5 G5):16*4 |
+  (D6 A5 F5 A5):16*4 |
+  (A5 E5 A5 E5):16*4 |
+
+pattern clk_arp_cadenza =
+  (D6 A5 F5 A5):16*4 |
+  (G5 D5 Bb4 D5):16*4 |
+  (Bb5 F5 D5 F5):16*4 |
   (A5 E5 A5 E5):16*4 |
 
 pattern clk_arp_outro =
@@ -347,10 +463,28 @@ pattern clk_bell_bridge2 =
   E6:4 R:4 B5:4 R:4 |
   E6:2 A5:4 R:4 |
 
-pattern clk_bell_chorus =
+pattern clk_bell_bridge3 =
+  B5:2 R:2 |
+  G5:2 R:2 |
+  E5:2 R:2 |
+  E6:2 A5:4 R:4 |
+
+pattern clk_bell_chorus1 =
   D6:2 A5:2 |
   Bb5:2 F5:2 |
   G6:2 D6:2 |
+  E6:2 A5:2 |
+
+pattern clk_bell_chorus2 =
+  F6:2 Bb5:2 |
+  G6:2 C6:2 |
+  A6:2 D6:2 |
+  E6:2 A5:2 |
+
+pattern clk_bell_cadenza =
+  D6:2 A5:2 |
+  G6:2 D6:2 |
+  F6:2 Bb5:2 |
   E6:2 A5:2 |
 
 pattern clk_bell_outro =
@@ -420,26 +554,28 @@ drums clk_hats_fill l16 {
   hat:      | x . x .  x . x .  x . x .  . . . . |
 }
 
-// --- Full 10-Channel 32-Bar Arrangement (PSG3 idle for zero-ducking SFX) ---
+// --- Full 10-Channel 44-Bar 3-Act Arrangement (PSG3 idle for zero-ducking SFX) ---
 
 arrange {
   @loop
+  // === ACT 1: Clocktower Ascent Exposition (Bars 1-16, D Minor -> A7) ===
+
   // Bars 1-4: Ceremonial Clocktower Fanfare Intro (D Minor)
   section clk_intro (4 bars) {
     fm1   slap_bass:      clk_bass_intro @mf
     fm2   joy_saw:        clk_lead_intro @macro(off) @pan=L @vib(5t,3t,2) @f
-    fm4   joy_saw:        clk_lead_intro @macro(off) @delay=3t @pan=R @vol=-24
-    fm3   angel_organ:    clk_chords_intro @mf
+    fm4   joy_saw:        clk_lead_intro @macro(off) @delay=3t @pan=R @vol=-26
+    fm3   angel_organ:    clk_chords_intro @mp
     fm5   clock_vibe:     clk_cnt_intro @macro(crystal_shimmer) @pan=R @mf
     fm6   clk_beat_intro: clk_beat_intro*3 clk_beat_intro_fill
     psg1  psg_sparkle:    clk_arp_intro @p
-    psg2  psg_chime:      clk_bell_intro @mf
+    psg2  psg_chime:      clk_bell_intro @mp
     noise psg_hats:       clk_hats_intro*3 clk_hats_fill
   }
 
   // Bars 5-8: Driving Neoclassical Ascent with Twin Harmonizing Leads (D Minor)
-  section clk_a (4 bars) {
-    fm1   slap_bass:      clk_bass_a @f
+  section clk_a1 (4 bars) {
+    fm1   slap_bass:      clk_bass_a @mf
     fm2   joy_saw:        clk_lead_a @macro(off) @pan=L @vib(5t,3t,2) @f
     fm4   joy_saw:        clk_twin_a @macro(off) @pan=R @vib(5t,3t,2) @mf
     fm3   angel_organ:    clk_chords_a @mp
@@ -450,81 +586,124 @@ arrange {
     noise psg_hats:       clk_hats_drive*3 clk_hats_fill
   }
 
-  // Bars 9-12: Escalating Baroque Intensity with Harpsichord Runs (D Minor)
+  // Bars 9-12: Escalating Baroque Intensity with sky_epiano :16 Harpsichord Runs (D Minor)
   section clk_a2 (4 bars) {
-    fm1   slap_bass:      clk_bass_a2 @f
+    fm1   slap_bass:      clk_bass_a2 @mf
     fm2   joy_saw:        clk_lead_a2 @macro(off) @pan=L @vib(5t,3t,2) @f
     fm4   joy_saw:        clk_twin_a2 @macro(off) @pan=R @vib(5t,3t,2) @mf
-    fm3   angel_organ:    clk_chords_a2 @mf
-    fm5   sky_epiano:     clk_cnt_a2 @macro(off) @pan=R @f
+    fm3   angel_organ:    clk_chords_a2 @mp
+    fm5   sky_epiano:     clk_cnt_a2 @macro(off) @pan=R @mf
     fm6   clk_beat_drive: clk_beat_drive*3 clk_beat_fill
-    psg1  psg_sparkle:    clk_arp_a2 @mf
+    psg1  psg_sparkle:    clk_arp_a2 @mp
     psg2  psg_chime:      clk_bell_a @mp
     noise psg_hats:       clk_hats_drive*3 clk_hats_fill
   }
 
   // Bars 13-16: Pre-Bridge Dominant Lift (D Minor -> A7)
   section clk_pre (4 bars) {
-    fm1   slap_bass:      clk_bass_pre @f
+    fm1   slap_bass:      clk_bass_pre @mf
     fm2   joy_saw:        clk_lead_pre @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
     fm4   joy_saw:        clk_twin_pre @macro(off) @pan=R @vib(5t,3t,2) @mf
-    fm3   angel_organ:    clk_chords_pre @mf
+    fm3   angel_organ:    clk_chords_pre @mp
     fm5   clock_vibe:     clk_cnt_pre @macro(crystal_shimmer) @pan=R @mf
     fm6   clk_beat_drive: clk_beat_drive*3 clk_beat_intro_fill
-    psg1  psg_sparkle:    clk_arp_pre @mf
-    psg2  psg_chime:      clk_bell_pre @mf
+    psg1  psg_sparkle:    clk_arp_pre @mp
+    psg2  psg_chime:      clk_bell_pre @mp
     noise psg_hats:       clk_hats_drive*3 clk_hats_fill
   }
 
-  // Bars 17-20: HEROIC D MAJOR BRIDGE — Quoting Paprika's Motif!
+  // === ACT 2: Heroic D-Major Development (Bars 17-28, D Major -> A7) ===
+
+  // Bars 17-20: Heroic D Major Bridge Quoting Paprika's Motif from Stage 1
   section clk_bridge_motif (4 bars) {
-    fm1   slap_bass:       clk_bass_bridge1 @f
-    fm2   hero_brass:      clk_lead_bridge1 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   joy_saw:         clk_twin_bridge1 @macro(off) @pan=R @vib(5t,3t,2) @mf
-    fm3   angel_organ:     clk_chords_bridge1 @mf
-    fm5   sky_epiano:      clk_cnt_bridge1 @macro(off) @pan=R @mf
+    fm1   slap_bass:       clk_bass_bridge1 @mf
+    fm2   hero_brass:      clk_lead_bridge1 @macro(bright_swell) @pan=L @vib(5t,3t,2) @mf
+    fm4   joy_saw:         clk_twin_bridge1 @macro(off) @pan=R @vib(5t,3t,2) @mp
+    fm3   angel_organ:     clk_chords_bridge1 @mp
+    fm5   sky_epiano:      clk_cnt_bridge1 @macro(off) @pan=R @mp
     fm6   clk_beat_bridge: clk_beat_bridge*3 clk_beat_fill
-    psg1  psg_sparkle:     clk_arp_bridge1 @mf
-    psg2  psg_chime:       clk_bell_bridge1 @mf
+    psg1  psg_sparkle:     clk_arp_bridge1 @p
+    psg2  psg_chime:       clk_bell_bridge1 @mp
     noise psg_hats:        clk_hats_drive*3 clk_hats_fill
   }
 
-  // Bars 21-24: Soaring D Major Continuation Pivoting via A7 to D Minor
+  // Bars 21-24: Soaring D Major Continuation
   section clk_bridge2 (4 bars) {
-    fm1   slap_bass:       clk_bass_bridge2 @f
-    fm2   hero_brass:      clk_lead_bridge2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   joy_saw:         clk_twin_bridge2 @macro(off) @pan=R @vib(5t,3t,2) @mf
-    fm3   angel_organ:     clk_chords_bridge2 @mf
-    fm5   sky_epiano:      clk_cnt_bridge2 @macro(off) @pan=R @mf
-    fm6   clk_beat_bridge: clk_beat_bridge*3 clk_beat_intro_fill
-    psg1  psg_sparkle:     clk_arp_bridge2 @mf
-    psg2  psg_chime:       clk_bell_bridge2 @mf
+    fm1   slap_bass:       clk_bass_bridge2 @mf
+    fm2   hero_brass:      clk_lead_bridge2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @mf
+    fm4   joy_saw:         clk_twin_bridge2 @macro(off) @pan=R @vib(5t,3t,2) @mp
+    fm3   angel_organ:     clk_chords_bridge2 @mp
+    fm5   sky_epiano:      clk_cnt_bridge2 @macro(off) @pan=R @mp
+    fm6   clk_beat_bridge: clk_beat_bridge*3 clk_beat_fill
+    psg1  psg_sparkle:     clk_arp_bridge2 @p
+    psg2  psg_chime:       clk_bell_bridge2 @mp
     noise psg_hats:        clk_hats_drive*3 clk_hats_fill
   }
 
-  // Bars 25-28: Peak Neoclassical Action Chorus (D Minor)
-  section clk_chorus (4 bars) {
-    fm1   slap_bass:      clk_bass_chorus @ff
-    fm2   joy_saw:        clk_lead_chorus @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   joy_saw:        clk_twin_chorus @macro(bright_swell) @pan=R @vib(5t,3t,2) @f
-    fm3   angel_organ:    clk_chords_chorus @mf
-    fm5   sky_epiano:     clk_cnt_chorus @macro(off) @pan=R @f
+  // Bars 25-28: Warm cloud_strings + sky_flute Sky Reflection Pivoting via A7 to D Minor
+  section clk_bridge3 (4 bars) {
+    fm1   slap_bass:      clk_bass_bridge3 @mf
+    fm2   sky_flute:      clk_lead_bridge3 @macro(off) @pan=L @vib(5t,3t,2) @mf
+    fm4   cloud_strings:  clk_pad_bridge3 @macro(warm_shimmer) @pan=R @mp
+    fm3   angel_organ:    clk_chords_bridge3 @mp
+    fm5   angel_bell:     clk_cnt_bridge3 @macro(off) @pan=R @mp
+    fm6   clk_beat_intro: clk_beat_intro*3 clk_beat_intro_fill
+    psg1  psg_sparkle:    clk_arp_bridge3 @p
+    psg2  psg_chime:      clk_bell_bridge3 @p
+    noise psg_hats:       clk_hats_intro*3 clk_hats_fill
+  }
+
+  // === ACT 3: Neoclassical Climax & Turnaround (Bars 29-44, D Minor) ===
+
+  // Bars 29-32: Peak Neoclassical Action Chorus (D Minor)
+  section clk_chorus1 (4 bars) {
+    fm1   slap_bass:      clk_bass_chorus1 @f
+    fm2   joy_saw:        clk_lead_chorus1 @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:        clk_twin_chorus1 @macro(bright_swell) @pan=R @vib(5t,3t,2) @mf
+    fm3   angel_organ:    clk_chords_chorus1 @mp
+    fm5   sky_epiano:     clk_cnt_chorus1 @macro(off) @pan=R @mf
     fm6   clk_beat_drive: clk_beat_drive*3 clk_beat_fill
-    psg1  psg_sparkle:    clk_arp_chorus @mf
-    psg2  psg_chime:      clk_bell_chorus @mf
+    psg1  psg_sparkle:    clk_arp_chorus1 @mp
+    psg2  psg_chime:      clk_bell_chorus1 @mp
     noise psg_hats:       clk_hats_chorus*3 clk_hats_fill
   }
 
-  // Bars 29-32: Grand Climactic Clockwork Cadence & Loop Turnaround (D Minor)
+  // Bars 33-36: Soaring Neoclassical Chorus Continuation (Bb -> C -> Dm -> A7)
+  section clk_chorus2 (4 bars) {
+    fm1   slap_bass:      clk_bass_chorus2 @f
+    fm2   joy_saw:        clk_lead_chorus2 @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:        clk_twin_chorus2 @macro(bright_swell) @pan=R @vib(5t,3t,2) @mf
+    fm3   angel_organ:    clk_chords_chorus2 @mp
+    fm5   sky_epiano:     clk_cnt_chorus2 @macro(off) @pan=R @mf
+    fm6   clk_beat_drive: clk_beat_drive*3 clk_beat_fill
+    psg1  psg_sparkle:    clk_arp_chorus2 @mp
+    psg2  psg_chime:      clk_bell_chorus2 @mp
+    noise psg_hats:       clk_hats_chorus*3 clk_hats_fill
+  }
+
+  // Bars 37-40: Twin Baroque :16 Runs & Clockwork Bell Tolls (D Minor)
+  section clk_cadenza (4 bars) {
+    fm1   slap_bass:      clk_bass_cadenza @f
+    fm2   joy_saw:        clk_lead_cadenza @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:        clk_twin_cadenza @macro(off) @pan=R @vib(5t,3t,2) @mf
+    fm3   angel_organ:    clk_chords_cadenza @mp
+    fm5   clock_vibe:     clk_cnt_cadenza @macro(crystal_shimmer) @pan=R @mf
+    fm6   clk_beat_drive: clk_beat_drive*3 clk_beat_fill
+    psg1  psg_sparkle:    clk_arp_cadenza @mp
+    psg2  psg_chime:      clk_bell_cadenza @mp
+    noise psg_hats:       clk_hats_chorus*3 clk_hats_fill
+  }
+
+  // Bars 41-44: Grand Climactic Clockwork Cadence & Loop Turnaround (D Minor)
   section clk_outro (4 bars) {
-    fm1   slap_bass:      clk_bass_outro @ff
-    fm2   joy_saw:        clk_lead_outro @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   joy_saw:        clk_twin_outro @macro(bright_swell) @pan=R @vib(5t,3t,2) @f
-    fm3   angel_organ:    clk_chords_outro @mf
-    fm5   clock_vibe:     clk_cnt_outro @macro(crystal_shimmer) @pan=R @f
+    fm1   slap_bass:      clk_bass_outro @f
+    fm2   joy_saw:        clk_lead_outro @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   joy_saw:        clk_twin_outro @macro(bright_swell) @pan=R @vib(5t,3t,2) @mf
+    fm3   angel_organ:    clk_chords_outro @mp
+    fm5   clock_vibe:     clk_cnt_outro @macro(crystal_shimmer) @pan=R @mf
     fm6   clk_beat_drive: clk_beat_drive*3 clk_beat_outro_fill
-    psg1  psg_sparkle:    clk_arp_outro @mf
-    psg2  psg_chime:      clk_bell_outro @mf
+    psg1  psg_sparkle:    clk_arp_outro @mp
+    psg2  psg_chime:      clk_bell_outro @mp
     noise psg_hats:       clk_hats_chorus*3 clk_hats_fill
   }
 }

@@ -220,7 +220,7 @@ func settleGroundEnemy(e *enemy, m *tilemap.Map, phase uint8) {
 			e.vy = 0
 		} else {
 			e.y += dy
-			if e.y > 224 {
+			if e.y > int16(m.HeightTiles<<3) {
 				e.active = false
 			}
 		}
@@ -308,7 +308,7 @@ func (g *chibiTenshiGame) updateGrumblepuff(e *enemy, m *tilemap.Map, worldW, px
 				e.timer = 24
 			} else {
 				e.y += dy
-				if e.y > 224 {
+				if e.y > int16(m.HeightTiles<<3) {
 					e.active = false
 				}
 			}
@@ -345,10 +345,11 @@ func stepZippyBeeHorizontal(e *enemy, m *tilemap.Map, worldW int16, phase uint8)
 
 func stepZippyBeeVertical(e *enemy, m *tilemap.Map, targetY int16) {
 	ny := moveToward16(e.y, targetY, 2)
+	maxY := int16(m.HeightTiles<<3) - 24
 	if ny < 28 {
 		ny = 28
-	} else if ny > 200 {
-		ny = 200
+	} else if ny > maxY {
+		ny = maxY
 	}
 	if ny == e.y {
 		return
@@ -534,7 +535,7 @@ func (g *chibiTenshiGame) updatePrismBat(e *enemy, m *tilemap.Map, worldW, px, p
 		dy := stepQuarterPx(e.vy, phase)
 		ny := e.y + dy
 		if dy > 0 {
-			if ny < 204 && stageAttrAtPx(m, e.x, ny+8) != tilemap.AttrSolid {
+			if ny < int16(m.HeightTiles<<3)-20 && stageAttrAtPx(m, e.x, ny+8) != tilemap.AttrSolid {
 				e.y = ny
 			} else {
 				e.vy = -6
@@ -643,7 +644,7 @@ func (g *chibiTenshiGame) updateGearHopper(e *enemy, m *tilemap.Map, worldW, px 
 				e.timer = 16
 			} else {
 				e.y += dy
-				if e.y > 224 {
+				if e.y > int16(m.HeightTiles<<3) {
 					e.active = false
 				}
 			}
@@ -809,7 +810,7 @@ func (g *chibiTenshiGame) defeatEnemy(e *enemy, viaReflect bool) {
 		if slot >= 0 {
 			m := g.activeStageMap()
 			dropY := max(ecy-8, 24)
-			if stageAttrAtPx(m, ecx, dropY+8) == tilemap.AttrSolid && dropY+16 < 192 {
+			if stageAttrAtPx(m, ecx, dropY+8) == tilemap.AttrSolid && dropY+16 < mapHeightPx(m)-32 {
 				dropY += 16
 			}
 			g.treats[slot] = starTreat{
@@ -1180,6 +1181,7 @@ func (g *chibiTenshiGame) updateProjectiles(m *tilemap.Map, px, py int16) {
 		return
 	}
 	worldW := int16(m.WidthTiles) << 3
+	worldHPx := mapHeightPx(m)
 	phase := uint8(g.frame & 3)
 	pL := px - int16(paprikaBody.HitBox.Left)
 	pR := px + int16(paprikaBody.HitBox.Right)
@@ -1202,7 +1204,7 @@ func (g *chibiTenshiGame) updateProjectiles(m *tilemap.Map, px, py int16) {
 		case projDreamOrb, projSleepBubble:
 			p.x += stepQuarterPx(p.vx, phase)
 			p.y += stepQuarterPx(p.vy, phase)
-			if p.x < 4 || p.x >= worldW-4 || p.y < 24 || p.y > 224 || stageAttrAtPx(m, p.x, p.y) == tilemap.AttrSolid {
+			if p.x < 4 || p.x >= worldW-4 || p.y < 24 || p.y > worldHPx || stageAttrAtPx(m, p.x, p.y) == tilemap.AttrSolid {
 				p.active = false
 				g.spawnParticle(p.x, p.y, 0, -1, 12, partSparkle)
 				continue
@@ -1242,7 +1244,7 @@ func (g *chibiTenshiGame) updateProjectiles(m *tilemap.Map, px, py int16) {
 					}
 				} else {
 					p.y += dy
-					if p.y > 224 {
+					if p.y > worldHPx {
 						p.active = false
 						continue
 					}
@@ -1259,7 +1261,7 @@ func (g *chibiTenshiGame) updateProjectiles(m *tilemap.Map, px, py int16) {
 			} else {
 				p.x += stepQuarterPx(p.vx, phase)
 				p.y += stepQuarterPx(p.vy, phase)
-				if p.x < 4 || p.x >= worldW-4 || p.y < 24 || p.y > 224 || stageAttrAtPx(m, p.x, p.y) == tilemap.AttrSolid {
+				if p.x < 4 || p.x >= worldW-4 || p.y < 24 || p.y > worldHPx || stageAttrAtPx(m, p.x, p.y) == tilemap.AttrSolid {
 					p.active = false
 					g.spawnParticle(p.x, p.y, 0, -1, 12, partSparkle)
 					continue

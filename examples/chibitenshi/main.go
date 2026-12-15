@@ -105,6 +105,8 @@ func (g *chibiTenshiGame) Update() error {
 		g.updateEnding()
 	case modeCredits:
 		g.updateCredits()
+	case modeAwareness:
+		g.updateAwareness()
 	default:
 		g.updateTitle()
 	}
@@ -149,6 +151,8 @@ func (g *chibiTenshiGame) Draw(scr *chibiten.Screen) {
 		g.drawEnding(scr)
 	case modeCredits:
 		g.drawCredits(scr)
+	case modeAwareness:
+		g.drawAwareness(scr)
 	default:
 		g.drawTitle(scr)
 	}
@@ -165,6 +169,7 @@ func (g *chibiTenshiGame) enterScene(scr *chibiten.Screen, mode uint8) {
 	scr.ClearHScrollStrips(chibiten.PlaneB)
 	g.modeTimer = 0
 	g.camX = 0
+	g.camY = 0
 	g.pauseShown = false
 	g.clearParticles()
 	scr.SetScroll(chibiten.PlaneA, 0, 0)
@@ -202,13 +207,9 @@ func (g *chibiTenshiGame) enterScene(scr *chibiten.Screen, mode uint8) {
 		g.loadStageAssets(scr, g.stageIdx)
 		g.buildBiomeSky(scr, g.stageIdx)
 		g.resetStage(g.stageIdx, false)
-		g.scroller.StartRow = 3
-		g.scroller.RowsPerFrame = 13
 		desc := g.activeStageDesc()
 		m := g.activeStageMap()
-		g.scroller.Reset(scr, m.WorldWidthPx()-chibiten.ScreenWidth, 0, 0, desc.parallax)
-		g.scroller.SetCamX(g.camX)
-		g.scroller.StreamInitial(scr, m)
+		g.resetPlayScroller2D(scr, m, desc)
 		g.setupPlayWindow(scr)
 		playSong(desc.songID)
 
@@ -223,6 +224,9 @@ func (g *chibiTenshiGame) enterScene(scr *chibiten.Screen, mode uint8) {
 
 	case modeCredits:
 		g.enterCredits(scr)
+
+	case modeAwareness:
+		g.enterAwareness(scr)
 	}
 
 	director.Fader.StartIn(scr, &gamePal, 2)
@@ -472,24 +476,17 @@ func (g *chibiTenshiGame) drawTitle(scr *chibiten.Screen) {
 // Active Stage Play Renderer
 
 func (g *chibiTenshiGame) drawPlay(scr *chibiten.Screen) {
-	m := g.activeStageMap()
-	if abs16(g.camX-g.scroller.CamX) > 32 {
-		scr.BeginBulkLoad()
-		g.scroller.SetCamX(g.camX)
-		g.scroller.StreamInitial(scr, m)
-		scr.EndBulkLoad()
-	} else {
-		g.scroller.SetCamX(g.camX)
-	}
-	streamMap := m
+	streamMap := g.activeStageMap()
 	if (g.cutscene.active && g.cutscene.inStage) || g.cutscene.restorePlane {
-		// Freeze Plane A column streaming while an in-stage dialogue box owns Rows 19..25.
+		// Freeze Plane A streaming while an in-stage dialogue box owns the bottom rows.
 		streamMap = nil
 	}
-	streamed := g.scroller.Sync(scr, streamMap, g.frame)
-	if !streamed || g.paused || g.paused != g.pauseShown || g.bossActive || g.bossActive != g.hudBossMode {
+	streamed := g.syncPlayScroller2D(scr, streamMap)
+	if !streamed || g.paused || g.paused != g.pauseShown || g.bossActive || g.bossActive != g.hudBossMode || g.abilityBannerTimer > 0 || hudBannerShown {
 		g.drawHUD(scr)
 	}
-	g.drawBossBanterOverlay(scr)
+	if g.cutscene.active || g.cutscene.restorePlane {
+		g.drawBossBanterOverlay(scr)
+	}
 	g.drawPlaySprites(scr, streamed)
 }

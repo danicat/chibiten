@@ -524,7 +524,7 @@ func renderConsistencyAuditSheet(banks []bankSpec, grassCanvas *bakeart.Canvas) 
 		footerH   = 30
 		rowGap    = 34
 		row1NatH  = 48
-		row2NatH  = 64
+		row2NatH  = 48
 	)
 
 	calcRowWidth := func(items []auditStripItem) int {
@@ -694,7 +694,7 @@ func renderConsistencyAuditSheet(banks []bankSpec, grassCanvas *bakeart.Canvas) 
 		"ROW 1: PURE CAT (ALL 7 BANKS LOCKED TO CAT RUN KITTEN SCALE) + SHOYU & SOPHIE ON SHARED GRASS GROUND | CYAN=CAT RUN EAR TOP, YELLOW=EYE Y",
 		row1, row1NatH, catRunRef.headTopY, int(math.Round(catRunRef.eyeCY)), -1, false)
 
-	// Row 2 reference: GIRL IDLE F0 hair crown top, eye Y, chin Y (in 64px coordinate space)
+	// Row 2 reference: GIRL IDLE F0 hair crown top, eye Y, chin Y (in 48px coordinate space)
 	girlIdleRef := row2[0].metric
 	row2StartY := row1StartY + subTitleH + labelH + row1BoxH + footerH + rowGap
 	drawRow(row2StartY,

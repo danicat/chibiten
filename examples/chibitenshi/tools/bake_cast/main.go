@@ -73,7 +73,7 @@ func main() {
 	dumpFrame := flag.String("dump", "", "optional bank:frame (e.g. 'GIRL IDLE:0') to dump ASCII canvas")
 	flag.Parse()
 
-	// 1. Slice & uniformly downsample all 40 Paprika Cat-Girl frames (64x64, Pal 1).
+	// 1. Slice & uniformly downsample all 40 Paprika Cat-Girl frames (48x48, Pal 1).
 	girlIdleCells := mustSlice(*spritesDir, "paprika/girl/idle.png", 4, 2, "GIRL IDLE", false, false)
 	girlRunCells := mustSlice(*spritesDir, "paprika/girl/run.png", 4, 2, "GIRL RUN", false, false)
 	girlJumpCells := mustSlice(*spritesDir, "paprika/girl/jump.png", 4, 2, "GIRL JUMP", true, false)
@@ -85,7 +85,7 @@ func main() {
 		woahHurtCells[i].frameIdx = i - 4
 	}
 
-	// Normalize all 7 Cat-Girl banks to canonical standing GIRL IDLE chibi head & body scale (~61px tall inside 64x64).
+	// Normalize all 7 Cat-Girl banks to canonical standing GIRL IDLE chibi head & body scale (~45px tall inside 48x48).
 	girlRefH := avgCellHeight(girlIdleCells, []int{0, 1, 2, 3, 4, 5, 6, 7})
 	for i := range girlRunCells {
 		girlRunCells[i].sheetScale = 1.03
@@ -95,12 +95,13 @@ func main() {
 	}
 	normalizeSheetScale(girlHappyCells, []int{0, 3}, girlRefH*1.05)
 
-	// paprika/girl/jump.png is 1376x768 (0.5x of 2752x1536); normalize hover frames to match GIRL IDLE head scale
-	// and lock F2..F7 (descent + flutter-glide loop) to ONE exact sub-pixel face anchor for 0px head jitter!
-	normalizeSheetScale(girlJumpCells, []int{2, 3, 4, 5, 6, 7}, girlRefH*1.02)
+	// Normalize horizontal/arched jump & flutter-glide frames to match GIRL IDLE head scale
+	// (calibrating from F0 launch height so horizontal flying poses keep identical head proportions)
+	// and lock F2..F7 (glide transition + flutter-glide loop) to ONE exact sub-pixel face anchor for 0px head jitter!
+	normalizeSheetScale(girlJumpCells, []int{0}, girlRefH*0.95)
 	const (
-		girlFlyFaceDstX = 39.0
-		girlFlyFaceDstY = 26.0
+		girlFlyFaceDstX = 30.0
+		girlFlyFaceDstY = 19.0
 	)
 	for i := 0; i < len(girlJumpCells); i++ {
 		if cx, cy, ok := measureCellFaceCentroid(girlJumpCells[i]); ok {
@@ -110,11 +111,11 @@ func main() {
 			girlJumpCells[i].anchorDstX = girlFlyFaceDstX
 			switch i {
 			case 0:
-				girlJumpCells[i].anchorDstY = 26.0 // launch
+				girlJumpCells[i].anchorDstY = 19.0 // launch
 			case 1:
-				girlJumpCells[i].anchorDstY = 23.0 // rising apex (3px lift)
+				girlJumpCells[i].anchorDstY = 17.0 // rising apex (2px lift)
 			default:
-				// F2..F3 calm descent & F4..F7 flutter-glide loop: locked to identical head (cx, cy)!
+				// F2..F3 horizontal glide transition & F4..F7 flutter-glide loop: locked to identical head (cx, cy)!
 				girlJumpCells[i].anchorDstY = girlFlyFaceDstY
 			}
 		}
@@ -128,9 +129,9 @@ func main() {
 	girlCells = append(girlCells, girlHappyCells...)
 	girlCells = append(girlCells, woahHurtCells...)
 
-	// Compute shared uniform scale from standing idle/run/attack/woah height (~59-61px tall inside 64x64).
-	girlTargetScale := 61.0 / girlRefH
-	girlRawAll, girlScale := downsampleFormUniform(girlCells, 64, 64, bakeart.Pal1Paprika, downsampleOpts{
+	// Compute shared uniform scale from standing idle/run/attack/woah height (~44-46px tall inside 48x48).
+	girlTargetScale := 45.0 / girlRefH
+	girlRawAll, girlScale := downsampleFormUniform(girlCells, 48, 48, bakeart.Pal1Paprika, downsampleOpts{
 		eyeColors:   []uint8{8, 9},
 		isPal2:      false,
 		targetScale: girlTargetScale,
@@ -206,12 +207,16 @@ func main() {
 	})
 
 	sophieCells := mustSlice(*spritesDir, "companions/sophie.png", 4, 2, "SOPHIE", false, true)
+	// Harmonize Sophie's 4-frame walk cycle (F2..F5) height (~29-31px) to match Shoyu and Pure Cat kitten scale.
+	for i := 2; i <= 5; i++ {
+		sophieCells[i].sheetScale = 1.09
+	}
 	sophieRaw, sophieScale := downsampleFormUniform(sophieCells, 40, 32, bakeart.Pal2Universal, downsampleOpts{
 		eyeColors: []uint8{12, 13},
 		isPal2:    true,
 	})
 
-	fmt.Printf("Shared Uniform Scales: Girl=%.5f (64x64) | Cat=%.5f (56x48) | Shoyu=%.5f (40x32) | Sophie=%.5f (40x32)\n\n",
+	fmt.Printf("Shared Uniform Scales: Girl=%.5f (48x48) | Cat=%.5f (56x48) | Shoyu=%.5f (40x32) | Sophie=%.5f (40x32)\n\n",
 		girlScale, catScale, shoyuScale, sophieScale)
 
 	// 4. Validate the Stage 1 organic meadow grass top row grid (128x8 = 16 tiles, tiles 321..336).
@@ -226,13 +231,13 @@ func main() {
 	strictOpts := bakeart.SelOutOpts{InkIdx: 1, MaxBlackExtPct: 35}
 
 	banks := []bankSpec{
-		{"paprikaGirlIdleData", "GIRL IDLE", cgIdleRaw, cloneFrames(cgIdleRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 8 * 2048, strictOpts, false, true},
-		{"paprikaGirlRunData", "GIRL RUN", cgRunRaw, cloneFrames(cgRunRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 8 * 2048, strictOpts, false, true},
-		{"paprikaGirlJumpData", "GIRL JUMP", cgJumpRaw, cloneFrames(cgJumpRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 8 * 2048, strictOpts, false, false},
-		{"paprikaGirlAttackData", "GIRL ATK", cgAttackRaw, cloneFrames(cgAttackRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 6 * 2048, strictOpts, false, true},
-		{"paprikaGirlHappyData", "GIRL HPY", cgHappyRaw, cloneFrames(cgHappyRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 4 * 2048, strictOpts, false, false},
-		{"paprikaGirlWoahData", "GIRL WOAH", cgWoahRaw, cloneFrames(cgWoahRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 4 * 2048, strictOpts, false, true},
-		{"paprikaGirlHurtData", "GIRL HURT", cgHurtRaw, cloneFrames(cgHurtRaw), bakeart.PiecesCatGirl64x64, bakeart.Pal1Paprika, 2 * 2048, strictOpts, false, true},
+		{"paprikaGirlIdleData", "GIRL IDLE", cgIdleRaw, cloneFrames(cgIdleRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 8 * 1152, strictOpts, false, true},
+		{"paprikaGirlRunData", "GIRL RUN", cgRunRaw, cloneFrames(cgRunRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 8 * 1152, strictOpts, false, true},
+		{"paprikaGirlJumpData", "GIRL JUMP", cgJumpRaw, cloneFrames(cgJumpRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 8 * 1152, strictOpts, false, false},
+		{"paprikaGirlAttackData", "GIRL ATK", cgAttackRaw, cloneFrames(cgAttackRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 6 * 1152, strictOpts, false, true},
+		{"paprikaGirlHappyData", "GIRL HPY", cgHappyRaw, cloneFrames(cgHappyRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 4 * 1152, strictOpts, false, false},
+		{"paprikaGirlWoahData", "GIRL WOAH", cgWoahRaw, cloneFrames(cgWoahRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 4 * 1152, strictOpts, false, true},
+		{"paprikaGirlHurtData", "GIRL HURT", cgHurtRaw, cloneFrames(cgHurtRaw), bakeart.PiecesCatGirl48x48, bakeart.Pal1Paprika, 2 * 1152, strictOpts, false, true},
 		{"paprikaCatIdleData", "CAT IDLE", pcIdleRaw, cloneFrames(pcIdleRaw), bakeart.PiecesPureCat56x48, bakeart.Pal1Paprika, 8 * 1344, strictOpts, false, true},
 		{"paprikaCatRunData", "CAT RUN", pcRunRaw, cloneFrames(pcRunRaw), bakeart.PiecesPureCat56x48, bakeart.Pal1Paprika, 8 * 1344, strictOpts, false, true},
 		{"paprikaCatJumpData", "CAT JUMP", pcJumpRaw, cloneFrames(pcJumpRaw), bakeart.PiecesPureCat56x48, bakeart.Pal1Paprika, 6 * 1344, strictOpts, false, false},
@@ -542,8 +547,8 @@ package main
 
 // Chibi Tenshi v6 16-bit Mega Drive art assets: bright daytime sky & meadow
 // multi-plane parallax world plus dynamic VBlank-DMA multi-sprite real anime
-// cast (106 frames across 16 ROM banks: 64x64 Cat-Girl with 0px-locked flutter
-// glide loop, 56x48 Pure Cat unified to cute kitten scale with dedicated
+// cast (106 frames across 16 ROM banks: 48x48 Cat-Girl with 0px-locked horizontal
+// flutter glide loop, 56x48 Pure Cat unified to cute kitten scale with dedicated
 // paper-ball carry & claw scratch banks, and 40x32 Shoyu & Sophie) downsampled
 // from 2K cel-shaded anime sheets with surgical pixel retouches.
 
@@ -568,7 +573,7 @@ const (
 
 // Sprite dimensions in pixels.
 const (
-	catGirlW, catGirlH = 64, 64 // 8x8 = 64 tiles = 2048 B/frame (4 HW 4x4 sprites)
+	catGirlW, catGirlH = 48, 48 // 6x6 = 36 tiles = 1152 B/frame (4 HW sprites: 4x4, 2x4, 4x2, 2x2)
 	pureCatW, pureCatH = 56, 48 // 7x6 = 42 tiles = 1344 B/frame (4 HW sprites: 4x4, 3x4, 4x2, 3x2)
 	companionW         = 40
 	companionH         = 32
@@ -605,7 +610,7 @@ const (
 	tileTransformSparkle1 uint16 = 708  // Pal 2 16x16 transform sparkle 1
 	tileSlotShoyu         uint16 = 761  // Pal 2 dynamic 20-tile DMA slot (40x32 Shoyu)
 	tileSlotSophie        uint16 = 781  // Pal 2 dynamic 20-tile DMA slot (40x32 Sophie)
-	tileSlotPaprika       uint16 = 1336 // Pal 1 dynamic 64-tile DMA slot (1336..1399: 64x64 girl or 56x48 cat)
+	tileSlotPaprika       uint16 = 1336 // Pal 1 dynamic 42-tile DMA slot (1336..1377: 48x48 girl [36t] or 56x48 cat [42t])
 )
 
 `)

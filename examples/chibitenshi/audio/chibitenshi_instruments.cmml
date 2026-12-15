@@ -79,13 +79,13 @@ inst fm clock_vibe {
 
 inst psg psg_sparkle {
   preset = psg_arp
-  env    = [13, 10, 8, 6, 4, 2, 1, 0]
+  env    = [11, 9, 7, 5, 4, 2, 1, 0]
   arp    = [0, 7, 12]
 }
 
 inst psg psg_chime {
   preset = psg_bell
-  env    = [12, 9, 6, 4, 2, 1, 0]
+  env    = [10, 8, 6, 4, 2, 1, 0]
 }
 
 inst psg psg_hats {
@@ -113,7 +113,7 @@ inst psg psg_snare {
 // Live YM2612 modulator TL filter sweep for radiant chorus brass sheen.
 macro bright_swell {
   target = op1.tl
-  steps  = [30, 26, 22, 18, 16, 18, 22, 26]
+  steps  = [30, 28, 26, 24, 22, 24, 26, 28]
   rate   = 2t
   loop   = 0
 }
@@ -129,14 +129,14 @@ macro warm_shimmer {
 // Snappy one-shot attack bite on op1.tl for Stage 2 and Boss brass hits.
 macro brass_stab {
   target = op1.tl
-  steps  = [12, 16, 20, 24, 26]
+  steps  = [20, 22, 24, 26, 28]
   rate   = 1t
 }
 
 // Subtle shimmering tremolo on op1.tl for Stage 4 aurora and clockwork bells.
 macro crystal_shimmer {
   target = op1.tl
-  steps  = [24, 22, 20, 18, 20, 22, 24, 26]
+  steps  = [26, 24, 22, 20, 22, 24, 26, 28]
   rate   = 2t
   loop   = 0
 }
@@ -279,4 +279,18 @@ sfx "upgrade_get" {
   prio = 10
   fm  hero_brass:  D5:65ms @ff F#5:65ms @ff A5:65ms @ff D6:75ms @fff F#6:150ms @fff
   psg psg_sparkle: D5:65ms @f  F#5:65ms @f  A5:65ms @f  D6:75ms @ff  F#6:150ms @ff
+}
+
+// --- Glow-Up Atomic SFX (IDs 23..24) ---
+
+sfx "boss_warning" {
+  prio = 10
+  fm  hero_brass: A2:140ms @ff E2:140ms @ff D2:280ms @ff
+  psg psg_chime:  A4:140ms @f  E4:140ms @f  D4:260ms @f
+}
+
+sfx "ability_unlock" {
+  prio = 10
+  fm  angel_bell:  D5:55ms @f  F#5:55ms @f  A5:55ms @ff E6:60ms @ff F#6:180ms @ff
+  psg psg_sparkle: D5:55ms @mf F#5:55ms @mf A5:55ms @f  A5:60ms @f  D6:170ms @f
 }

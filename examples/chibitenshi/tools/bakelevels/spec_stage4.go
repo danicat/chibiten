@@ -25,265 +25,271 @@ func buildStage4() StageSpec {
 		ChimeName:      "AURORA STAR CHIME",
 		SongConst:      "songStage4",
 		BossSongConst:  "songNone",
-		WidthTiles:     300,
+		WidthTiles:     280,
 		SpawnX:         36,
-		SpawnY:         160,
-		CheckpointX:    1232, // c154 * 8
-		CheckpointY:    136,  // r18 * 8 - 8 (body center Y standing on r18, matching gizmoCheckpoint 112+24)
-		ShoyuX:         848,  // Zone 4.3 Upper Crystal Walkway r14 above Dual-Tier Crystal Vault
-		ShoyuY:         112,
-		SophieX:        140, // Zone 4.1 Crystal Step 1 r17
-		SophieY:        136,
-		ArenaStartCol:  260,
-		ArenaLockCol:   263,
+		SpawnY:         320,  // stands on r41 (y=328)
+		CheckpointX:    1160, // c143*8 + 16 (synced with gizmoCheckpoint at c143, r32)
+		CheckpointY:    280,  // r32*8 + 24 (body center standing on r36)
+		ShoyuX:         -1,   // Solo Paprika stage
+		ShoyuY:         -1,
+		SophieX:        -1,
+		SophieY:        -1,
+		ShrineX:        123 * 8, // Deep Secret Vault 4B East wing (c123, floor r45)
+		ShrineY:        45 * 8,
+		ShrineUpgrade:  "upgSeraphWave",
+		ArenaStartCol:  240,
+		ArenaLockCol:   243,
+		BossGateCol:    238,
 		BossConst:      "bossNone",
 		ClimaxBellsReq: 2,
-		ChimeX:         2240, // c280 * 8
-		ChimeY:         152,  // r19 * 8
+		ChimeX:         2080, // c260 * 8
+		ChimeY:         312,  // r39 * 8
 		DispenserX:     0,
 		DispenserY:     0,
 		ExpectedStars:  30,
 		ExpectedFood:   3,
 		ExpectedBalls:  8,
 
-		// 6-band shimmering aurora crystal cavern parallax:
-		// gentle counter-drifting aurora ribbons overhead, deep crystal spires mid-screen,
-		// and glowing subterranean prism water ripples along the bottom.
+		// 7 contiguous Plane B bands (0..28) for shimmering counter-drifting aurora ribbons
+		// overhead, deep subterranean crystal spires mid-screen, and glowing prism water below.
 		ParallaxBands: []ParallaxBandSpec{
-			{StartRow: 0, EndRow: 6, UseCam: true, CamShift: 4, AutoRight: true, AutoShift: 3, AutoMask: 255},
-			{StartRow: 6, EndRow: 10, UseCam: true, CamShift: 3, AutoLeft: true, AutoShift: 4, AutoMask: 255},
-			{StartRow: 10, EndRow: 15, UseCam: true, CamShift: 3},
-			{StartRow: 15, EndRow: 20, UseCam: true, CamShift: 2},
+			{StartRow: 0, EndRow: 4, UseCam: true, CamShift: 4, AutoRight: true, AutoShift: 3, AutoMask: 255},
+			{StartRow: 4, EndRow: 8, UseCam: true, CamShift: 4, AutoLeft: true, AutoShift: 4, AutoMask: 255},
+			{StartRow: 8, EndRow: 12, UseCam: true, CamShift: 3, AutoRight: true, AutoShift: 4, AutoMask: 255},
+			{StartRow: 12, EndRow: 16, UseCam: true, CamShift: 3},
+			{StartRow: 16, EndRow: 20, UseCam: true, CamShift: 2},
 			{StartRow: 20, EndRow: 24, UseCam: true, CamShift: 1},
 			{StartRow: 24, EndRow: 28, UseCam: true, CamShift: 1, AutoRight: true, AutoShift: 2, AutoMask: 255},
 		},
 
 		GroundSpans: []GroundSpan{
-			// Zone 4.1: Aurora Rim (0..47)
-			{C0: 0, C1: 47, TopRow: 21},
+			// Act 1: Aurora Rim & Prism Moving Platform Bridge (c0..85)
+			{C0: 0, C1: 37, TopRow: 41},  // Aurora Rim (SpawnX=36, SpawnY=320)
+			{C0: 38, C1: 43, TopRow: 38}, // Crystal Step Rim
+			{C0: 54, C1: 59, TopRow: 35}, // Spire A
+			{C0: 67, C1: 72, TopRow: 29}, // Spire B (high crystal spire)
+			{C0: 81, C1: 85, TopRow: 32}, // East Rim transitioning into Act 2
 
-			// Zone 4.2: Prism Bridge & Perches (48..99)
-			{C0: 48, C1: 51, TopRow: 21}, // West Ledge
-			{C0: 64, C1: 69, TopRow: 19}, // Spire A
-			{C0: 78, C1: 83, TopRow: 15}, // Spire B
-			{C0: 94, C1: 99, TopRow: 18}, // East Rim
+			// Act 2: Dual-Tier Crystal Vault & Vertical Cavern (c86..179)
+			{C0: 86, C1: 103, TopRow: 41},  // Vault Entry Deck & West Wall of Deep Secret Vault 4B
+			{C0: 104, C1: 127, TopRow: 45}, // Deep Secret Vault 4B solid floor (y=360)
+			{C0: 128, C1: 139, TopRow: 41}, // East Wall of Deep Secret Vault 4B & Tunnel Exit Deck
+			{C0: 140, C1: 151, TopRow: 36}, // Checkpoint Prism Shrine Terrace
+			{C0: 152, C1: 157, TopRow: 37}, // West Moving-Plat Ledge
+			{C0: 165, C1: 171, TopRow: 36}, // Center Prism Island
+			{C0: 178, C1: 183, TopRow: 36}, // East Rim into Act 3
 
-			// Zone 4.3: Dual-Tier Crystal Cat-Tunnel Maze (100..149)
-			{C0: 100, C1: 113, TopRow: 21}, // Entry + West wall of Secret Vault 4B
-			{C0: 114, C1: 134, TopRow: 25}, // Deep Secret Vault 4B solid floor (py=192, safe!)
-			{C0: 135, C1: 149, TopRow: 21}, // East wall of Secret Vault 4B + Tunnel exit deck
+			// Act 3: Vertical Updraft Spire & Telegraphed Climax Approach (c180..239)
+			{C0: 184, C1: 199, TopRow: 43}, // West Updraft Chimney Floor
+			{C0: 204, C1: 215, TopRow: 43}, // Mid Safety Deck below Chimney #2
+			{C0: 221, C1: 225, TopRow: 38}, // Descent Terrace stepping smoothly to r42
+			{C0: 226, C1: 239, TopRow: 42}, // Telegraphed Climax Approach Hallway (level floor r42)
 
-			// Zone 4.4: Checkpoint Prism Shrine (150..199)
-			{C0: 150, C1: 162, TopRow: 18}, // Checkpoint Terrace
-			{C0: 163, C1: 170, TopRow: 19}, // West Ledge
-			{C0: 177, C1: 185, TopRow: 18}, // Center Island
-			{C0: 192, C1: 199, TopRow: 17}, // East Rim
-
-			// Zone 4.5: Vertical Updraft Spire (200..259)
-			{C0: 200, C1: 219, TopRow: 23}, // West Chimney Floor (safe margin above py > 208)
-			{C0: 224, C1: 238, TopRow: 23}, // Mid Safety Deck below Balcony 2 & Chimney #2
-			{C0: 251, C1: 259, TopRow: 18}, // Descent Terrace stepping smoothly to c260 r22
-
-			// Zone 4.6: The Crystal Choir Gate Climax (260..299)
-			// Canonical ARCHITECTURE.md Section 1.7 continuous solid floor at row 22 (no pits).
-			{C0: 260, C1: 299, TopRow: 22},
+			// Climax Arena: Crystal Choir Gate Climax (c240..279)
+			// Continuous solid floor at world row 42 (no pits, clear entry rows 39..41).
+			{C0: 240, C1: 279, TopRow: 42},
 		},
 
 		PillarBoxes: []PillarBox{
-			// Zone 4.1: Overhead cavern roof arch (leaves generous clearance above r14 steps & r21 floor)
-			{C0: 28, C1: 47, R0: 3, R1: 5},
+			// Act 1: High overhead cavern crystal roof arch
+			{C0: 22, C1: 37, R0: 18, R1: 20},
 		},
 
 		CatTunnels: []CatTunnel{
-			// Zone 4.3: Cat-Tunnel 4A (3-tile Pure Cat corridor r18..20, ceiling r17, floor r21)
-			{C0: 106, C1: 143, FloorRow: 21, CeilingThickness: 1, FillFloor: false},
-			// Zone 4.3: Secret Vault 4B West & East wings (3-tile corridor r22..24, ceiling r21, floor r25)
-			// Connected to 4A via vertical drop/return shaft CarveRect c120..126, r21..24.
-			{C0: 114, C1: 119, FloorRow: 25, CeilingThickness: 1, FillFloor: true},
-			{C0: 127, C1: 134, FloorRow: 25, CeilingThickness: 1, FillFloor: true},
+			// Act 2: Cat-Tunnel 4A (3-tile Pure Cat corridor r38..40, solid ceiling r37, floor r41)
+			{C0: 94, C1: 133, FloorRow: 41, CeilingThickness: 1, FillFloor: false},
+			// Act 2: Deep Secret Vault 4B West & East wings (3-tile corridor r42..44, ceiling r41, floor r45)
+			// Connected to 4A via 7-tile vertical drop/climb CarveRect shaft c112..118, r41..44.
+			// East wing houses the hidden Star Shrine (upgSeraphWave) at c123, r45.
+			{C0: 104, C1: 111, FloorRow: 45, CeilingThickness: 1, FillFloor: true},
+			{C0: 119, C1: 127, FloorRow: 45, CeilingThickness: 1, FillFloor: true},
 		},
 
 		CarveRects: []CarveRect{
-			// Zone 4.3: 7-tile vertical drop/return shaft connecting Cat-Tunnel 4A (r21) and Secret Vault 4B (r25).
-			// 4-tile climb (r25 -> r21) is effortless for Pure Cat (zero softlock).
-			{C0: 120, C1: 126, R0: 21, R1: 24},
+			// Act 2: 7-tile vertical drop/climb shaft connecting Cat-Tunnel 4A (r41) and Deep Secret Vault 4B (r45).
+			{C0: 112, C1: 118, R0: 41, R1: 44},
 		},
 
 		LedgeSpans: []LedgeSpan{
-			// Zone 4.1: Crystal steps
-			{C0: 16, C1: 24, Row: 17},
-			{C0: 26, C1: 33, Row: 14},
+			// Act 1: Aurora Rim crystal steps & high spire crowns (r22..36)
+			{C0: 14, C1: 21, Row: 36},
+			{C0: 24, C1: 31, Row: 32},
+			{C0: 54, C1: 59, Row: 26}, // High Spire Crown above Spire A
+			{C0: 67, C1: 72, Row: 22}, // Pure-Cat Secret Aurora Crown above Spire B (Food #1)
 
-			// Zone 4.2: Pure-Cat 7-tile secret crown above Spire A
-			{C0: 64, C1: 69, Row: 12},
+			// Act 2: High Sky Route (r14..22) rewarding Angel Flight & Halo Boomerang
+			{C0: 94, C1: 103, Row: 22},  // High Aurora Perch West
+			{C0: 108, C1: 118, Row: 17}, // High Sky Walkway Center
+			{C0: 123, C1: 133, Row: 14}, // Apex Aurora Spire
+			{C0: 138, C1: 146, Row: 20}, // High Descent Walkway
 
-			// Zone 4.3: Upper crystal walkway over Cat-Tunnel 4A
-			{C0: 100, C1: 112, Row: 14},
-			{C0: 117, C1: 129, Row: 13},
-			{C0: 134, C1: 149, Row: 15},
+			// Act 2: Mid Main Route over Cat-Tunnel 4A & Center Island secret shelf
+			{C0: 87, C1: 93, Row: 33},   // Mid Entry Ledge (holds Bounce Cloud launcher to High Route)
+			{C0: 100, C1: 110, Row: 31}, // Mid Crystal Span West
+			{C0: 116, C1: 127, Row: 31}, // Mid Crystal Span East
+			{C0: 133, C1: 139, Row: 34}, // Mid Exit Step
+			{C0: 165, C1: 171, Row: 29}, // Pure-Cat 7-tile secret shelf above Center Island
 
-			// Zone 4.4: Pure-Cat 7-tile secret shelf above Center Island
-			{C0: 177, C1: 185, Row: 11},
+			// Act 3: Vertical Updraft Spire balconies & descent step
+			{C0: 192, C1: 199, Row: 25}, // Balcony 1 (reached by Updraft Chimney #1)
+			{C0: 203, C1: 210, Row: 29}, // Balcony 2 (Flutter drop from Balcony 1)
+			{C0: 221, C1: 225, Row: 30}, // Mid Descent Ledge below High Aurora Bridge
 
-			// Zone 4.5: Vertical Updraft Spire balconies
-			{C0: 210, C1: 219, Row: 11}, // Balcony 1 (reached by Updraft Chimney #1)
-			{C0: 224, C1: 231, Row: 15}, // Balcony 2 (Flutter drop from Balcony 1)
-
-			// Zone 4.6: Crystal Choir Gate Climax perches & center dais
-			{C0: 262, C1: 268, Row: 13}, // West Bell Perch
-			{C0: 276, C1: 283, Row: 19}, // Center Aurora Chime Dais
-			{C0: 291, C1: 297, Row: 13}, // East Bell Perch
+			// Climax Arena: Crystal Choir Gate perches & Center Aurora Chime Dais
+			{C0: 242, C1: 248, Row: 33}, // West Bell Perch
+			{C0: 256, C1: 263, Row: 39}, // Center Aurora Chime Dais
+			{C0: 271, C1: 277, Row: 33}, // East Bell Perch
 		},
 
 		BridgeSpans: []BridgeSpan{
-			// Zone 4.5: High Aurora Bridge (reached by Updraft Chimney #2)
-			{C0: 239, C1: 249, Row: 10},
+			// Act 3: High Aurora Bridge (r19, reached by Updraft Chimney #2)
+			{C0: 215, C1: 224, Row: 19},
 		},
 
 		HazardStrips: []HazardStrip{
-			// Zone 4.5: Crystal thorn clusters below Updraft Spire balconies
-			{C0: 215, C1: 217, R0: 22, R1: 22},
-			{C0: 236, C1: 238, R0: 22, R1: 22},
+			// Act 3: Crystal thorn clusters on Updraft Spire floor edges
+			{C0: 195, C1: 197, R0: 42, R1: 42},
+			{C0: 214, C1: 215, R0: 42, R1: 42},
 		},
 
 		Props: []PropPlacement{
-			// Zone 4.1: Aurora Rim crystal flora
-			{Kind: "flowers", Col: 7, GroundRow: 21, Span: 4},
-			{Kind: "bush", Col: 12, GroundRow: 21},
-			{Kind: "fence", Col: 43, GroundRow: 21, Span: 4},
+			// Act 1: Aurora Rim & Spires (4 frontal priority props + background flora)
+			{Kind: "flowers", Col: 6, GroundRow: 41, Span: 4},
+			{Kind: "fg_pillar", Col: 10, GroundRow: 41, Height: 7, Prio: true},
+			{Kind: "bush", Col: 16, GroundRow: 41},
+			{Kind: "fg_arch", Col: 32, GroundRow: 41, Span: 4, Height: 6, Prio: true},
+			{Kind: "fence", Col: 39, GroundRow: 38, Span: 4},
+			{Kind: "flowers", Col: 55, GroundRow: 35, Span: 3, Prio: true},
+			{Kind: "fg_pillar", Col: 83, GroundRow: 32, Height: 6, Prio: true},
 
-			// Zone 4.2: Spire accents
-			{Kind: "flowers", Col: 49, GroundRow: 21, Span: 2},
-			{Kind: "flowers", Col: 95, GroundRow: 18, Span: 4},
+			// Act 2: Crystal Vault & Checkpoint Prism Shrine (3 frontal priority props + background decor)
+			{Kind: "fg_arch", Col: 90, GroundRow: 41, Span: 4, Height: 5, Prio: true},
+			{Kind: "fg_pillar", Col: 141, GroundRow: 36, Height: 6, Prio: true},
+			{Kind: "flowers", Col: 148, GroundRow: 36, Span: 3},
+			{Kind: "bush", Col: 167, GroundRow: 36, Prio: true},
 
-			// Zone 4.4: Checkpoint Prism Shrine decor
-			{Kind: "fence", Col: 150, GroundRow: 18, Span: 2},
-			{Kind: "flowers", Col: 164, GroundRow: 19, Span: 4},
-			{Kind: "bush", Col: 194, GroundRow: 17},
+			// Act 3: Updraft Spire & Telegraphed Climax Gate at col 238 (2 frontal priority props + decor)
+			{Kind: "fg_pillar", Col: 185, GroundRow: 43, Height: 7, Prio: true},
+			{Kind: "flowers", Col: 205, GroundRow: 43, Span: 3},
+			{Kind: "fence", Col: 222, GroundRow: 38, Span: 3},
+			{Kind: "fg_arch", Col: 238, GroundRow: 42, Span: 4, Height: 6, Prio: true},
 
-			// Zone 4.5: Updraft Spire decor
-			{Kind: "flowers", Col: 201, GroundRow: 23, Span: 2},
-			{Kind: "bush", Col: 226, GroundRow: 23},
-			{Kind: "fence", Col: 252, GroundRow: 18, Span: 4},
-
-			// Zone 4.6: Crystal Choir Gate Shrine centerpiece & flanking flora
-			{Kind: "shrine", Col: 278, GroundRow: 19},
-			{Kind: "flowers", Col: 268, GroundRow: 22, Span: 2},
-			{Kind: "flowers", Col: 290, GroundRow: 22, Span: 2},
+			// Climax Arena: Crystal Choir Gate Shrine centerpiece & flanking flora (1 frontal priority pillar)
+			{Kind: "flowers", Col: 248, GroundRow: 42, Span: 2},
+			{Kind: "fg_pillar", Col: 252, GroundRow: 42, Height: 6, Prio: true},
+			{Kind: "shrine", Col: 258, GroundRow: 39},
+			{Kind: "flowers", Col: 268, GroundRow: 42, Span: 2},
 		},
 
 		// 30 Star Treats (IsFood: false) + 3 Food Bowls (IsFood: true) = 33 Treats (<= 36 cap).
 		Treats: []TreatSpec{
-			// Zone 4.1 (4 Stars, 0 Food)
-			{X: 12 * 8, Y: 19 * 8},
-			{X: 20 * 8, Y: 15 * 8},
-			{X: 29 * 8, Y: 12 * 8},
-			{X: 42 * 8, Y: 19 * 8},
+			// Act 1 (8 Stars, 1 Food)
+			{X: 11 * 8, Y: 39 * 8},
+			{X: 18 * 8, Y: 34 * 8},
+			{X: 27 * 8, Y: 30 * 8},
+			{X: 41 * 8, Y: 36 * 8},
+			{X: 49 * 8, Y: 34 * 8},
+			{X: 57 * 8, Y: 24 * 8},
+			{X: 76 * 8, Y: 26 * 8},
+			{X: 83 * 8, Y: 29 * 8},
+			{X: 69 * 8, Y: 20 * 8, IsFood: true}, // Food #1 on Secret Aurora Crown above Spire B
 
-			// Zone 4.2 (6 Stars, 1 Food)
-			{X: 57 * 8, Y: 17 * 8},
-			{X: 68 * 8, Y: 17 * 8},
-			{X: 73 * 8, Y: 11 * 8},
-			{X: 79 * 8, Y: 12 * 8},
-			{X: 88 * 8, Y: 13 * 8},
-			{X: 96 * 8, Y: 15 * 8},
-			{X: 66 * 8, Y: 10 * 8, IsFood: true}, // Food #1 on Pure-Cat crown above Spire A
+			// Act 2 High Sky Route (4 Stars)
+			{X: 98 * 8, Y: 20 * 8},
+			{X: 113 * 8, Y: 15 * 8},
+			{X: 126 * 8, Y: 12 * 8},
+			{X: 130 * 8, Y: 12 * 8},
 
-			// Zone 4.3 (7 Stars: 2 in 4A, 4 in 4B vault, 1 upper; 0 Food)
-			{X: 110 * 8, Y: 19 * 8}, // 4A west
-			{X: 136 * 8, Y: 19 * 8}, // 4A east
-			{X: 116 * 8, Y: 23 * 8}, // 4B vault west 1
-			{X: 119 * 8, Y: 23 * 8}, // 4B vault west 2
-			{X: 128 * 8, Y: 23 * 8}, // 4B vault east 1
-			{X: 131 * 8, Y: 23 * 8}, // 4B vault east 2
-			{X: 123 * 8, Y: 10 * 8}, // Upper route
+			// Act 2 Mid Main Route & Cat-Tunnel 4A (4 Stars)
+			{X: 105 * 8, Y: 29 * 8},
+			{X: 121 * 8, Y: 29 * 8},
+			{X: 98 * 8, Y: 39 * 8},  // Cat-Tunnel 4A West
+			{X: 129 * 8, Y: 39 * 8}, // Cat-Tunnel 4A East
 
-			// Zone 4.4 (5 Stars, 1 Food)
-			{X: 166 * 8, Y: 16 * 8},
-			{X: 178 * 8, Y: 9 * 8},               // Pure-Cat shelf west
-			{X: 184 * 8, Y: 9 * 8},               // Pure-Cat shelf east
-			{X: 181 * 8, Y: 9 * 8, IsFood: true}, // Food #2 on Pure-Cat shelf above Center Island
-			{X: 188 * 8, Y: 13 * 8},
-			{X: 196 * 8, Y: 14 * 8},
+			// Act 2 Deep Secret Vault 4B (1 Star, 1 Food; East wing reserved for Star Shrine)
+			{X: 105 * 8, Y: 43 * 8},
+			{X: 109 * 8, Y: 43 * 8, IsFood: true}, // Food #2 inside Deep Secret Vault 4B West
 
-			// Zone 4.5 (5 Stars, 1 Food)
-			{X: 205 * 8, Y: 13 * 8},
-			{X: 215 * 8, Y: 8 * 8},
-			{X: 228 * 8, Y: 12 * 8},
-			{X: 234 * 8, Y: 11 * 8},
-			{X: 244 * 8, Y: 7 * 8},
-			{X: 256 * 8, Y: 16 * 8, IsFood: true}, // Food #3 pre-climax recovery
+			// Act 2 Checkpoint & Moving Crystal Platforms (4 Stars)
+			{X: 161 * 8, Y: 31 * 8},
+			{X: 166 * 8, Y: 27 * 8}, // Pure-Cat secret shelf West
+			{X: 170 * 8, Y: 27 * 8}, // Pure-Cat secret shelf East
+			{X: 175 * 8, Y: 31 * 8},
 
-			// Zone 4.6 (3 Stars, 0 Food)
-			{X: 265 * 8, Y: 7 * 8},
-			{X: 280 * 8, Y: 12 * 8},
-			{X: 294 * 8, Y: 7 * 8},
+			// Act 3 Vertical Updraft Spire & Climax Approach Hallway (6 Stars, 1 Food)
+			{X: 188 * 8, Y: 31 * 8},
+			{X: 196 * 8, Y: 23 * 8},
+			{X: 207 * 8, Y: 27 * 8},
+			{X: 212 * 8, Y: 25 * 8},
+			{X: 218 * 8, Y: 17 * 8},
+			{X: 222 * 8, Y: 17 * 8},
+			{X: 229 * 8, Y: 40 * 8, IsFood: true}, // Food #3 in Telegraphed Climax Approach Hallway
+
+			// Climax Arena (3 Stars)
+			{X: 245 * 8, Y: 26 * 8},
+			{X: 260 * 8, Y: 32 * 8},
+			{X: 274 * 8, Y: 26 * 8},
 		},
 
 		// 8 Paper Balls (exact canonical Stage 4 quota; Y = floorRow*8 - 14).
 		Balls: []BallSpec{
-			{X: 18 * 8, Y: 21*8 - 14},  // #1 Zone 4.1 Aurora Rim (r21)
-			{X: 65 * 8, Y: 19*8 - 14},  // #2 Zone 4.2 Spire A (r19)
-			{X: 104 * 8, Y: 21*8 - 14}, // #3 Zone 4.3 Tunnel 4A entry (r21)
-			{X: 123 * 8, Y: 25*8 - 14}, // #4 Zone 4.3 Secret Vault 4B shaft (r25)
-			{X: 158 * 8, Y: 18*8 - 14}, // #5 Zone 4.4 Checkpoint Terrace (r18)
-			{X: 179 * 8, Y: 18*8 - 14}, // #6 Zone 4.4 Center Island (r18)
-			{X: 225 * 8, Y: 15*8 - 14}, // #7 Zone 4.5 Balcony 2 (r15)
-			{X: 272 * 8, Y: 22*8 - 14}, // #8 Zone 4.6 Crystal Choir Gate floor (r22, y=162)
+			{X: 20 * 8, Y: 41*8 - 14},  // #1 Act 1 Aurora Rim (r41)
+			{X: 56 * 8, Y: 35*8 - 14},  // #2 Act 1 Spire A (r35)
+			{X: 91 * 8, Y: 41*8 - 14},  // #3 Act 2 Cat-Tunnel 4A approach (r41)
+			{X: 115 * 8, Y: 45*8 - 14}, // #4 Act 2 Deep Secret Vault 4B shaft floor (r45)
+			{X: 148 * 8, Y: 36*8 - 14}, // #5 Act 2 Checkpoint Terrace (r36)
+			{X: 168 * 8, Y: 36*8 - 14}, // #6 Act 2 Center Island (r36)
+			{X: 233 * 8, Y: 42*8 - 14}, // #7 Act 3 Telegraphed Climax Approach Hallway (r42)
+			{X: 252 * 8, Y: 42*8 - 14}, // #8 Climax Arena floor (r42)
 		},
 
-		// 12 Enemies (strictly <= 12 cap; 2 per zone using Snooze-Turret, Shell-Snorer, Prism-Bat).
+		// 12 Enemies (strictly <= 12 cap; Snooze-Turret, Shell-Snorer, Prism-Bat).
 		Enemies: []EnemySpec{
-			// Zone 4.1 (2)
-			{Kind: "enemyPrismBat", X: 36 * 8, Y: 8 * 8, PatrolHalf: 0},
-			{Kind: "enemyShellSnorer", X: 35 * 8, Y: 21 * 8, PatrolHalf: 48},
+			// Act 1 (3)
+			{Kind: "enemyShellSnorer", X: 29 * 8, Y: 41 * 8, PatrolHalf: 40},
+			{Kind: "enemyPrismBat", X: 50 * 8, Y: 28 * 8, PatrolHalf: 0},
+			{Kind: "enemySnoozeTurret", X: 69 * 8, Y: 29 * 8, PatrolHalf: 0},
 
-			// Zone 4.2 (2)
-			{Kind: "enemyPrismBat", X: 58 * 8, Y: 7 * 8, PatrolHalf: 0},
-			{Kind: "enemySnoozeTurret", X: 81 * 8, Y: 15 * 8, PatrolHalf: 0},
+			// Act 2 (5)
+			{Kind: "enemyPrismBat", X: 106 * 8, Y: 12 * 8, PatrolHalf: 0},
+			{Kind: "enemyShellSnorer", X: 113 * 8, Y: 17 * 8, PatrolHalf: 24},
+			{Kind: "enemySnoozeTurret", X: 122 * 8, Y: 31 * 8, PatrolHalf: 0},
+			{Kind: "enemyPrismBat", X: 161 * 8, Y: 25 * 8, PatrolHalf: 0},
+			{Kind: "enemySnoozeTurret", X: 169 * 8, Y: 36 * 8, PatrolHalf: 0},
 
-			// Zone 4.3 (2)
-			{Kind: "enemyShellSnorer", X: 123 * 8, Y: 13 * 8, PatrolHalf: 32},
-			{Kind: "enemySnoozeTurret", X: 142 * 8, Y: 15 * 8, PatrolHalf: 0},
+			// Act 3 (2)
+			{Kind: "enemyPrismBat", X: 196 * 8, Y: 18 * 8, PatrolHalf: 0},
+			{Kind: "enemyShellSnorer", X: 219 * 8, Y: 19 * 8, PatrolHalf: 24},
 
-			// Zone 4.4 (2)
-			{Kind: "enemySnoozeTurret", X: 183 * 8, Y: 18 * 8, PatrolHalf: 0},
-			{Kind: "enemyPrismBat", X: 173 * 8, Y: 7 * 8, PatrolHalf: 0},
-
-			// Zone 4.5 (2)
-			{Kind: "enemyPrismBat", X: 214 * 8, Y: 6 * 8, PatrolHalf: 0},
-			{Kind: "enemyShellSnorer", X: 244 * 8, Y: 10 * 8, PatrolHalf: 24},
-
-			// Zone 4.6 (2)
-			{Kind: "enemyShellSnorer", X: 286 * 8, Y: 22 * 8, PatrolHalf: 32},
-			{Kind: "enemyPrismBat", X: 280 * 8, Y: 6 * 8, PatrolHalf: 0},
+			// Climax Arena (2)
+			{Kind: "enemyShellSnorer", X: 266 * 8, Y: 42 * 8, PatrolHalf: 32},
+			{Kind: "enemyPrismBat", X: 260 * 8, Y: 24 * 8, PatrolHalf: 0},
 		},
 
-		// 14 Gizmos (strictly <= 16 cap), aligned to gizmos.go top-left/origin contracts.
+		// 15 Gizmos (strictly <= 16 cap), aligned to gizmos.go top-left/origin contracts.
 		Gizmos: []GizmoSpec{
-			// Zone 4.2 (3): Prism Platforms #1 (horiz c52..63), #2 (vert r20<->r14), #3 (horiz c84..93)
-			{Kind: "gizmoMovingPlat", ID: 1, Mode: 0, X: 52 * 8, Y: 20 * 8, RangePx: 48},
-			{Kind: "gizmoMovingPlat", ID: 2, Mode: 1, X: 71 * 8, Y: 20 * 8, RangePx: 48},
-			{Kind: "gizmoMovingPlat", ID: 3, Mode: 0, X: 84 * 8, Y: 16 * 8, RangePx: 32},
+			// Act 1 (3): Prism Moving Platform Bridge ascending to high crystal spires
+			{Kind: "gizmoMovingPlat", ID: 1, Mode: 0, X: 45 * 8, Y: 37 * 8, RangePx: 24},
+			{Kind: "gizmoMovingPlat", ID: 2, Mode: 1, X: 60 * 8, Y: 35 * 8, RangePx: 48},
+			{Kind: "gizmoMovingPlat", ID: 3, Mode: 0, X: 73 * 8, Y: 29 * 8, RangePx: 16},
 
-			// Zone 4.3 (2): Bounce Clouds for upper route entry & tunnel exit (32x16 flush on r21)
-			{Kind: "gizmoBounceCloud", ID: 4, Mode: 0, X: 100 * 8, Y: 19 * 8, RangePx: 0},
-			{Kind: "gizmoBounceCloud", ID: 5, Mode: 0, X: 145 * 8, Y: 19 * 8, RangePx: 0},
+			// Act 2 (6): Bounce Clouds (tunnel entry, High Sky launcher, tunnel exit), Checkpoint, & Moving Plats
+			{Kind: "gizmoBounceCloud", ID: 4, Mode: 0, X: 88 * 8, Y: 39 * 8, RangePx: 0},
+			{Kind: "gizmoBounceCloud", ID: 5, Mode: 0, X: 90 * 8, Y: 31 * 8, RangePx: 0},
+			{Kind: "gizmoBounceCloud", ID: 12, Mode: 0, X: 135 * 8, Y: 39 * 8, RangePx: 0},
+			{Kind: "gizmoCheckpoint", ID: 0, Mode: 0, X: 143 * 8, Y: 32 * 8, RangePx: 0},
+			{Kind: "gizmoMovingPlat", ID: 6, Mode: 0, X: 158 * 8, Y: 34 * 8, RangePx: 16},
+			{Kind: "gizmoMovingPlat", ID: 7, Mode: 0, X: 172 * 8, Y: 34 * 8, RangePx: 16},
 
-			// Zone 4.4 (3): Checkpoint Shrine (32x32 top-left flush on r18 -> respawn 1232,136) + Prism Platforms #4 & #5
-			{Kind: "gizmoCheckpoint", ID: 0, Mode: 0, X: 152 * 8, Y: 14 * 8, RangePx: 0},
-			{Kind: "gizmoMovingPlat", ID: 6, Mode: 0, X: 169 * 8, Y: 16 * 8, RangePx: 24},
-			{Kind: "gizmoMovingPlat", ID: 7, Mode: 0, X: 185 * 8, Y: 15 * 8, RangePx: 24},
+			// Act 3 (2): Vertical Updraft Chimneys lifting to Balcony 1 (r25) and High Aurora Bridge (r19)
+			{Kind: "gizmoWindUpdraft", ID: 8, Mode: 15, X: 187 * 8, Y: 43 * 8, RangePx: 144},
+			{Kind: "gizmoWindUpdraft", ID: 9, Mode: 15, X: 211 * 8, Y: 43 * 8, RangePx: 192},
 
-			// Zone 4.5 (2): Updraft Chimneys #1 (c204..206, r8..23) & #2 (c233..235, r7..22)
-			{Kind: "gizmoWindUpdraft", ID: 8, Mode: 15, X: 204 * 8, Y: 23 * 8, RangePx: 120},
-			{Kind: "gizmoWindUpdraft", ID: 9, Mode: 15, X: 233 * 8, Y: 22 * 8, RangePx: 120},
-
-			// Zone 4.6 (4): 2 Vert Prism Platforms (r20<->r13) + 2 Choir Bell Switches (id=0, spatial climax)
-			{Kind: "gizmoMovingPlat", ID: 10, Mode: 1, X: 263 * 8, Y: 20 * 8, RangePx: 56},
-			{Kind: "gizmoMovingPlat", ID: 11, Mode: 1, X: 291 * 8, Y: 20 * 8, RangePx: 56},
-			{Kind: "gizmoBellSwitch", ID: 0, Mode: 0, X: 265 * 8, Y: 10 * 8, RangePx: 0},
-			{Kind: "gizmoBellSwitch", ID: 0, Mode: 0, X: 294 * 8, Y: 10 * 8, RangePx: 0},
+			// Climax Arena (4): 2 Vert Prism Platforms (r40<->r33) + 2 Choir Bell Switches
+			{Kind: "gizmoMovingPlat", ID: 10, Mode: 1, X: 243 * 8, Y: 40 * 8, RangePx: 56},
+			{Kind: "gizmoMovingPlat", ID: 11, Mode: 1, X: 271 * 8, Y: 40 * 8, RangePx: 56},
+			{Kind: "gizmoBellSwitch", ID: 0, Mode: 0, X: 245 * 8, Y: 30 * 8, RangePx: 0},
+			{Kind: "gizmoBellSwitch", ID: 0, Mode: 0, X: 274 * 8, Y: 30 * 8, RangePx: 0},
 		},
 	}
 }

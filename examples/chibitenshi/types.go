@@ -24,7 +24,7 @@ import (
 
 const (
 	numStages    = 5
-	worldH       = 28
+	worldH       = 48
 	maxTreats    = 36
 	maxBalls     = 10
 	maxEnemies   = 12
@@ -39,7 +39,7 @@ const (
 	maxHP                  = 4
 	startLives             = 3
 	maxLives               = 9
-	arenaFloorY            = 176
+	arenaFloorY            = 336
 	maxScore        uint32 = 655350
 
 	// Particle kinds
@@ -58,6 +58,16 @@ const (
 	modeGameOver    uint8 = 6
 	modeEnding      uint8 = 7
 	modeCredits     uint8 = 8
+
+	// Player hitbox dimensions (aligned to 48x48 Angel and 40x32 Pure Cat sprites)
+	girlHalfW  = 8
+	girlTop    = 24
+	girlBottom = 8
+	girlH      = girlTop + girlBottom
+	catHalfW   = 12
+	catTop     = 16
+	catBottom  = 8
+	catH       = catTop + catBottom
 
 	// Player Forms
 	formCatGirl uint8 = 0
@@ -87,12 +97,14 @@ const (
 	gizmoSlumberGate uint8 = 4
 	gizmoMovingPlat  uint8 = 5
 	gizmoCheckpoint  uint8 = 6
+	gizmoStarShrine  uint8 = 7
 
 	// Boss Kinds
 	bossNone        uint8 = 0
 	bossKingGrumble uint8 = 1
 	bossTicktock    uint8 = 2
 	bossCountNemu   uint8 = 3
+	bossHoneybell   uint8 = 4
 
 	// Boss States
 	bStateIdle       uint8 = 0
@@ -102,6 +114,7 @@ const (
 	bStateTransition uint8 = 4
 	bStateStunned    uint8 = 5
 	bStateDefeat     uint8 = 6
+	bStateIntroPan   uint8 = 7
 
 	// Projectile Kinds
 	projNone        uint8 = 0
@@ -136,6 +149,8 @@ const (
 	cutNpcS4Sophie uint8 = 19
 	cutNpcS5Shoyu  uint8 = 20
 	cutNpcS5Sophie uint8 = 21
+	cutS2PreBoss   uint8 = 22
+	cutAwareness   uint8 = 23
 
 	// Speaker IDs
 	speakerNarrator    uint8 = 0
@@ -145,6 +160,7 @@ const (
 	speakerGrumblepuff uint8 = 4
 	speakerTicktock    uint8 = 5
 	speakerNemu        uint8 = 6
+	speakerHoneybell   uint8 = 7
 
 	// Save flags
 	saveFlagGameCleared uint8 = 0x01
@@ -228,20 +244,24 @@ type stageDesc struct {
 	songID           uint8
 	bossSongID       uint8
 	widthTiles       uint16
+	heightTiles      uint16
 	parallax         tilemap.ParallaxConfig
 	spawnX, spawnY   int16
 	checkpointX      int16
 	checkpointY      int16
 	shoyuX, shoyuY   int16
 	sophieX, sophieY int16
+	shrineX, shrineY int16
+	bossGateCol      uint16
 	arenaLockCol     uint16
 	arenaStartCol    uint16
 	bossKind         uint8
 	climaxBellsReq   uint8
+	shrineUpgrade    uint8
+	starQuota        uint8
 	chimeX, chimeY   int16
 	dispenserX       int16
 	dispenserY       int16
-	starQuota        uint8
 	treatCount       uint8
 	treats           [maxTreats]starTreat
 	ballCount        uint8
@@ -460,6 +480,8 @@ type chibiTenshiGame struct {
 	safeX            int16
 	safeY            int16
 	camX             int16
+	camY             int16
+	maxCamY          int16
 
 	// Health / Lives / Score / Progress
 	score                uint32
@@ -472,6 +494,13 @@ type chibiTenshiGame struct {
 	checkpointReached    bool
 	arenaLocked          bool
 	bossActive           bool
+	bossGateClosed       bool
+	bossIntroTimer       uint8
+	shrineCollected      bool
+	portraitSpeaker      uint8
+	portraitFrame        uint8
+	abilityBannerTimer   uint8
+	abilityBannerID      uint8
 	climaxBellsRung      uint8
 	chimeSpawned         bool
 	chimeCollected       bool
@@ -612,9 +641,9 @@ func (g *chibiTenshiGame) addScore(pts uint32) {
 func (g *chibiTenshiGame) setForm(f uint8) {
 	g.form = f
 	if f == formPureCat {
-		paprikaBody.HitBox = physics.Box{Left: 12, Right: 12, Top: 16, Bottom: 8}
+		paprikaBody.HitBox = physics.Box{Left: catHalfW, Right: catHalfW, Top: catTop, Bottom: catBottom}
 	} else {
-		paprikaBody.HitBox = physics.Box{Left: 8, Right: 8, Top: 24, Bottom: 8}
+		paprikaBody.HitBox = physics.Box{Left: girlHalfW, Right: girlHalfW, Top: girlTop, Bottom: girlBottom}
 	}
 }
 
@@ -662,13 +691,41 @@ func abs16(v int16) int16 {
 	return v
 }
 
-// stageAttrAtTile returns the 4-bit collision attribute for flat 32-row Chibi Tenshi
-// stage maps (HeightTiles == 32, AttrHighFirst == true) without 68000 32-bit multiply.
+// stageHeightPx returns the vertical playfield height in pixels for desc.
+func stageHeightPx(desc *stageDesc) int16 {
+	if desc != nil && desc.heightTiles > 0 {
+		return int16(desc.heightTiles << 3)
+	}
+	return worldH << 3
+}
+
+// mapHeightPx returns the vertical playfield height in pixels for m.
+func mapHeightPx(m *tilemap.Map) int16 {
+	if m != nil && m.HeightTiles > 0 {
+		return int16(m.HeightTiles << 3)
+	}
+	return worldH << 3
+}
+
+// stageAttrAtTile returns the 4-bit collision attribute for 32-row or 48-row
+// Chibi Tenshi stage maps (AttrHighFirst == true) without 68000 32-bit multiply.
 func stageAttrAtTile(m *tilemap.Map, tx, ty int16) uint8 {
-	if m == nil || tx < 0 || ty < 0 || ty >= 32 || tx >= int16(m.WidthTiles) {
+	if m == nil || tx < 0 || ty < 0 || tx >= int16(m.WidthTiles) {
 		return tilemap.AttrAir
 	}
-	off := (int(tx) << 4) | (int(ty) >> 1)
+	var colBase int
+	var hTiles int16
+	if m.HeightTiles == 48 {
+		colBase = (int(tx) << 4) + (int(tx) << 3)
+		hTiles = 48
+	} else {
+		colBase = int(tx) << 4
+		hTiles = 32
+	}
+	if ty >= hTiles {
+		return tilemap.AttrAir
+	}
+	off := colBase + (int(ty) >> 1)
 	if off >= len(m.Attr) {
 		return tilemap.AttrAir
 	}
@@ -680,16 +737,41 @@ func stageAttrAtTile(m *tilemap.Map, tx, ty int16) uint8 {
 }
 
 // stageAttrAtPx returns the 4-bit collision attribute at world pixel (wx, wy)
-// for flat 32-row Chibi Tenshi stage maps without 68000 32-bit multiply.
+// for 32-row or 48-row Chibi Tenshi stage maps without 68000 32-bit multiply.
 func stageAttrAtPx(m *tilemap.Map, wx, wy int16) uint8 {
-	if wx < 0 || wy < 0 {
+	if m == nil || wx < 0 || wy < 0 {
 		return tilemap.AttrAir
 	}
-	return stageAttrAtTile(m, wx>>3, wy>>3)
+	tx := wx >> 3
+	ty := wy >> 3
+	if tx >= int16(m.WidthTiles) {
+		return tilemap.AttrAir
+	}
+	var colBase int
+	var hTiles int16
+	if m.HeightTiles == 48 {
+		colBase = (int(tx) << 4) + (int(tx) << 3)
+		hTiles = 48
+	} else {
+		colBase = int(tx) << 4
+		hTiles = 32
+	}
+	if ty >= hTiles {
+		return tilemap.AttrAir
+	}
+	off := colBase + (int(ty) >> 1)
+	if off >= len(m.Attr) {
+		return tilemap.AttrAir
+	}
+	b := m.Attr[off]
+	if (ty & 1) == 0 {
+		return b >> 4
+	}
+	return b & 0x0F
 }
 
 // stageProbeWall reports whether any tile in [topY, botY) at world X wx is AttrSolid
-// on a flat 32-row Chibi Tenshi stage map without 68000 32-bit multiply.
+// on a 32-row or 48-row Chibi Tenshi stage map without 68000 32-bit multiply.
 func stageProbeWall(m *tilemap.Map, wx, topY, botY int16) bool {
 	if m == nil || wx < 0 || topY >= botY {
 		return false
@@ -697,6 +779,15 @@ func stageProbeWall(m *tilemap.Map, wx, topY, botY int16) bool {
 	tx := wx >> 3
 	if tx >= int16(m.WidthTiles) {
 		return false
+	}
+	var colBase int
+	var hTiles int16
+	if m.HeightTiles == 48 {
+		colBase = (int(tx) << 4) + (int(tx) << 3)
+		hTiles = 48
+	} else {
+		colBase = int(tx) << 4
+		hTiles = 32
 	}
 	ty0 := topY >> 3
 	if ty0 < 0 {
@@ -706,16 +797,15 @@ func stageProbeWall(m *tilemap.Map, wx, topY, botY int16) bool {
 	if ty1 < ty0 {
 		return false
 	}
-	if ty1 >= 32 {
-		ty1 = 31
+	if ty1 >= hTiles {
+		ty1 = hTiles - 1
 	}
-	colBase := int(tx) << 4
 	attr := m.Attr
 	if colBase+(int(ty1)>>1) >= len(attr) {
 		return false
 	}
 	for ty := ty0; ty <= ty1; ty++ {
-		b := attr[colBase|(int(ty)>>1)]
+		b := attr[colBase+(int(ty)>>1)]
 		var a uint8
 		if (ty & 1) == 0 {
 			a = b >> 4
@@ -730,7 +820,7 @@ func stageProbeWall(m *tilemap.Map, wx, topY, botY int16) bool {
 }
 
 // stageProbeFloor scans downward from startY up to startY+maxDist at world X wx
-// on a flat 32-row Chibi Tenshi stage map without 68000 32-bit multiply.
+// on a 32-row or 48-row Chibi Tenshi stage map without 68000 32-bit multiply.
 func stageProbeFloor(m *tilemap.Map, wx, startY, maxDist int16, includeOneWay bool) (int16, bool) {
 	if m == nil || wx < 0 || maxDist < 0 {
 		return 0, false
@@ -738,6 +828,15 @@ func stageProbeFloor(m *tilemap.Map, wx, startY, maxDist int16, includeOneWay bo
 	tx := wx >> 3
 	if tx >= int16(m.WidthTiles) {
 		return 0, false
+	}
+	var colBase int
+	var hTiles int16
+	if m.HeightTiles == 48 {
+		colBase = (int(tx) << 4) + (int(tx) << 3)
+		hTiles = 48
+	} else {
+		colBase = int(tx) << 4
+		hTiles = 32
 	}
 	ty0 := startY >> 3
 	if ty0 < 0 {
@@ -747,16 +846,15 @@ func stageProbeFloor(m *tilemap.Map, wx, startY, maxDist int16, includeOneWay bo
 	if tyMax < ty0 {
 		return 0, false
 	}
-	if tyMax >= 32 {
-		tyMax = 31
+	if tyMax >= hTiles {
+		tyMax = hTiles - 1
 	}
-	colBase := int(tx) << 4
 	attr := m.Attr
 	if colBase+(int(tyMax)>>1) >= len(attr) {
 		return 0, false
 	}
 	for ty := ty0; ty <= tyMax; ty++ {
-		b := attr[colBase|(int(ty)>>1)]
+		b := attr[colBase+(int(ty)>>1)]
 		var a uint8
 		if (ty & 1) == 0 {
 			a = b >> 4
@@ -777,13 +875,9 @@ func stageProbeFloor(m *tilemap.Map, wx, startY, maxDist int16, includeOneWay bo
 }
 
 // stageProbeCeiling reports whether any tile in [leftX, rightX] at world Y wy is AttrSolid
-// on a flat 32-row Chibi Tenshi stage map without 68000 32-bit multiply.
+// on a 32-row or 48-row Chibi Tenshi stage map without 68000 32-bit multiply.
 func stageProbeCeiling(m *tilemap.Map, leftX, rightX, wy int16) bool {
 	if m == nil || wy < 0 || leftX > rightX {
-		return false
-	}
-	ty := wy >> 3
-	if ty >= 32 {
 		return false
 	}
 	tx0 := leftX >> 3
@@ -798,14 +892,34 @@ func stageProbeCeiling(m *tilemap.Map, leftX, rightX, wy int16) bool {
 	if tx1 >= w {
 		tx1 = w - 1
 	}
+	if tx1 < tx0 {
+		return false
+	}
+	var colBase, endBase, colStride int
+	var hTiles int16
+	if m.HeightTiles == 48 {
+		colBase = (int(tx0) << 4) + (int(tx0) << 3)
+		endBase = (int(tx1) << 4) + (int(tx1) << 3)
+		colStride = 24
+		hTiles = 48
+	} else {
+		colBase = int(tx0) << 4
+		endBase = int(tx1) << 4
+		colStride = 16
+		hTiles = 32
+	}
+	ty := wy >> 3
+	if ty >= hTiles {
+		return false
+	}
 	rowOff := int(ty) >> 1
 	attr := m.Attr
-	if (int(tx1)<<4)|rowOff >= len(attr) {
+	if endBase+rowOff >= len(attr) {
 		return false
 	}
 	isEven := (ty & 1) == 0
 	for tx := tx0; tx <= tx1; tx++ {
-		b := attr[(int(tx)<<4)|rowOff]
+		b := attr[colBase+rowOff]
 		var a uint8
 		if isEven {
 			a = b >> 4
@@ -815,6 +929,7 @@ func stageProbeCeiling(m *tilemap.Map, leftX, rightX, wy int16) bool {
 		if a == tilemap.AttrSolid {
 			return true
 		}
+		colBase += colStride
 	}
 	return false
 }

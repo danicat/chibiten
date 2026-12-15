@@ -113,10 +113,10 @@ func (g *chibiTenshiGame) handleCombatAction(m *tilemap.Map, cat bool, px, py in
 		twin := (g.save.upgrades & upgTwinHalo) != 0
 		g.haloThrowAnim = 18
 		startX := px + 10
-		vx := int16(16)
+		vx := int16(18)
 		if g.facingLeft {
 			startX = px - 10
-			vx = -16
+			vx = -18
 		}
 		hover := uint8(6)
 		if twin {
@@ -203,6 +203,7 @@ func (g *chibiTenshiGame) updatePlayerBalls(m *tilemap.Map, desc *stageDesc, cat
 	}
 	maxBX := worldPx - 24
 	arenaMinX := int16(desc.arenaStartCol << 3)
+	pitY := stageHeightPx(desc) - 16
 
 	cullX := g.camX
 	if !g.arenaLocked && (px < cullX || px > cullX+320) {
@@ -298,7 +299,7 @@ func (g *chibiTenshiGame) updatePlayerBalls(m *tilemap.Map, desc *stageDesc, cat
 				_ = g.hitBossWithBall(b)
 			}
 
-			if b.y > 208 {
+			if b.y > pitY {
 				if g.arenaLocked || i >= desc.ballCount || desc.balls[i].x >= arenaMinX {
 					b.consumed = true
 					b.armed = false
@@ -385,10 +386,10 @@ func (g *chibiTenshiGame) collectTreatItem(t *starTreat) {
 			g.collectStarTreat(true)
 			g.collectStarTreat(true)
 		}
-		if abs16(t.x-g.shoyu.x) <= 160 {
+		if g.shoyu.x >= 0 && abs16(t.x-g.shoyu.x) <= 160 {
 			g.shoyu.heartTick = 36
 		}
-		if abs16(t.x-g.sophie.x) <= 160 {
+		if g.sophie.x >= 0 && abs16(t.x-g.sophie.x) <= 160 {
 			g.sophie.heartTick = 36
 		}
 	} else {
@@ -449,8 +450,12 @@ func (g *chibiTenshiGame) checkStarChimePickup(px, py, footY int16) {
 		g.chimeCollected = true
 		g.chimeTimer = 75
 		g.happyTimer = 75
-		g.shoyu.heartTick = 75
-		g.sophie.heartTick = 75
+		if g.shoyu.x >= 0 {
+			g.shoyu.heartTick = 75
+		}
+		if g.sophie.x >= 0 {
+			g.sophie.heartTick = 75
+		}
 		paprikaBody.VX = 0
 		playSFX(sfxReunion)
 		g.spawnParticle(g.chimeX, g.chimeY-8, -1, -1, 32, partSparkle)
@@ -515,7 +520,7 @@ func (g *chibiTenshiGame) applyClawScratch(px, py int16) {
 }
 
 // updateHalo steps Cat-Girl's Halo Boomerang flight, Twin-Spin buzzsaw hover, homing return,
-// enemy/boss/orb/bell interactions, paper-ball nudges, and Twin-Spin Star Treat magnet.
+// enemy/boss/orb/bell interactions, paper-ball nudges, Star Treat collection, and Twin-Spin magnet.
 func (g *chibiTenshiGame) updateHalo(m *tilemap.Map, px, py int16) {
 	h := &g.halo
 	phase := uint8(g.frame & 3)
@@ -526,9 +531,9 @@ func (g *chibiTenshiGame) updateHalo(m *tilemap.Map, px, py int16) {
 		return
 	}
 
-	maxRange := int16(96)
+	maxRange := int16(104)
 	if h.twinSpin {
-		maxRange = 136
+		maxRange = 144
 	}
 	maxX := int16(chibiten.ScreenWidth) - 8
 	if m != nil {
@@ -603,56 +608,66 @@ func (g *chibiTenshiGame) updateHalo(m *tilemap.Map, px, py int16) {
 	if g.hasProjs {
 		g.reflectProjsWithBox(h.x-12, h.y-12, h.x+12, h.y+12, false)
 	}
-	if g.gizmoCount > 0 && h.x+30 >= g.gizmoMinX && h.x-30 <= g.gizmoMaxX+48 {
+	if (g.frame&1) == 0 && g.gizmoCount > 0 && h.x+30 >= g.gizmoMinX && h.x-30 <= g.gizmoMaxX+48 {
 		g.ringBellAt(h.x, h.y, 14)
 	}
 
-	useBallCache := !g.visBallDirty && !g.visBallOverflow && h.x >= g.visBallCamX-96 && h.x <= g.visBallCamX+416
-	bLimit := min(g.ballCount, maxBalls)
-	if useBallCache {
-		bLimit = g.visBallCount
-	}
-	for k := range bLimit {
-		idx := k
+	if (g.frame & 1) == 1 {
+		useBallCache := !g.visBallDirty && !g.visBallOverflow && h.x >= g.visBallCamX-96 && h.x <= g.visBallCamX+416
+		bLimit := min(g.ballCount, maxBalls)
 		if useBallCache {
-			idx = g.visBalls[k]
+			bLimit = g.visBallCount
 		}
-		b := &g.balls[idx]
-		if b.carried || b.consumed {
-			continue
-		}
-		if overlap16(h.x-10, h.y-10, h.x+10, h.y+10, b.x, b.y, b.x+16, b.y+16) && b.vy >= 0 {
-			b.vy = -6
-			g.hasActiveBalls = true
-			g.visBallDirty = true
-		}
-	}
-
-	if h.twinSpin && !(g.arenaLocked && g.bossActive) {
-		useTreatCache := !g.nearTreatDirty && !g.nearTreatOverflow && abs16(h.x-g.nearTreatX) <= 136
-		tLimit := min(g.treatCount, maxTreats)
-		if useTreatCache {
-			tLimit = g.nearTreatCount
-		}
-		for k := range tLimit {
+		for k := range bLimit {
 			idx := k
-			if useTreatCache {
-				idx = g.nearTreats[k]
+			if useBallCache {
+				idx = g.visBalls[k]
 			}
-			t := &g.treats[idx]
-			if t.collected || t.isFood {
+			b := &g.balls[idx]
+			if b.carried || b.consumed {
 				continue
 			}
-			if abs16(h.x-(t.x+8)) <= 24 && abs16(h.y-(t.y+8)) <= 24 {
-				nx := moveToward16(t.x, h.x-8, 4)
-				ny := moveToward16(t.y, h.y-8, 4)
-				if stageAttrAtPx(m, nx+8, ny+8) != tilemap.AttrSolid {
-					t.x = nx
-					t.y = ny
-					g.visTreatDirty = true
-					g.nearTreatDirty = true
+			if overlap16(h.x-10, h.y-10, h.x+10, h.y+10, b.x, b.y, b.x+16, b.y+16) && b.vy >= 0 {
+				b.vy = -6
+				g.hasActiveBalls = true
+				g.visBallDirty = true
+			}
+		}
+
+		if !(g.arenaLocked && g.bossActive) {
+			useTreatCache := !g.visTreatDirty && !g.visTreatOverflow && h.x >= g.visTreatCamX-96 && h.x <= g.visTreatCamX+416
+			tLimit := min(g.treatCount, maxTreats)
+			if useTreatCache {
+				tLimit = g.visTreatCount
+			}
+			hxLo := h.x - 36
+			hxHi := h.x + 28
+			for k := range tLimit {
+				idx := k
+				if useTreatCache {
+					idx = g.visTreats[k]
 				}
-				if abs16(h.x-(t.x+8)) <= 14 && abs16(h.y-(t.y+8)) <= 14 {
+				t := &g.treats[idx]
+				if t.collected || t.isFood || t.x < hxLo || t.x > hxHi {
+					continue
+				}
+				dx := abs16(h.x - (t.x + 8))
+				dy := abs16(h.y - (t.y + 8))
+				if h.twinSpin {
+					if dx <= 28 && dy <= 28 {
+						nx := moveToward16(t.x, h.x-8, 4)
+						ny := moveToward16(t.y, h.y-8, 4)
+						if stageAttrAtPx(m, nx+8, ny+8) != tilemap.AttrSolid {
+							t.x = nx
+							t.y = ny
+							g.visTreatDirty = true
+							g.nearTreatDirty = true
+						}
+						if abs16(h.x-(t.x+8)) <= 14 && abs16(h.y-(t.y+8)) <= 14 {
+							g.collectTreatItem(t)
+						}
+					}
+				} else if dx <= 14 && dy <= 14 {
 					g.collectTreatItem(t)
 				}
 			}

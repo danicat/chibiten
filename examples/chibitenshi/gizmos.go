@@ -90,6 +90,7 @@ func (g *chibiTenshiGame) initStageGizmos(desc *stageDesc) {
 	}
 	count := min(desc.gizmoCount, maxGizmos)
 	g.gizmoCount = count
+	hasShrine := false
 	for i := range count {
 		sp := &desc.gizmos[i]
 		if sp.kind == gizmoNone {
@@ -120,7 +121,29 @@ func (g *chibiTenshiGame) initStageGizmos(desc *stageDesc) {
 			if g.checkpointReached {
 				z.triggered = true
 			}
+		case gizmoStarShrine:
+			hasShrine = true
+			if z.mode == 0 {
+				z.mode = desc.shrineUpgrade
+			}
+			if z.mode != 0 && (g.save.upgrades&z.mode) != 0 {
+				z.triggered = true
+			}
 		}
+	}
+	if !hasShrine && desc.shrineUpgrade != 0 && desc.shrineX > 0 && g.gizmoCount < maxGizmos {
+		g.gizmos[g.gizmoCount] = gizmo{
+			kind:      gizmoStarShrine,
+			mode:      desc.shrineUpgrade,
+			active:    true,
+			triggered: (g.save.upgrades & desc.shrineUpgrade) != 0,
+			dir:       1,
+			x:         desc.shrineX,
+			y:         desc.shrineY,
+			homeX:     desc.shrineX,
+			homeY:     desc.shrineY,
+		}
+		g.gizmoCount++
 	}
 	g.refreshGizmoCaches(int16(desc.arenaStartCol << 3))
 }
@@ -137,8 +160,8 @@ func (g *chibiTenshiGame) updateGizmos(m *tilemap.Map, px, py int16) {
 	if !g.arenaLocked && (px < cullX || px > cullX+320) {
 		cullX = px - 140
 	}
-	minX := cullX - 64
-	maxX := cullX + 384
+	minX := cullX - 32
+	maxX := cullX + 336
 	if !g.timedBellActive && (maxX < g.gizmoMinX || minX > g.gizmoMaxX+48) {
 		return
 	}
@@ -371,6 +394,16 @@ func (g *chibiTenshiGame) updateGizmos(m *tilemap.Map, px, py int16) {
 				g.spawnParticle(z.x+24, z.y+8, 1, -1, 22, partSparkle)
 				g.spawnParticle(z.x+16, z.y+2, 0, -1, 28, partHeart)
 				g.recordProgressSave()
+			}
+
+		case gizmoStarShrine:
+			if z.triggered {
+				continue
+			}
+			if alive && px+pRight > z.x && px-pLeft < z.x+24 && footY > z.y && py-16 < z.y+32 {
+				z.triggered = true
+				g.shrineCollected = true
+				g.unlockAbility(z.mode, z.x+12, z.y+8)
 			}
 		}
 	}

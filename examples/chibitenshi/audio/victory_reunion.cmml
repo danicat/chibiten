@@ -72,12 +72,12 @@ drums v_hats_3 l16 {
 arrange {
   section fanfare (3 bars) {
     fm1   slap_bass:   v_bass @f
-    fm2   hero_brass:  v_lead @macro(bright_swell) @pan=L @vib(5t,3t,2) @ff
-    fm4   angel_bell:  v_cnt @pan=R @f
-    fm3   angel_organ: v_chords @mf
+    fm2   hero_brass:  v_lead @macro(bright_swell) @pan=L @vib(5t,3t,2) @f
+    fm4   angel_bell:  v_cnt @pan=R @mf
+    fm3   angel_organ: v_chords @mp
     fm5   hero_brass:  v_lead @delay=3t @pan=R @vol=-24
     fm6   v_beat_1:    v_beat_1 v_beat_2 v_beat_3
-    psg1  psg_sparkle: v_arp @mf
+    psg1  psg_sparkle: v_arp @mp
     psg2  psg_chime:   v_chime @mp
     noise psg_hats:    v_hats_1 v_hats_2 v_hats_3
   }

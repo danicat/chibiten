@@ -273,7 +273,7 @@ func TestChibiTenshiBlastEm60FPS(t *testing.T) {
 				if err := sess.WriteU32(bodyAddr+bodyXOff, uint32(1640)<<physics.SubShift9); err != nil {
 					t.Fatal(err)
 				}
-				if err := sess.WriteU32(bodyAddr+bodyYOff, uint32(168)<<physics.SubShift9); err != nil {
+				if err := sess.WriteU32(bodyAddr+bodyYOff, uint32(328)<<physics.SubShift9); err != nil {
 					t.Fatal(err)
 				}
 			} else if bossActiveFlag == 1 && cutActive == 1 {

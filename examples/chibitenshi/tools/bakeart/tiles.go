@@ -46,6 +46,14 @@ type SpritePiece struct {
 
 // Canonical multi-sprite piece layouts for Chibi Tenshi actors and bosses.
 var (
+	// PiecesCatGirl48x48 packs 48x48 Paprika Cat-Girl into 4 hardware sprites (36 tiles = 1152 bytes).
+	PiecesCatGirl48x48 = []SpritePiece{
+		{X: 0, Y: 0, WTiles: 4, HTiles: 4},
+		{X: 32, Y: 0, WTiles: 2, HTiles: 4},
+		{X: 0, Y: 32, WTiles: 4, HTiles: 2},
+		{X: 32, Y: 32, WTiles: 2, HTiles: 2},
+	}
+
 	// PiecesCatGirl56x56 packs 56x56 Paprika Cat-Girl into 4 hardware sprites (49 tiles).
 	PiecesCatGirl56x56 = []SpritePiece{
 		{X: 0, Y: 0, WTiles: 4, HTiles: 4},

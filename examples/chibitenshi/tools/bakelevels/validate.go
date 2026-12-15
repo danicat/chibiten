@@ -17,7 +17,7 @@ package main
 import "fmt"
 
 var (
-	canonicalStageWidths = [5]int{240, 280, 280, 300, 320}
+	canonicalStageWidths = [5]int{240, 260, 280, 280, 300}
 	canonicalStageStars  = [5]int{20, 25, 25, 30, 30}
 	canonicalStageFood   = [5]int{2, 3, 3, 3, 4}
 	canonicalStageBalls  = [5]int{6, 8, 8, 8, 10}
@@ -41,8 +41,18 @@ var validBossSongConsts = map[string]bool{
 var validBossConsts = map[string]bool{
 	"bossNone":        true,
 	"bossKingGrumble": true,
+	"bossHoneybell":   true,
 	"bossTicktock":    true,
 	"bossCountNemu":   true,
+}
+
+var validUpgradeConsts = map[string]bool{
+	"":               true,
+	"0":              true,
+	"upgStarClaws":   true,
+	"upgTwinHalo":    true,
+	"upgPounceLunge": true,
+	"upgSeraphWave":  true,
 }
 
 var validEnemyKinds = map[string]bool{
@@ -221,11 +231,11 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 	if built.Width != spec.WidthTiles {
 		addErr("built.Width = %d, want %d", built.Width, spec.WidthTiles)
 	}
-	if len(built.TilesROM) != spec.WidthTiles*64 {
-		addErr("len(TilesROM) = %d, want %d", len(built.TilesROM), spec.WidthTiles*64)
+	if len(built.TilesROM) != spec.WidthTiles*96 {
+		addErr("len(TilesROM) = %d, want %d", len(built.TilesROM), spec.WidthTiles*96)
 	}
-	if len(built.AttrROM) != spec.WidthTiles*16 {
-		addErr("len(AttrROM) = %d, want %d", len(built.AttrROM), spec.WidthTiles*16)
+	if len(built.AttrROM) != spec.WidthTiles*24 {
+		addErr("len(AttrROM) = %d, want %d", len(built.AttrROM), spec.WidthTiles*24)
 	}
 
 	// 2. Metadata & constant validity.
@@ -244,8 +254,28 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 	if !validBossConsts[spec.BossConst] {
 		addErr("invalid BossConst %q", spec.BossConst)
 	}
-	if len(spec.ParallaxBands) > maxParallaxBands {
-		addErr("len(ParallaxBands) = %d exceeds max %d", len(spec.ParallaxBands), maxParallaxBands)
+	if !validUpgradeConsts[spec.ShrineUpgrade] {
+		addErr("invalid ShrineUpgrade %q", spec.ShrineUpgrade)
+	}
+	if len(spec.ParallaxBands) < 5 || len(spec.ParallaxBands) > 7 {
+		addErr("len(ParallaxBands) = %d, want 5..7", len(spec.ParallaxBands))
+	} else {
+		if spec.ParallaxBands[0].StartRow != 0 {
+			addErr("ParallaxBands[0].StartRow = %d, want 0", spec.ParallaxBands[0].StartRow)
+		}
+		for i, band := range spec.ParallaxBands {
+			if band.StartRow >= band.EndRow {
+				addErr("ParallaxBands[%d] invalid row range [%d..%d)", i, band.StartRow, band.EndRow)
+			}
+			if i > 0 && band.StartRow != spec.ParallaxBands[i-1].EndRow {
+				addErr("ParallaxBands[%d].StartRow = %d does not abut ParallaxBands[%d].EndRow = %d",
+					i, band.StartRow, i-1, spec.ParallaxBands[i-1].EndRow)
+			}
+		}
+		last := spec.ParallaxBands[len(spec.ParallaxBands)-1]
+		if last.EndRow != 28 {
+			addErr("ParallaxBands[%d].EndRow = %d, want 28", len(spec.ParallaxBands)-1, last.EndRow)
+		}
 	}
 
 	// 3. Collectible counts & pool caps.
@@ -293,18 +323,22 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 		addErr("len(Gizmos) = %d exceeds cap %d", len(spec.Gizmos), maxGizmos)
 	}
 
-	// 4. Arena lock & canonical row 22 boss/climax arena integrity.
+	// 4. Arena lock, Boss Gate, & canonical row 42 boss/climax arena integrity.
 	wantArenaStart := spec.WidthTiles - 40
 	wantArenaLock := spec.WidthTiles - 37
+	wantBossGate := spec.WidthTiles - 42
 	if spec.ArenaStartCol != wantArenaStart {
 		addErr("ArenaStartCol = %d, want %d (WidthTiles-40)", spec.ArenaStartCol, wantArenaStart)
 	}
 	if spec.ArenaLockCol != wantArenaLock {
 		addErr("ArenaLockCol = %d, want %d (WidthTiles-37)", spec.ArenaLockCol, wantArenaLock)
 	}
+	if spec.BossGateCol != wantBossGate {
+		addErr("BossGateCol = %d, want %d (WidthTiles-42)", spec.BossGateCol, wantBossGate)
+	}
 	if wantArenaStart >= 0 && spec.WidthTiles <= built.Width {
 		for c := wantArenaStart; c < spec.WidthTiles; c++ {
-			for r := 22; r <= 27; r++ {
+			for r := 42; r <= 47; r++ {
 				if built.Attrs[c][r] != AttrSolid {
 					addErr("arena floor integrity failure at col %d row %d: attr=%d, want AttrSolid(1)", c, r, built.Attrs[c][r])
 					break
@@ -312,7 +346,7 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 			}
 		}
 		for c := wantArenaStart; c <= wantArenaLock && c < built.Width; c++ {
-			for r := 19; r <= 21; r++ {
+			for r := 39; r <= 41; r++ {
 				if isSolidOrHazard(built.Attrs[c][r]) {
 					addErr("arena entry blocked at col %d row %d: attr=%d", c, r, built.Attrs[c][r])
 				}
@@ -320,11 +354,15 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 		}
 	}
 
-	// 5. HUD guardrail (y >= 24) and world X bounds.
+	// 5. HUD guardrail (y >= 24) and world X/Y bounds.
 	worldPx := spec.WidthTiles * 8
+	worldHPx := worldH * 8
 	checkHUDAndBounds := func(label string, x, y int16) {
 		if y < 24 {
 			addErr("%s at (%d,%d) violates HUD guardrail (y < 24)", label, x, y)
+		}
+		if int(y) >= worldHPx {
+			addErr("%s at (%d,%d) outside vertical bounds [24,%d)", label, x, y, worldHPx)
 		}
 		if int(x) < 0 || int(x) >= worldPx {
 			addErr("%s at (%d,%d) outside horizontal bounds [0,%d)", label, x, y, worldPx)
@@ -335,8 +373,15 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 	if spec.CheckpointX != 0 || spec.CheckpointY != 0 {
 		checkHUDAndBounds("Checkpoint", spec.CheckpointX, spec.CheckpointY)
 	}
-	checkHUDAndBounds("Shoyu", spec.ShoyuX, spec.ShoyuY)
-	checkHUDAndBounds("Sophie", spec.SophieX, spec.SophieY)
+	if spec.ShoyuX >= 0 && spec.ShoyuY >= 0 {
+		checkHUDAndBounds("Shoyu", spec.ShoyuX, spec.ShoyuY)
+	}
+	if spec.SophieX >= 0 && spec.SophieY >= 0 {
+		checkHUDAndBounds("Sophie", spec.SophieX, spec.SophieY)
+	}
+	if spec.ShrineX >= 0 && spec.ShrineY >= 0 {
+		checkHUDAndBounds("Shrine", spec.ShrineX, spec.ShrineY)
+	}
 	checkHUDAndBounds("Chime", spec.ChimeX, spec.ChimeY)
 	if spec.DispenserX != 0 || spec.DispenserY != 0 {
 		checkHUDAndBounds("Dispenser", spec.DispenserX, spec.DispenserY)
@@ -400,9 +445,10 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 		addErr("Spawn(%d,%d) has no walkable floor at y=%d", spec.SpawnX, spec.SpawnY, int(spec.SpawnY)+8)
 	}
 
-	// Companions (Shoyu & Sophie are stationary scenic NPCs present in ALL 5 stages):
-	// non-zero, before boss/climax arena, walkable floor at y, clear headroom [y-24..y-1],
-	// separated from each other, and clear of Treats, Balls, and Enemy patrol zones.
+	// Companions (optional per stage: Stage 0 = Shoyu, Stage 1 = none, Stage 2 = Sophie,
+	// Stage 3 = none, Stage 4 = both Shoyu & Sophie).
+	// When present: positive coords, before boss/climax arena, walkable floor at y,
+	// clear headroom [y-24..y-1], separated from each other, and clear of Treats, Balls, and Enemy patrol zones.
 	rectsOverlap := func(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1 int) bool {
 		return ax0 <= bx1 && ax1 >= bx0 && ay0 <= by1 && ay1 >= by0
 	}
@@ -450,11 +496,52 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 			}
 		}
 	}
-	checkCompanion("Shoyu", spec.ShoyuX, spec.ShoyuY)
-	checkCompanion("Sophie", spec.SophieX, spec.SophieY)
-	if iabs(int(spec.ShoyuX)-int(spec.SophieX)) < 32 && iabs(int(spec.ShoyuY)-int(spec.SophieY)) < 32 {
+	if (spec.ShoyuX < 0) != (spec.ShoyuY < 0) {
+		addErr("Shoyu(%d,%d) must have both coords < 0 when absent or both >= 0 when present", spec.ShoyuX, spec.ShoyuY)
+	}
+	if (spec.SophieX < 0) != (spec.SophieY < 0) {
+		addErr("Sophie(%d,%d) must have both coords < 0 when absent or both >= 0 when present", spec.SophieX, spec.SophieY)
+	}
+	wantShoyu := spec.Index == 0 || spec.Index == 4
+	wantSophie := spec.Index == 2 || spec.Index == 4
+	hasShoyu := spec.ShoyuX >= 0 && spec.ShoyuY >= 0
+	hasSophie := spec.SophieX >= 0 && spec.SophieY >= 0
+	if hasShoyu != wantShoyu {
+		addErr("Shoyu presence = %t, want %t for stage %d", hasShoyu, wantShoyu, spec.Index+1)
+	}
+	if hasSophie != wantSophie {
+		addErr("Sophie presence = %t, want %t for stage %d", hasSophie, wantSophie, spec.Index+1)
+	}
+	if hasShoyu {
+		checkCompanion("Shoyu", spec.ShoyuX, spec.ShoyuY)
+	}
+	if hasSophie {
+		checkCompanion("Sophie", spec.SophieX, spec.SophieY)
+	}
+	if hasShoyu && hasSophie && iabs(int(spec.ShoyuX)-int(spec.SophieX)) < 32 && iabs(int(spec.ShoyuY)-int(spec.SophieY)) < 32 {
 		addErr("Shoyu(%d,%d) and Sophie(%d,%d) must be separated by at least 32px",
 			spec.ShoyuX, spec.ShoyuY, spec.SophieX, spec.SophieY)
+	}
+
+	// Optional Star Shrine placement & upgrade validation.
+	if (spec.ShrineX < 0) != (spec.ShrineY < 0) {
+		addErr("Shrine(%d,%d) must have both coords < 0 when absent or both >= 0 when present", spec.ShrineX, spec.ShrineY)
+	}
+	if spec.ShrineX >= 0 && spec.ShrineY >= 0 {
+		if int(spec.ShrineX) >= spec.ArenaStartCol*8 {
+			addErr("Shrine(%d,%d) must be placed before boss/climax arena (x < %d)", spec.ShrineX, spec.ShrineY, spec.ArenaStartCol*8)
+		}
+		if !hasWalkableInBox(built, int(spec.ShrineX)-12, int(spec.ShrineY), int(spec.ShrineX)+11, int(spec.ShrineY)) {
+			addErr("Shrine(%d,%d) has no walkable floor at y=%d", spec.ShrineX, spec.ShrineY, spec.ShrineY)
+		}
+		if hit, c, r, a := boxHitsSolidOrHazard(built, int(spec.ShrineX)-12, int(spec.ShrineY)-24, int(spec.ShrineX)+11, int(spec.ShrineY)-1); hit {
+			addErr("Shrine(%d,%d) clips tile (%d,%d) attr=%d", spec.ShrineX, spec.ShrineY, c, r, a)
+		}
+		if spec.ShrineUpgrade == "" || spec.ShrineUpgrade == "0" || !validUpgradeConsts[spec.ShrineUpgrade] {
+			addErr("Shrine(%d,%d) requires a non-empty valid ShrineUpgrade, got %q", spec.ShrineX, spec.ShrineY, spec.ShrineUpgrade)
+		}
+	} else if spec.ShrineUpgrade != "" && spec.ShrineUpgrade != "0" {
+		addErr("ShrineUpgrade %q set without a Star Shrine (ShrineX=%d, ShrineY=%d)", spec.ShrineUpgrade, spec.ShrineX, spec.ShrineY)
 	}
 
 	// Enemies: kind validation, Stage 5 VRAM roster guardrail, and grounded vs flying placement.
@@ -586,7 +673,21 @@ func ValidateStage(spec StageSpec, built *BuiltStage) []string {
 		}
 	}
 
-	// 9. Jump-Gap scan & BFS progression reachability check.
+	// 9. Frontal-priority Plane A depth prop presence check.
+	hasFrontalPrio := false
+	for c := 0; c < built.Width && !hasFrontalPrio; c++ {
+		for r := 0; r < mapHeightTiles; r++ {
+			if (built.Tiles[c][r] & 0x8000) != 0 {
+				hasFrontalPrio = true
+				break
+			}
+		}
+	}
+	if !hasFrontalPrio {
+		addErr("stage has no frontal-priority Plane A tiles (vdpWordPrio bit 0x8000)")
+	}
+
+	// 10. Jump-Gap scan & BFS progression reachability check.
 	validateJumpGaps(spec, built, addErr)
 	validateReachability(spec, built, addErr)
 

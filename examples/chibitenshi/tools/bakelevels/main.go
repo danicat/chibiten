@@ -203,6 +203,10 @@ func emitStageGo(stageNum int, spec StageSpec, built *BuiltStage) ([]byte, error
 	if bossConst == "" {
 		bossConst = "bossNone"
 	}
+	shrineUpgrade := spec.ShrineUpgrade
+	if shrineUpgrade == "" {
+		shrineUpgrade = "0"
+	}
 	stars, _ := countTreats(spec.Treats)
 
 	buf.WriteString(apacheHeader)
@@ -216,7 +220,7 @@ func emitStageGo(stageNum int, spec StageSpec, built *BuiltStage) ([]byte, error
 	fmt.Fprintf(&buf, "var stage%dMap = tilemap.Map{\n", stageNum)
 	fmt.Fprintf(&buf, "\tWidthTiles:    %d,\n", spec.WidthTiles)
 	fmt.Fprintf(&buf, "\tHeightTiles:   %d,\n", mapHeightTiles)
-	fmt.Fprintf(&buf, "\tVisibleRows:   worldH - 3,\n")
+	fmt.Fprintf(&buf, "\tVisibleRows:   %d,\n", visibleRows)
 	fmt.Fprintf(&buf, "\tTiles:         stage%dTilesROM,\n", stageNum)
 	fmt.Fprintf(&buf, "\tAttr:          stage%dAttrROM,\n", stageNum)
 	fmt.Fprintf(&buf, "\tAttrHighFirst: true,\n")
@@ -224,10 +228,11 @@ func emitStageGo(stageNum int, spec StageSpec, built *BuiltStage) ([]byte, error
 
 	fmt.Fprintf(&buf, "//chibiten:rodata\n")
 	fmt.Fprintf(&buf, "var stage%dDesc = stageDesc{\n", stageNum)
-	fmt.Fprintf(&buf, "\tchimeName:  %q,\n", spec.ChimeName)
-	fmt.Fprintf(&buf, "\tsongID:     %s,\n", spec.SongConst)
-	fmt.Fprintf(&buf, "\tbossSongID: %s,\n", bossSong)
-	fmt.Fprintf(&buf, "\twidthTiles: %d,\n", spec.WidthTiles)
+	fmt.Fprintf(&buf, "\tchimeName:   %q,\n", spec.ChimeName)
+	fmt.Fprintf(&buf, "\tsongID:      %s,\n", spec.SongConst)
+	fmt.Fprintf(&buf, "\tbossSongID:  %s,\n", bossSong)
+	fmt.Fprintf(&buf, "\twidthTiles:  %d,\n", spec.WidthTiles)
+	fmt.Fprintf(&buf, "\theightTiles: %d,\n", mapHeightTiles)
 	fmt.Fprintf(&buf, "\tparallax: tilemap.ParallaxConfig{\n")
 	fmt.Fprintf(&buf, "\t\tCount: %d,\n", len(spec.ParallaxBands))
 	fmt.Fprintf(&buf, "\t\tBands: [tilemap.MaxParallaxBands]tilemap.ParallaxBand{\n")
@@ -261,6 +266,10 @@ func emitStageGo(stageNum int, spec StageSpec, built *BuiltStage) ([]byte, error
 	fmt.Fprintf(&buf, "\tsophieY:          %d,\n", spec.SophieY)
 	fmt.Fprintf(&buf, "\tarenaLockCol:     %d,\n", spec.ArenaLockCol)
 	fmt.Fprintf(&buf, "\tarenaStartCol:    %d,\n", spec.ArenaStartCol)
+	fmt.Fprintf(&buf, "\tbossGateCol:      %d,\n", spec.BossGateCol)
+	fmt.Fprintf(&buf, "\tshrineX:          %d,\n", spec.ShrineX)
+	fmt.Fprintf(&buf, "\tshrineY:          %d,\n", spec.ShrineY)
+	fmt.Fprintf(&buf, "\tshrineUpgrade:    %s,\n", shrineUpgrade)
 	fmt.Fprintf(&buf, "\tbossKind:         %s,\n", bossConst)
 	fmt.Fprintf(&buf, "\tclimaxBellsReq:   %d,\n", spec.ClimaxBellsReq)
 	fmt.Fprintf(&buf, "\tchimeX:           %d,\n", spec.ChimeX)

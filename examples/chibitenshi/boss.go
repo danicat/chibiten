@@ -30,14 +30,23 @@ const (
 	nemuFrameYawn0  uint8 = 8
 	nemuFrameHurt   uint8 = 14
 	nemuFrameAwake  uint8 = 15
+
+	honeybellFrameHover0 uint8 = 0
+	honeybellFrameGust0  uint8 = 2
+	honeybellFrameGuard0 uint8 = 4
+	honeybellFrameDive0  uint8 = 6
+	honeybellFrameHurt   uint8 = 8
+	honeybellFrameDizzy0 uint8 = 8
+	honeybellFrameDefeat uint8 = 10
 )
 
 //chibiten:rodata
-var bossHurtFrame = [4]uint8{
+var bossHurtFrame = [5]uint8{
 	bossNone:        0,
 	bossKingGrumble: grumbleFrameHurt,
 	bossTicktock:    ticktockFrameHurt,
 	bossCountNemu:   nemuFrameHurt,
+	bossHoneybell:   honeybellFrameHurt,
 }
 
 // Smooth 64-entry half-sine dip table (0..48 px) for 60 FPS boss aerial swoops
@@ -152,12 +161,69 @@ func (g *chibiTenshiGame) bossBeamBounds() (int16, int16) {
 	return beamL, beamR
 }
 
+// bossFloorY derives the world-space arena floor Y from stageDesc.
+func bossFloorY(desc *stageDesc) int16 {
+	if desc == nil {
+		return arenaFloorY
+	}
+	if desc.chimeY > 0 {
+		return desc.chimeY + 24
+	}
+	if desc.spawnY > 0 {
+		return desc.spawnY + 8
+	}
+	return arenaFloorY
+}
+
+// bossArenaCamY computes the target vertical camera offset that frames floorY at screen Y=176.
+func (g *chibiTenshiGame) bossArenaCamY(floorY int16) int16 {
+	target := floorY - 176
+	if target < 0 {
+		return 0
+	}
+	if target > g.maxCamY {
+		return g.maxCamY
+	}
+	return target
+}
+
+// placePresentCompanionsForArena moves only stage-present companions onto the boss-arena sidelines.
+func (g *chibiTenshiGame) placePresentCompanionsForArena(arenaLeft, floorY int16) {
+	if g.shoyu.x >= 0 {
+		g.shoyu.x = arenaLeft + 24
+		g.shoyu.y = floorY
+		g.shoyu.left = false
+	}
+	if g.sophie.x >= 0 {
+		g.sophie.x = arenaLeft + 296
+		g.sophie.y = floorY
+		g.sophie.left = true
+	}
+	g.nearNpc = 0
+}
+
+// cheerPresentCompanions triggers a synchronized sideline cheer hop and hearts from present companions.
+func (g *chibiTenshiGame) cheerPresentCompanions() {
+	if g.shoyu.x >= 0 {
+		g.shoyu.cheerTick = 24
+		g.shoyu.heartTick = 32
+		g.spawnParticle(g.shoyu.x, g.shoyu.y-28, 0, -1, 20, partHeart)
+	}
+	if g.sophie.x >= 0 {
+		g.sophie.cheerTick = 24
+		g.sophie.heartTick = 32
+		g.spawnParticle(g.sophie.x, g.sophie.y-28, 0, -1, 20, partHeart)
+	}
+}
+
 // initStageBoss resets boss, climax, and dispenser state for the loaded stage.
 func (g *chibiTenshiGame) initStageBoss(desc *stageDesc) {
 	g.boss = bossState{}
 	g.arenaLocked = false
 	g.arenaSealX = 0
 	g.bossActive = false
+	g.bossGateClosed = false
+	g.bossIntroTimer = 0
 	g.climaxBellsRung = 0
 	g.chimeSpawned = false
 	g.chimeCollected = false
@@ -171,20 +237,29 @@ func (g *chibiTenshiGame) initStageBoss(desc *stageDesc) {
 	}
 	g.boss.kind = desc.bossKind
 	arenaLeft := int16(desc.arenaStartCol) << 3
+	floorY := bossFloorY(desc)
 	switch desc.bossKind {
 	case bossKingGrumble:
-		g.boss.maxHP = 5
-		g.boss.hp = 5
+		g.boss.maxHP = 6
+		g.boss.hp = 6
 		g.boss.phase = 1
 		g.boss.x = arenaLeft + 224
-		g.boss.y = arenaFloorY
+		g.boss.y = floorY
 		g.boss.facingLeft = true
+	case bossHoneybell:
+		g.boss.maxHP = 7
+		g.boss.hp = 7
+		g.boss.phase = 1
+		g.boss.x = arenaLeft + 224
+		g.boss.y = floorY - 84
+		g.boss.facingLeft = true
+		g.boss.shieldUp = true
 	case bossTicktock:
 		g.boss.maxHP = 7
 		g.boss.hp = 7
 		g.boss.phase = 1
 		g.boss.x = arenaLeft + 224
-		g.boss.y = arenaFloorY
+		g.boss.y = floorY
 		g.boss.facingLeft = true
 		g.boss.shieldUp = true
 	case bossCountNemu:
@@ -192,40 +267,61 @@ func (g *chibiTenshiGame) initStageBoss(desc *stageDesc) {
 		g.boss.hp = 10
 		g.boss.phase = 1
 		g.boss.x = arenaLeft + 224
-		g.boss.y = 112
+		g.boss.y = floorY - 64
 		g.boss.facingLeft = true
 	}
 	g.boss.state = bStateIdle
 }
 
-// triggerArenaLock seals the camera onto the final 40-column arena and starts
-// either the Pre-Boss banter sequence or the Stage 2/4 Bell Climax gauntlet.
+// triggerArenaLock seals the arena and starts either the dramatic boss intro pan
+// or the Stage 4 Bell Climax gauntlet.
 func (g *chibiTenshiGame) triggerArenaLock(desc *stageDesc) {
 	if desc == nil || g.arenaLocked {
 		return
 	}
 	g.arenaLocked = true
 	g.arenaSealX = int16(desc.arenaStartCol) << 3
-	g.camX = g.arenaSealX
+	floorY := bossFloorY(desc)
 	g.dispenserTimer = 0
 	g.dispenserTelegraph = 0
-	g.placeCompanionsForArena(g.arenaSealX)
+	g.placePresentCompanionsForArena(g.arenaSealX, floorY)
 
 	if desc.bossKind != bossNone {
 		g.clearAllProjectiles()
 		paprikaBody.VX = 0
 		g.lungeTimer = 0
+		playSong(songNone)
+		playSFX(sfxBossWarning)
+		g.bossGateClosed = true
+		g.bossIntroTimer = 90
 		g.bossActive = true
-		g.boss.active = false
-		g.boss.state = bStateIdle
-		cutID := cutS1PreBoss
-		if desc.bossKind == bossTicktock {
-			cutID = cutS3PreBoss
-		} else if desc.bossKind == bossCountNemu {
-			cutID = cutS5PreBoss
+		g.boss.active = true
+		g.boss.state = bStateIntroPan
+		g.boss.timer = 90
+		g.boss.invuln = 0
+		g.boss.shakeTimer = 12
+		g.boss.facingLeft = true
+		g.boss.vx = 0
+		g.boss.vy = 0
+		switch desc.bossKind {
+		case bossKingGrumble:
+			g.boss.x = g.arenaSealX + 224
+			g.boss.y = floorY - 180
+		case bossHoneybell:
+			g.boss.x = g.arenaSealX + 356
+			g.boss.y = floorY - 120
+			g.boss.shieldUp = true
+		case bossTicktock:
+			g.boss.x = g.arenaSealX + 224
+			g.boss.y = floorY - 180
+			g.boss.shieldUp = false
+		case bossCountNemu:
+			g.boss.x = g.arenaSealX + 224
+			g.boss.y = floorY - 140
 		}
-		g.startBossBanter(cutID)
 	} else {
+		g.camX = g.arenaSealX
+		g.camY = g.bossArenaCamY(floorY)
 		g.bossActive = false
 		// Sync count from already-rung arena bells so ringing Bell #1 pre-lock can never softlock.
 		g.climaxBellsRung = g.countTriggeredClimaxBells(g.arenaSealX)
@@ -237,16 +333,105 @@ func (g *chibiTenshiGame) triggerArenaLock(desc *stageDesc) {
 	}
 }
 
+// updateBossIntroPan smoothly pans the camera onto the sealed boss arena while
+// animating the stage boss's dramatic entrance before triggering pre-boss banter.
+func (g *chibiTenshiGame) updateBossIntroPan(desc *stageDesc) {
+	b := &g.boss
+	floorY := bossFloorY(desc)
+	targetCamY := g.bossArenaCamY(floorY)
+
+	g.camX = moveToward16(g.camX, g.arenaSealX, 2)
+	g.camY = moveToward16(g.camY, targetCamY, 2)
+
+	switch b.kind {
+	case bossKingGrumble:
+		if b.y < floorY {
+			b.y = moveToward16(b.y, floorY, 4)
+			b.frameIdx = grumbleFrameHopFall
+			if b.y == floorY {
+				b.shakeTimer = 6
+				playSFX(sfxEnemyBonk)
+				g.spawnParticle(b.x-12, floorY-4, -1, -1, 18, partSparkle)
+				g.spawnParticle(b.x+12, floorY-4, 1, -1, 18, partSparkle)
+			}
+		} else {
+			b.frameIdx = uint8((g.frame >> 3) & 3)
+		}
+	case bossHoneybell:
+		b.x = moveToward16(b.x, g.arenaSealX+224, 3)
+		targetY := floorY - 84 + (sine16[(g.frame>>2)&15] >> 2)
+		b.y = moveToward16(b.y, targetY, 2)
+		b.frameIdx = honeybellFrameHover0 + uint8((g.frame>>2)&3)
+		if (g.frame & 7) == 0 {
+			g.spawnParticle(b.x+14, b.y-16, 1, -1, 16, partSparkle)
+		}
+	case bossTicktock:
+		if b.y < floorY {
+			b.y = moveToward16(b.y, floorY, 4)
+			b.frameIdx = ticktockFrameSlam
+			if b.y == floorY {
+				b.shakeTimer = 8
+				playSFX(sfxBellSwitch)
+				b.shieldUp = true
+				b.frameIdx = ticktockFrameLand
+				g.spawnParticle(b.x-10, floorY-4, -1, -1, 16, partSparkle)
+				g.spawnParticle(b.x+10, floorY-4, 1, -1, 16, partSparkle)
+			}
+		} else {
+			b.frameIdx = uint8((g.frame >> 3) & 3)
+		}
+	case bossCountNemu:
+		b.y = moveToward16(b.y, floorY-64, 2)
+		b.frameIdx = uint8((g.frame >> 3) & 3)
+		if (g.frame & 7) == 0 {
+			ang := uint8((g.frame >> 2) & 15)
+			ox := sine16[(ang+4)&15]
+			oy := sine16[ang] >> 1
+			kind := partSparkle
+			if (g.frame & 8) != 0 {
+				kind = partFeather
+			}
+			g.spawnParticle(b.x+ox, b.y-24+oy, 0, -1, 18, kind)
+		}
+	}
+
+	if g.bossIntroTimer > 0 {
+		g.bossIntroTimer--
+	}
+	if b.timer > 0 {
+		b.timer--
+	}
+
+	if g.bossIntroTimer == 0 && g.camX == g.arenaSealX && g.camY == targetCamY {
+		if b.kind == bossHoneybell {
+			b.y = floorY - 84
+		}
+		b.state = bStateIdle
+		b.active = false
+		cutID := cutS1PreBoss
+		switch desc.bossKind {
+		case bossHoneybell:
+			cutID = cutS2PreBoss
+		case bossTicktock:
+			cutID = cutS3PreBoss
+		case bossCountNemu:
+			cutID = cutS5PreBoss
+		}
+		g.startBossBanter(cutID)
+	}
+}
+
 // startBossFightAfterBanter activates or resumes the boss encounter once an
 // in-stage banter dialogue finishes.
 func (g *chibiTenshiGame) startBossFightAfterBanter() {
 	desc := g.activeStageDesc()
+	floorY := bossFloorY(desc)
 	switch g.cutscene.cutID {
 	case cutS5Phase3:
 		g.boss.active = true
 		g.boss.phase = 3
 		g.boss.x = g.arenaSealX + 160
-		g.boss.y = 96
+		g.boss.y = floorY - 80
 		g.boss.invuln = 60
 		g.boss.hurtTimer = 0
 		g.boss.state = bStateTelegraph
@@ -286,6 +471,8 @@ func (g *chibiTenshiGame) bossHitBox() (int16, int16, int16, int16) {
 	switch g.boss.kind {
 	case bossKingGrumble:
 		return g.boss.x - 18, g.boss.y - 34, g.boss.x + 18, g.boss.y - 2
+	case bossHoneybell:
+		return g.boss.x - 18, g.boss.y - 44, g.boss.x + 18, g.boss.y - 4
 	case bossTicktock:
 		return g.boss.x - 16, g.boss.y - 42, g.boss.x + 16, g.boss.y - 2
 	case bossCountNemu:
@@ -300,6 +487,8 @@ func (g *chibiTenshiGame) bossCenter() (int16, int16) {
 	switch g.boss.kind {
 	case bossKingGrumble:
 		return g.boss.x, g.boss.y - 18
+	case bossHoneybell:
+		return g.boss.x, g.boss.y - 24
 	case bossTicktock:
 		return g.boss.x, g.boss.y - 22
 	case bossCountNemu:
@@ -311,11 +500,13 @@ func (g *chibiTenshiGame) bossCenter() (int16, int16) {
 
 // bossCanBeHit reports whether the active boss is in a vulnerable, visible combat state.
 func (g *chibiTenshiGame) bossCanBeHit() bool {
+	floorY := bossFloorY(g.activeStageDesc())
 	return g.boss.active && !g.boss.defeated &&
 		g.boss.state != bStateIdle &&
+		g.boss.state != bStateIntroPan &&
 		g.boss.state != bStateTransition &&
 		g.boss.state != bStateDefeat &&
-		g.boss.y > 0
+		g.boss.y > floorY-220
 }
 
 // ticktockShieldBlocks reports whether Captain Ticktock's raised front shield blocks an attack from attackerX.
@@ -324,6 +515,11 @@ func (g *chibiTenshiGame) ticktockShieldBlocks(attackerX int16) bool {
 		return false
 	}
 	return (g.boss.facingLeft && attackerX <= g.boss.x) || (!g.boss.facingLeft && attackerX >= g.boss.x)
+}
+
+// honeybellShieldBlocks reports whether Queen Honeybell's Honeycomb Shield is raised.
+func (g *chibiTenshiGame) honeybellShieldBlocks() bool {
+	return g.boss.kind == bossHoneybell && g.boss.shieldUp
 }
 
 // clearHostileProjectiles disables all unreflected projectiles in the pool.
@@ -446,13 +642,22 @@ func (g *chibiTenshiGame) updateBossAndClimax(desc *stageDesc, px, py int16) {
 		return
 	}
 
+	if g.boss.active && g.boss.state == bStateIntroPan {
+		if g.boss.shakeTimer > 0 {
+			g.boss.shakeTimer--
+		}
+		g.updateBossIntroPan(desc)
+		return
+	}
+
+	floorY := bossFloorY(desc)
 	g.updateArenaDispenser(desc)
 
 	if !g.boss.active {
 		if g.boss.shakeTimer > 0 {
 			g.boss.shakeTimer--
 		}
-		g.updateFlyingNightcap()
+		g.updateFlyingNightcap(floorY)
 		return
 	}
 
@@ -465,19 +670,21 @@ func (g *chibiTenshiGame) updateBossAndClimax(desc *stageDesc, px, py int16) {
 	if g.boss.shakeTimer > 0 {
 		g.boss.shakeTimer--
 	}
-	g.updateFlyingNightcap()
+	g.updateFlyingNightcap(floorY)
 
 	switch g.boss.kind {
 	case bossKingGrumble:
 		g.updateKingGrumblepuff(desc, px)
+	case bossHoneybell:
+		g.updateQueenHoneybell(desc, px, py)
 	case bossTicktock:
 		g.updateCaptainTicktock(desc, px)
 	case bossCountNemu:
-		g.updateCountNemu(px, py)
+		g.updateCountNemu(desc, px, py)
 	}
 
 	// Brief hurt-recoil frame override driven by dedicated hurtTimer (independent of i-frames).
-	if g.boss.hurtTimer > 0 && g.boss.state != bStateTransition && g.boss.state != bStateDefeat && g.boss.state != bStateStunned && g.boss.y > 0 {
+	if g.boss.hurtTimer > 0 && g.boss.state != bStateTransition && g.boss.state != bStateDefeat && g.boss.state != bStateStunned && g.boss.y > floorY-220 {
 		if int(g.boss.kind) < len(bossHurtFrame) {
 			g.boss.frameIdx = bossHurtFrame[g.boss.kind]
 		}
@@ -497,7 +704,7 @@ func (g *chibiTenshiGame) updateBossAndClimax(desc *stageDesc, px, py int16) {
 
 		if g.boss.kind == bossTicktock && g.boss.beamActive {
 			beamL, beamR := g.bossBeamBounds()
-			if overlap16(pL, pT, pR, pB, beamL, arenaFloorY-20, beamR, arenaFloorY-4) {
+			if overlap16(pL, pT, pR, pB, beamL, floorY-20, beamR, floorY-4) {
 				g.damagePlayer(g.boss.x)
 			}
 		}
@@ -505,7 +712,7 @@ func (g *chibiTenshiGame) updateBossAndClimax(desc *stageDesc, px, py int16) {
 }
 
 // updateFlyingNightcap advances Count Nemu's bonked Golden Nightcap arc.
-func (g *chibiTenshiGame) updateFlyingNightcap() {
+func (g *chibiTenshiGame) updateFlyingNightcap(floorY int16) {
 	if !g.boss.nightcapFly {
 		return
 	}
@@ -516,7 +723,7 @@ func (g *chibiTenshiGame) updateFlyingNightcap() {
 	if (g.frame & 7) == 0 {
 		g.spawnParticle(g.boss.nightcapX+8, g.boss.nightcapY+8, 0, -1, 14, partSparkle)
 	}
-	if g.boss.nightcapY > arenaFloorY+64 || g.boss.nightcapX > g.arenaSealX+340 {
+	if g.boss.nightcapY > floorY+64 || g.boss.nightcapX > g.arenaSealX+340 {
 		g.boss.nightcapFly = false
 	}
 }
@@ -532,10 +739,16 @@ func (g *chibiTenshiGame) hitBossWithBall(b *paperBall) bool {
 	}
 
 	ballCX := b.x + 8
-	if g.ticktockShieldBlocks(ballCX) {
-		// Always deflect away from the shield in Ticktock's facing direction with speed >= 8.
+	if g.ticktockShieldBlocks(ballCX) || g.honeybellShieldBlocks() {
+		// Always deflect away from the shield with speed >= 8.
 		spd := max(abs16(b.vx), 8)
-		if g.boss.facingLeft {
+		if g.boss.kind == bossTicktock {
+			if g.boss.facingLeft {
+				b.vx = -spd
+			} else {
+				b.vx = spd
+			}
+		} else if ballCX <= g.boss.x {
 			b.vx = -spd
 		} else {
 			b.vx = spd
@@ -568,7 +781,7 @@ func (g *chibiTenshiGame) hitBossWithClaw(attackerX, x1, y1, x2, y2 int16, dmg u
 	if !overlap16(x1, y1, x2, y2, bL, bT, bR, bB) {
 		return false
 	}
-	if g.ticktockShieldBlocks(attackerX) {
+	if g.ticktockShieldBlocks(attackerX) || g.honeybellShieldBlocks() {
 		g.scratchBossHit = true
 		playSFX(sfxEnemyBonk)
 		g.spawnParticle((x1+x2)>>1, (y1+y2)>>1, 0, -1, 16, partSparkle)
@@ -607,6 +820,12 @@ func (g *chibiTenshiGame) hitBossWithHalo() {
 		return
 	}
 	if !h.bossHitOut {
+		if g.honeybellShieldBlocks() {
+			g.boss.shieldUp = false
+			playSFX(sfxOrbReflect)
+			g.spawnParticle(g.boss.x-10, g.boss.y-24, -1, -1, 18, partSparkle)
+			g.spawnParticle(g.boss.x+10, g.boss.y-24, 1, -1, 18, partSparkle)
+		}
 		if g.damageBoss(1, false) {
 			h.bossHitOut = true
 		}
@@ -634,6 +853,12 @@ func (g *chibiTenshiGame) hitBossWithSeraph() {
 		g.spawnParticle(s.x, s.y, 0, -1, 16, partSparkle)
 		return
 	}
+	if g.honeybellShieldBlocks() {
+		g.boss.shieldUp = false
+		playSFX(sfxOrbReflect)
+		g.spawnParticle(g.boss.x-10, g.boss.y-24, -1, -1, 18, partSparkle)
+		g.spawnParticle(g.boss.x+10, g.boss.y-24, 1, -1, 18, partSparkle)
+	}
 	if g.damageBoss(2, false) {
 		s.bossHit = true
 	}
@@ -660,7 +885,7 @@ func (g *chibiTenshiGame) damageBoss(dmg uint8, fromReflectedOrb bool) bool {
 	g.spawnParticle(g.boss.x-10, g.boss.y-24, -1, -1, 20, partSparkle)
 	g.spawnParticle(g.boss.x+10, g.boss.y-24, 1, -1, 20, partSparkle)
 	g.spawnParticle(g.boss.x, g.boss.y-32, 0, -2, 20, partSparkle)
-	g.cheerCompanions()
+	g.cheerPresentCompanions()
 
 	if int(g.boss.kind) < len(bossHurtFrame) {
 		g.boss.frameIdx = bossHurtFrame[g.boss.kind]
@@ -670,6 +895,9 @@ func (g *chibiTenshiGame) damageBoss(dmg uint8, fromReflectedOrb bool) bool {
 		switch g.boss.kind {
 		case bossKingGrumble:
 			g.addScore(2000)
+			g.boss.timer = 90
+		case bossHoneybell:
+			g.addScore(2500)
 			g.boss.timer = 90
 		case bossTicktock:
 			g.addScore(3000)
@@ -697,10 +925,10 @@ func (g *chibiTenshiGame) damageBoss(dmg uint8, fromReflectedOrb bool) bool {
 		return true
 	}
 
-	// Phase transitions and Ticktock P1 reflected-orb stun.
+	// Phase transitions and reflected-orb stuns.
 	switch g.boss.kind {
 	case bossKingGrumble:
-		if g.boss.phase == 1 && g.boss.hp <= 2 {
+		if g.boss.phase == 1 && g.boss.hp <= 3 {
 			g.boss.phase = 2
 			g.boss.state = bStateTransition
 			g.boss.timer = 48
@@ -709,6 +937,33 @@ func (g *chibiTenshiGame) damageBoss(dmg uint8, fromReflectedOrb bool) bool {
 			g.boss.vx = 0
 			g.boss.vy = 0
 			g.clearHostileProjectiles()
+		} else if fromReflectedOrb {
+			g.boss.state = bStateStunned
+			g.boss.timer = 54
+			g.boss.vx = 0
+			g.boss.vy = 0
+		}
+	case bossHoneybell:
+		if g.boss.phase == 1 && g.boss.hp <= 3 {
+			g.boss.phase = 2
+			g.boss.state = bStateTransition
+			g.boss.timer = 48
+			g.boss.invuln = 60
+			g.boss.shakeTimer = 6
+			g.boss.shieldUp = false
+			g.boss.windDir = 0
+			g.boss.reticleTimer = 0
+			g.boss.vx = 0
+			g.boss.vy = 0
+			g.clearHostileProjectiles()
+		} else if fromReflectedOrb {
+			g.boss.shieldUp = false
+			g.boss.windDir = 0
+			g.boss.reticleTimer = 0
+			g.boss.state = bStateStunned
+			g.boss.timer = 60
+			g.boss.vx = 0
+			g.boss.vy = 0
 		}
 	case bossTicktock:
 		if g.boss.phase == 1 && g.boss.hp <= 3 {
@@ -723,7 +978,7 @@ func (g *chibiTenshiGame) damageBoss(dmg uint8, fromReflectedOrb bool) bool {
 			g.boss.vx = 0
 			g.boss.vy = 0
 			g.clearHostileProjectiles()
-		} else if g.boss.phase == 1 && fromReflectedOrb {
+		} else if fromReflectedOrb {
 			g.boss.state = bStateStunned
 			g.boss.timer = 75
 			g.boss.shieldUp = false
@@ -761,14 +1016,14 @@ func (g *chibiTenshiGame) damageBoss(dmg uint8, fromReflectedOrb bool) bool {
 	return true
 }
 
-// onClimaxBellRung tracks Stage 2 & Stage 4 Climax Bell Switch completions and
+// onClimaxBellRung tracks Stage 4 Climax Bell Switch completions and
 // spawns the stage's Star Chime once all required bells have been rung.
 func (g *chibiTenshiGame) onClimaxBellRung(desc *stageDesc) {
 	if desc == nil {
 		return
 	}
 	g.climaxBellsRung = g.countTriggeredClimaxBells(int16(desc.arenaStartCol << 3))
-	g.cheerCompanions()
+	g.cheerPresentCompanions()
 
 	if desc.climaxBellsReq > 0 && g.climaxBellsRung >= desc.climaxBellsReq && !g.chimeSpawned {
 		playSFX(sfxBossDefeat)

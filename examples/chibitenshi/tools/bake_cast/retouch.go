@@ -250,8 +250,8 @@ func cleanSkinTunicBorders(c *bakeart.Canvas) {
 
 	orig := make([]uint8, len(c.Pix))
 	copy(orig, c.Pix)
-	startY := 26
-	if face, ok := findGirlFaceBox(c); ok && face.maxY-1 > 10 {
+	startY := c.H * 40 / 100
+	if face, ok := findGirlFaceBox(c); ok && face.maxY-1 > 8 {
 		startY = face.maxY - 1
 	}
 	for y := startY; y < c.H; y++ {
@@ -384,12 +384,21 @@ func findColorClusters(c *bakeart.Canvas, x0, y0, x1, y1 int, pred func(uint8) b
 	return clusters
 }
 
-// findGirlFaceBox locates Paprika Cat-Girl's peach face region in the upper half of 64x64.
+// findGirlFaceBox locates Paprika Cat-Girl's peach face region in the upper half of the canvas (48x48 or 64x64).
 func findGirlFaceBox(c *bakeart.Canvas) (pxCluster, bool) {
 	isFace := func(v uint8) bool {
 		return v == 5 || v == 6 || v == 7 || v == 8 || v == 9
 	}
-	clusters := findColorClusters(c, 14, 6, 54, 44, isFace)
+	x0 := c.W * 16 / 100
+	y0 := c.H * 8 / 100
+	x1 := c.W - 3
+	// Restrict search to upper 56% of canvas so tucked knees in jump/apex poses never masquerade as the face.
+	y1 := c.H * 56 / 100
+	minArea := 14
+	if c.W >= 64 {
+		minArea = 24
+	}
+	clusters := findColorClusters(c, x0, y0, x1, y1, isFace)
 	bestIdx := -1
 	bestArea := 0
 	for i, cl := range clusters {
@@ -398,16 +407,16 @@ func findGirlFaceBox(c *bakeart.Canvas) (pxCluster, bool) {
 			bestIdx = i
 		}
 	}
-	if bestIdx < 0 || bestArea < 24 {
+	if bestIdx < 0 || bestArea < minArea {
 		return pxCluster{}, false
 	}
 	return clusters[bestIdx], true
 }
 
-// stampOpenGirlEye draws a crisp 16-bit anime eye (width 3 or 4, height 3):
+// stampOpenGirlEye draws a crisp 16-bit anime eye (width 2, 3, or 4; height 3):
 //   - Row ey-1: crisp 1px dark-indigo (1) curved upper eyelash
-//   - Row ey:   white sclera (12) + emerald iris (9) + crisp 1px dark pupil (1) + white catchlight (12)
-//   - Row ey+1: white sclera (12) + bright lime (8) + emerald (9) lower iris
+//   - Row ey:   white sclera (12) + emerald iris (9) + crisp 1px dark pupil (1) + catchlight
+//   - Row ey+1: luminous lime (8) + emerald (9) lower iris
 func stampOpenGirlEye(c *bakeart.Canvas, x0, ey, width int, wideShock bool) {
 	if width >= 4 {
 		// Upper curved dark-indigo eyelash (4px)
@@ -438,24 +447,41 @@ func stampOpenGirlEye(c *bakeart.Canvas, x0, ey, width int, wideShock bool) {
 		}
 		return
 	}
-	// 3px wide right eye (3/4 perspective near cheek edge):
+	if width == 3 {
+		// 3px wide anime eye (left eye at 48x48 or 3/4 right eye at 64x64):
+		c.Set(x0, ey-1, 1)
+		c.Set(x0+1, ey-1, 1)
+		c.Set(x0+2, ey-1, 1)
+		if wideShock {
+			c.Set(x0, ey, 12)
+			c.Set(x0+1, ey, 1)
+			c.Set(x0+2, ey, 12)
+			c.Set(x0, ey+1, 12)
+			c.Set(x0+1, ey+1, 8)
+			c.Set(x0+2, ey+1, 12)
+		} else {
+			c.Set(x0, ey, 12)
+			c.Set(x0+1, ey, 1)
+			c.Set(x0+2, ey, 9)
+			c.Set(x0, ey+1, 12)
+			c.Set(x0+1, ey+1, 8)
+			c.Set(x0+2, ey+1, 9)
+		}
+		return
+	}
+	// 2px wide right eye (3/4 perspective near cheek edge at 48x48):
 	c.Set(x0, ey-1, 1)
 	c.Set(x0+1, ey-1, 1)
-	c.Set(x0+2, ey-1, 1)
 	if wideShock {
 		c.Set(x0, ey, 12)
 		c.Set(x0+1, ey, 1)
-		c.Set(x0+2, ey, 12)
-		c.Set(x0, ey+1, 12)
-		c.Set(x0+1, ey+1, 8)
-		c.Set(x0+2, ey+1, 12)
+		c.Set(x0, ey+1, 8)
+		c.Set(x0+1, ey+1, 12)
 	} else {
 		c.Set(x0, ey, 12)
 		c.Set(x0+1, ey, 1)
-		c.Set(x0+2, ey, 9)
-		c.Set(x0, ey+1, 12)
-		c.Set(x0+1, ey+1, 8)
-		c.Set(x0+2, ey+1, 9)
+		c.Set(x0, ey+1, 8)
+		c.Set(x0+1, ey+1, 9)
 	}
 }
 
@@ -464,6 +490,7 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 	if !ok {
 		return
 	}
+	is48 := c.W <= 48
 
 	// Special expression frames first:
 	switch {
@@ -471,8 +498,12 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 		// Half-blink grumpy eyes: symmetric dark upper lash + 1px luminous emerald/lime glint below.
 		eyeCl := findColorClusters(c, face.minX, face.minY, face.maxX, face.maxY, func(v uint8) bool { return v == 8 || v == 9 })
 		ey := face.minY + (face.h()*46)/100
+		lw, rw := 4, 3
+		if is48 {
+			lw, rw = 3, 2
+		}
 		lx := face.minX + 1
-		rx := face.maxX - 3
+		rx := face.maxX - rw
 		if len(eyeCl) >= 2 {
 			ey = (eyeCl[0].minY + eyeCl[len(eyeCl)-1].minY) / 2
 			lx = eyeCl[0].minX
@@ -481,8 +512,8 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 		if lx < face.minX+1 {
 			lx = face.minX + 1
 		}
-		if rx+2 > face.maxX {
-			rx = face.maxX - 2
+		if rx+rw-1 > face.maxX {
+			rx = face.maxX - rw + 1
 		}
 		// Clear stray green above lash row to peach 5 so blink reads crisply.
 		for x := face.minX; x <= face.maxX; x++ {
@@ -492,27 +523,43 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 				}
 			}
 		}
-		// Left half-blink eye (4px)
-		for dx := 0; dx < 4; dx++ {
+		for dx := 0; dx < lw; dx++ {
 			c.Set(lx+dx, ey-1, 1)
 		}
 		c.Set(lx, ey, 12)
 		c.Set(lx+1, ey, 8)
-		c.Set(lx+2, ey, 1)
-		c.Set(lx+3, ey, 9)
-		// Right half-blink eye (3px)
-		for dx := 0; dx < 3; dx++ {
+		if lw >= 3 {
+			c.Set(lx+2, ey, 1)
+		}
+		if lw >= 4 {
+			c.Set(lx+3, ey, 9)
+		}
+		for dx := 0; dx < rw; dx++ {
 			c.Set(rx+dx, ey-1, 1)
 		}
 		c.Set(rx, ey, 12)
 		c.Set(rx+1, ey, 1)
-		c.Set(rx+2, ey, 8)
+		if rw >= 3 {
+			c.Set(rx+2, ey, 8)
+		}
 		return
 
 	case bank == "GIRL IDLE" && fIdx == 6:
-		// Full blink: crisp symmetric 3px dark-indigo curved lash arcs + subtle rose blush.
+		// Full blink: crisp symmetric dark-indigo curved lash arcs + subtle rose blush.
 		ey := face.minY + (face.h()*46)/100
 		lx := face.minX + 1
+		if is48 {
+			rx := face.maxX - 2
+			c.Set(lx, ey, 1)
+			c.Set(lx+1, ey+1, 1)
+			c.Set(lx+2, ey, 1)
+			c.Set(rx, ey, 1)
+			c.Set(rx+1, ey+1, 1)
+			c.Set(rx+2, ey, 1)
+			c.Set(lx, ey+2, 7)
+			c.Set(rx+1, ey+2, 7)
+			return
+		}
 		rx := face.maxX - 3
 		// Left curved blink lash (3px)
 		c.Set(lx, ey, 1)
@@ -532,14 +579,28 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 		// Joyful happy curved '^ ^' anime eyes + warm blush!
 		ey := face.minY + (face.h()*42)/100
 		lx := face.minX + 1
-		rx := face.maxX - 3
+		rx := face.maxX - 2
+		if !is48 {
+			rx = face.maxX - 3
+		}
 		// Clear any muddy dark dots around eye band before stamping crisp happy arcs
 		for y := ey - 1; y <= ey+2; y++ {
-			for x := lx; x <= rx+3 && x <= face.maxX; x++ {
+			for x := lx; x <= rx+2 && x <= face.maxX; x++ {
 				if v := c.Get(x, y); v == 1 || v == 8 || v == 9 {
 					c.Set(x, y, 5)
 				}
 			}
+		}
+		if is48 {
+			c.Set(lx, ey+1, 1)
+			c.Set(lx+1, ey, 1)
+			c.Set(lx+2, ey+1, 1)
+			c.Set(rx, ey+1, 1)
+			c.Set(rx+1, ey, 1)
+			c.Set(rx+2, ey+1, 1)
+			c.Set(lx, ey+2, 7)
+			c.Set(rx+1, ey+2, 7)
+			return
 		}
 		// Left happy '^' arc
 		c.Set(lx, ey+1, 1)
@@ -559,7 +620,10 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 		// Crisp symmetric '> <' anime wince eyes!
 		ey := face.minY + (face.h()*42)/100
 		lx := face.minX + 1
-		rx := face.maxX - 3
+		rx := face.maxX - 2
+		if !is48 {
+			rx = face.maxX - 3
+		}
 		for y := ey - 1; y <= ey+2; y++ {
 			for x := lx; x <= rx+2 && x <= face.maxX; x++ {
 				if v := c.Get(x, y); v == 1 || v == 8 || v == 9 {
@@ -570,25 +634,31 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 		// Left '>'
 		c.Set(lx, ey-1, 1)
 		c.Set(lx+1, ey, 1)
-		c.Set(lx+2, ey, 1)
+		if !is48 {
+			c.Set(lx+2, ey, 1)
+		}
 		c.Set(lx, ey+1, 1)
 		// Right '<'
-		c.Set(rx+2, ey-1, 1)
-		c.Set(rx, ey, 1)
-		c.Set(rx+1, ey, 1)
-		c.Set(rx+2, ey+1, 1)
+		if is48 {
+			c.Set(rx+1, ey-1, 1)
+			c.Set(rx, ey, 1)
+			c.Set(rx+1, ey+1, 1)
+		} else {
+			c.Set(rx+2, ey-1, 1)
+			c.Set(rx, ey, 1)
+			c.Set(rx+1, ey, 1)
+			c.Set(rx+2, ey+1, 1)
+		}
 		return
 	case bank == "GIRL JUMP" && fIdx >= 2:
-		// Calm airborne descent (F2..F3) and Flutter-Glide loop (F4..F7):
-		// Lock both eyes to the EXACT SAME canonical coordinates (lx=33, rx=42, ey=24)
-		// matching the sub-pixel face anchor (39.0, 26.0) for 0.00px X/Y head & eye jitter!
+		// Calm airborne glide (F2..F3) and Horizontal Flutter-Glide loop (F4..F7):
+		// Lock both eyes to the EXACT SAME canonical coordinates matching the sub-pixel
+		// face anchor (30.0, 19.0) for 0.00px X/Y head & eye jitter!
 		const (
-			lx = 33
-			rx = 42
-			ey = 24
+			lx = 27
+			rx = 32
+			ey = 18
 		)
-		// Clear any stray raw chartreuse/sclera pixels inside the eye band so zero 1px fringe
-		// remains outside the locked eye boxes.
 		for y := ey - 2; y <= ey+2; y++ {
 			for x := face.minX; x <= face.maxX; x++ {
 				if v := c.Get(x, y); v == 8 || v == 9 || v == 12 {
@@ -596,18 +666,24 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 				}
 			}
 		}
-		stampOpenGirlEye(c, lx, ey, 4, false)
-		stampOpenGirlEye(c, rx, ey, 4, false)
+		stampOpenGirlEye(c, lx, ey, 3, false)
+		stampOpenGirlEye(c, rx, ey, 2, false)
 		return
 	}
 	eyeCl := findColorClusters(c, face.minX-1, face.minY, face.maxX+1, face.maxY, func(v uint8) bool { return v == 8 || v == 9 })
 	wideShock := bank == "GIRL WOAH"
+	leftW, rightW := 4, 3
+	minBridge := 6
+	if is48 {
+		leftW, rightW = 3, 2
+		minBridge = 4
+	}
 
 	if len(eyeCl) == 0 {
 		// Fallback from face box (rare if 2K eye got slightly covered by bangs)
 		ey := face.minY + (face.h()*45)/100
-		stampOpenGirlEye(c, face.minX+1, ey, 4, wideShock)
-		stampOpenGirlEye(c, face.maxX-3, ey, 3, wideShock)
+		stampOpenGirlEye(c, face.minX+1, ey, leftW, wideShock)
+		stampOpenGirlEye(c, face.maxX-rightW, ey, rightW, wideShock)
 		return
 	}
 
@@ -619,23 +695,29 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 			ey = cl.minY
 		}
 		x0 := cl.minX
-		if x0+3 > face.maxX {
-			x0 = face.maxX - 3
+		if x0+leftW-1 > face.maxX {
+			x0 = face.maxX - leftW + 1
+		}
+		minFaceW := 11
+		minGap := 5
+		if is48 {
+			minFaceW = 8
+			minGap = 3
 		}
 		// Check if there's enough face width to the left or right for a second eye
-		if face.w() >= 11 && cl.minX-face.minX >= 5 {
+		if face.w() >= minFaceW && cl.minX-face.minX >= minGap {
 			// Right eye was detected; place left eye symmetrically
-			stampOpenGirlEye(c, face.minX+1, ey, 4, wideShock)
-			stampOpenGirlEye(c, cl.minX, ey, 3, wideShock)
+			stampOpenGirlEye(c, face.minX+1, ey, leftW, wideShock)
+			stampOpenGirlEye(c, cl.minX, ey, rightW, wideShock)
 			return
 		}
-		if face.w() >= 11 && face.maxX-cl.maxX >= 5 {
+		if face.w() >= minFaceW && face.maxX-cl.maxX >= minGap {
 			// Left eye was detected; place right eye symmetrically
-			stampOpenGirlEye(c, cl.minX, ey, 4, wideShock)
-			stampOpenGirlEye(c, face.maxX-3, ey, 3, wideShock)
+			stampOpenGirlEye(c, cl.minX, ey, leftW, wideShock)
+			stampOpenGirlEye(c, face.maxX-rightW, ey, rightW, wideShock)
 			return
 		}
-		stampOpenGirlEye(c, x0, ey, 4, wideShock)
+		stampOpenGirlEye(c, x0, ey, leftW, wideShock)
 		return
 	}
 
@@ -654,29 +736,30 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 	ey := (eyL + eyR) / 2
 
 	lx := leftCl.minX
-	if lx > face.minX+3 {
+	if !is48 && lx > face.minX+3 {
 		lx--
 	}
 	rx := rightCl.minX
-	// Ensure clean >= 2px peach nose bridge between left (4px) and right eye
-	if rx < lx+6 {
-		rx = lx + 6
+	// Ensure clean peach nose bridge between left and right eye
+	if rx < lx+minBridge {
+		rx = lx + minBridge
 	}
-	// Decide right eye width (4px if ample room inside face, else 3px)
-	rw := 3
-	if rx+3 <= face.maxX && rightCl.w() >= 3 {
+	rw := rightW
+	if !is48 && rx+3 <= face.maxX && rightCl.w() >= 3 {
 		rw = 4
+	} else if is48 && rx+2 <= face.maxX && rightCl.w() >= 3 {
+		rw = 3
 	}
 	if rx+rw-1 > face.maxX {
-		rw = 3
-		if rx+2 > face.maxX {
-			rx = face.maxX - 2
+		rw = rightW
+		if rx+rw-1 > face.maxX {
+			rx = face.maxX - rw + 1
 		}
 	}
 
 	// Clear any stray green halo pixel right on the lash row (ey-1) inside the eye span
 	// so the crisp 1px dark eyelash cleanly caps each eye.
-	for x := lx; x < lx+4; x++ {
+	for x := lx; x < lx+leftW; x++ {
 		if v := c.Get(x, ey-2); v == 8 || v == 9 {
 			c.Set(x, ey-2, 5)
 		}
@@ -687,7 +770,7 @@ func retouchCatGirlEyes(c *bakeart.Canvas, bank string, fIdx int) {
 		}
 	}
 
-	stampOpenGirlEye(c, lx, ey, 4, wideShock)
+	stampOpenGirlEye(c, lx, ey, leftW, wideShock)
 	stampOpenGirlEye(c, rx, ey, rw, wideShock)
 }
 
@@ -870,10 +953,10 @@ func enhanceCompanionEars(c *bakeart.Canvas, isSophie bool) {
 }
 
 func retouchShoyu(c *bakeart.Canvas, fIdx int) {
-	// 1. Clean any stray gray (3) smudge in middle of Shoyu's face on F7 back to dark fur (2).
+	// 1. Clean any stray gray (3) smudge right between Shoyu's eyes on F7 back to dark fur (2).
 	if fIdx == 7 {
-		for y := 6; y <= 11; y++ {
-			for x := 19; x <= 32; x++ {
+		for y := 7; y <= 10; y++ {
+			for x := 22; x <= 29; x++ {
 				if c.Get(x, y) == 3 {
 					c.Set(x, y, 2)
 				}
@@ -886,7 +969,7 @@ func retouchShoyu(c *bakeart.Canvas, fIdx int) {
 
 	// 3. Eyes:
 	if fIdx == 1 || fIdx == 6 || fIdx == 7 {
-		// Blink (F1) and Happy Sit (F6, F7): warm readable arcs (NEVER invisible dark-on-dark!).
+		// Blink (F1) and Happy Sit (F6, F7): crisp curved arcs matching Pure Cat's style (no beady bright dots!).
 		headCl := findColorClusters(c, 14, 3, 36, 15, func(v uint8) bool { return v == 2 || v == 3 })
 		if len(headCl) == 0 {
 			return
@@ -912,16 +995,16 @@ func retouchShoyu(c *bakeart.Canvas, fIdx int) {
 		}
 
 		if fIdx == 1 {
-			// Peaceful blink: curved dark (1) lash highlighted with warm amber/gold (7/6) eyelid glint + rosy blush
+			// Peaceful blink: soft slate-indigo (3) upper lid over crisp dark (1) curved lash + rosy blush
 			c.Set(lx, ey, 3)
-			c.Set(lx+1, ey, 6)
+			c.Set(lx+1, ey, 3)
 			c.Set(lx+2, ey, 3)
 			c.Set(lx, ey+1, 1)
 			c.Set(lx+1, ey+1, 1)
 			c.Set(lx+2, ey+1, 1)
 
 			c.Set(rx, ey, 3)
-			c.Set(rx+1, ey, 6)
+			c.Set(rx+1, ey, 3)
 			c.Set(rx+2, ey, 3)
 			c.Set(rx, ey+1, 1)
 			c.Set(rx+1, ey+1, 1)
@@ -930,14 +1013,14 @@ func retouchShoyu(c *bakeart.Canvas, fIdx int) {
 			c.Set(lx, ey+2, 9)
 			c.Set(rx+2, ey+2, 9)
 		} else {
-			// Joyful happy curved '^ ^' eyes: warm gold-cream (6/5) subtle upper curve over crisp dark (1) + rosy cheeks + smile
+			// Joyful happy curved '^ ^' eyes: clean slate-indigo (3) arc over dark (1) + rosy cheeks + smile
 			c.Set(lx, ey+1, 3)
-			c.Set(lx+1, ey, 6)
+			c.Set(lx+1, ey, 3)
 			c.Set(lx+2, ey+1, 3)
 			c.Set(lx+1, ey+1, 1)
 
 			c.Set(rx, ey+1, 3)
-			c.Set(rx+1, ey, 6)
+			c.Set(rx+1, ey, 3)
 			c.Set(rx+2, ey+1, 3)
 			c.Set(rx+1, ey+1, 1)
 
@@ -966,6 +1049,16 @@ func retouchShoyu(c *bakeart.Canvas, fIdx int) {
 					c.Set(x, y, 7)
 				}
 			}
+		}
+		// Trim stray 4th horizontal fringe pixel on wide clusters so eyes stay crisp 3x2 anime ovals.
+		if cl.w() >= 4 {
+			for y := cl.minY; y <= cl.maxY; y++ {
+				if v := c.Get(cl.minX, y); v == 6 || v == 7 {
+					c.Set(cl.minX, y, 2)
+				}
+			}
+			cl.minX++
+			px = cl.minX + cl.w()/2
 		}
 		// Upper row: white catchlight + crisp dark pupil + amber iris
 		c.Set(px, py, 1)
@@ -1066,16 +1159,16 @@ func retouchSophie(c *bakeart.Canvas, fIdx int) {
 		}
 
 		if fIdx == 1 {
-			// Peaceful blink: curved dark (1) lash with subtle luminous emerald-mint (12/3) lid glint + rosy blush
+			// Peaceful blink: soft slate-indigo (3) upper lid over crisp dark (1) lash + rosy blush (no beady white dots!)
 			c.Set(lx, ey, 3)
-			c.Set(lx+1, ey, 5)
+			c.Set(lx+1, ey, 3)
 			c.Set(lx+2, ey, 3)
 			c.Set(lx, ey+1, 1)
 			c.Set(lx+1, ey+1, 1)
 			c.Set(lx+2, ey+1, 1)
 
 			c.Set(rx, ey, 3)
-			c.Set(rx+1, ey, 5)
+			c.Set(rx+1, ey, 3)
 			c.Set(rx+2, ey, 3)
 			c.Set(rx, ey+1, 1)
 			c.Set(rx+1, ey+1, 1)
@@ -1084,14 +1177,14 @@ func retouchSophie(c *bakeart.Canvas, fIdx int) {
 			c.Set(lx, ey+2, 9)
 			c.Set(rx+2, ey+2, 9)
 		} else {
-			// Joyful happy curved '^ ^' eyes + rosy pink cheeks (+ cute smile on F7)
+			// Joyful happy curved '^ ^' eyes: clean slate-indigo (3) arc over dark (1) + rosy pink cheeks (+ cute smile on F7)
 			c.Set(lx, ey+1, 3)
-			c.Set(lx+1, ey, 5)
+			c.Set(lx+1, ey, 3)
 			c.Set(lx+2, ey+1, 3)
 			c.Set(lx+1, ey+1, 1)
 
 			c.Set(rx, ey+1, 3)
-			c.Set(rx+1, ey, 5)
+			c.Set(rx+1, ey, 3)
 			c.Set(rx+2, ey+1, 3)
 			c.Set(rx+1, ey+1, 1)
 

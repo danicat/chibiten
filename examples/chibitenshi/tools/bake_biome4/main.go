@@ -14,7 +14,7 @@
 
 // Command bake_biome4 generates Stage 4 (Crystal Aurora Caverns) 4bpp Sega Mega Drive
 // art assets (examples/chibitenshi/art_biome4.go) and its 4x QA contact sheet
-// (docs/chibitenshi/qa/biome4_qa.png).
+// (build/qa/biome4_qa.png).
 package main
 
 import (
@@ -210,30 +210,30 @@ func buildPanorama() *bakeart.Canvas {
 
 			// Primary cyan-mint aurora curtain rising upward from ribbonAY.
 			dyA := ribbonAY - float64(y)
-			maxHA := (11.5 + rayHeight*1.2) * envA
-			if dyA >= -1.8 && dyA <= maxHA {
+			maxHA := (11.0 + rayHeight*1.1) * envA
+			if dyA >= -1.5 && dyA <= maxHA {
 				norm := dyA / maxHA
 				switch {
-				case dyA >= -0.5 && dyA <= 1.6:
-					if envA > 0.60 || bayerVal(x, y) < 10 {
-						col = 4 // Bright cyan-mint lower aurora edge
+				case dyA >= -0.3 && dyA <= 1.2:
+					if envA > 0.68 || bayerVal(x, y) < 8 {
+						col = 4 // Delicate cyan-mint lower aurora crest
 					} else {
 						col = 5
 					}
-				case dyA > 1.6 && dyA <= 4.2:
-					if bayerVal(x, y) < 8 {
+				case dyA > 1.2 && dyA <= 3.6:
+					if bayerVal(x, y) < 6 {
 						col = 4
 					} else {
 						col = 5
 					}
 				case norm < 0.62:
-					if bayerVal(x, y) < 13 {
-						col = 5 // Translucent teal aurora mid veil
+					if bayerVal(x, y) < 12 {
+						col = 5 // Serene translucent teal aurora mid veil
 					}
 				default:
-					fade := int(math.Round((1.0 - norm) * 16.0))
+					fade := int(math.Round((1.0 - norm) * 14.0))
 					if bayerVal(x, y) < fade {
-						if col == sky && dyA > 7.5 && bayerVal(x+1, y) < 7 {
+						if col == sky && dyA > 7.5 && bayerVal(x+1, y) < 6 {
 							col = 6 // Delicate violet-tip shimmer
 						} else {
 							col = 5
@@ -241,8 +241,8 @@ func buildPanorama() *bakeart.Canvas {
 					}
 				}
 				// Soft bottom diffusion below the bright edge.
-				if dyA < -0.5 {
-					if bayerVal(x, y) < 7 {
+				if dyA < -0.3 {
+					if bayerVal(x, y) < 6 {
 						col = 5
 					}
 				}
@@ -323,15 +323,15 @@ func buildPanorama() *bakeart.Canvas {
 					var col uint8
 					if sp.lavender {
 						switch {
-						case dx == -ihw && t < 0.65:
-							col = 12
+						case dx == -ihw && t < 0.55:
+							col = 12 // Crisp 1px lavender rim catchlight
 						case dx < ridge:
-							col = 12
-							if bayerVal(icx+dx, y) < 6 {
-								col = 9
+							col = 7 // Calm atmospheric amethyst lit facet
+							if t < 0.35 && bayerVal(icx+dx, y) < 5 {
+								col = 12
 							}
 						case dx == ridge:
-							col = 8 // Subtle starlight ridge
+							col = 9 // Soft glacial center ridge
 						case dx <= ihw/2:
 							col = 9
 						default:
@@ -339,11 +339,11 @@ func buildPanorama() *bakeart.Canvas {
 						}
 					} else {
 						switch {
-						case dx == -ihw && t < 0.70:
-							col = 8
+						case dx == -ihw && t < 0.60:
+							col = 8 // Crisp 1px glacial rim catchlight
 						case dx < ridge:
-							col = 9
-							if bayerVal(icx+dx, y) < 7 {
+							col = 9 // Calm atmospheric ice lit facet
+							if t < 0.35 && bayerVal(icx+dx, y) < 5 {
 								col = 8
 							}
 						case dx == ridge:
@@ -455,23 +455,26 @@ func buildPanorama() *bakeart.Canvas {
 			case y == openTop-2:
 				col = 12 // Soft lavender inner arch rib
 			default:
-				// Calm dark amethyst & indigo rock facets (low contrast so sprites pop!).
+				// Calm 2-step cel-shaded amethyst & indigo crystal masonry (low contrast so sprites pop!).
 				col = 10
 				// Vertical crystal column flutes on the solid buttresses (xp around 8 and 80).
 				if (xp >= 4 && xp <= 14) || (xp >= 76 && xp <= 86) {
 					local := xp % 12
 					switch {
+					case local == 5:
+						col = 12 // Delicate 1px lit crystal rib catchlight
 					case local == 6:
-						col = 12 // Thin slender crystal rib highlight
-					case local == 5 || local == 7:
-						col = 6
-					case local == 4 || local == 8:
-						col = 7
+						col = 6 // Soft amethyst mid flute
+					case local == 4 || local == 7:
+						col = 7 // Deep amethyst bevel
 					default:
 						col = 10
 					}
-				} else if (x+y*2)&7 < 3 {
-					col = 7 // 8px-period diagonal crystal facet (divides 128 & 256 with zero shear)
+				} else if (xp >= 15 && xp <= 45) || (xp >= 87 && xp <= 103) {
+					// Clean broad 2-step cel-shaded left-facing arch spandrel (no noisy diagonal stripes).
+					if y < ridgeTop+5 || (xp+y)%16 < 3 {
+						col = 7
+					}
 				}
 			}
 			c.Set(x, y, col)
@@ -619,7 +622,7 @@ func buildWaterAnim() []byte {
 		{18, 2, 10, 13, 1, false},
 		{5, 3, 11, 13, 1, false},
 		{7, 4, 7, 5, 1, false}, // Teal aurora water shimmer
-		{9, 4, 3, 14, 1, true}, // Bright icy cyan specular crest
+		{9, 4, 2, 14, 1, true}, // Refined icy cyan specular crest
 		{22, 5, 8, 5, 1, false},
 		{14, 6, 6, 13, -1, false},
 
@@ -627,16 +630,16 @@ func buildWaterAnim() []byte {
 		{16, 9, 10, 13, 1, false},
 		{1, 10, 12, 13, 1, false},
 		{18, 10, 7, 5, 1, false},
-		{20, 10, 3, 14, 1, true},
+		{20, 10, 2, 14, 1, true},
 		{4, 11, 8, 5, 1, false},
-		{6, 11, 4, 14, 1, false},
+		{6, 11, 3, 14, 1, false},
 		{24, 12, 6, 7, -1, false}, // Soft amethyst aurora reflection
 		{11, 13, 9, 13, 1, false},
 
 		// Row band 2 (y = 16..23)
 		{8, 17, 11, 13, 1, false},
 		{24, 18, 8, 5, 1, false},
-		{26, 18, 3, 14, 1, true},
+		{26, 18, 2, 14, 1, true},
 		{10, 19, 7, 5, 1, false},
 		{12, 19, 2, 14, 1, false},
 		{1, 20, 6, 2, -1, false},
@@ -775,7 +778,11 @@ func buildGround16x6() *bakeart.Canvas {
 					continue
 				}
 				if d <= 1.25 && d > 1.0 {
-					setWrapped(c, g.cx+dx, yy, 1)
+					if dx+dy < 0 {
+						setWrapped(c, g.cx+dx, yy, 7) // Dark amethyst top-left sel-out
+					} else {
+						setWrapped(c, g.cx+dx, yy, 1) // Deep ink bottom-right bevel
+					}
 				} else if d <= 1.0 {
 					var col uint8
 					if g.magenta {
@@ -833,7 +840,11 @@ func buildGround16x6() *bakeart.Canvas {
 		}
 		botY := int(math.Round(crustBot + drip))
 
-		c.Set(x, 0, 1) // Crisp walkable top ink outline
+		if x%8 >= 2 && x%8 <= 4 {
+			c.Set(x, 0, 4) // Dark glacial sel-out above snow-ice specular gleam
+		} else {
+			c.Set(x, 0, 1) // Crisp walkable top ink outline
+		}
 		for y := 1; y <= botY && y < 16; y++ {
 			distBot := botY - y
 			var col uint8
@@ -892,29 +903,24 @@ func buildGround16x6() *bakeart.Canvas {
 func buildBridge2x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 16)
 	rows := [16]string{
+		"4444777777774444",
+		"4A27AAADDDAAA721",
+		"4237DDDFADDDD731",
+		"4357D55FF55DD751",
+		"1567556556555761",
+		"1671667667666171",
 		"1111111111111111",
-		"1A21AAADDDAAA12A",
-		"1231DDDFADDDD132",
-		"1351D55FF55DD153",
-		"1561556556555165",
-		"1671667667666176",
-		"1111111111111111",
-		"1561........1651",
-		"1671........1761",
-		".1D61......16D1.",
-		"..151......151..",
-		"..161......161..",
+		"7561........7651",
+		"7671........7761",
+		".7D61......76D1.",
+		"..751......751..",
+		"..761......761..",
 		"...1........1...",
 		"................",
 		"................",
 		"................",
 	}
 	stampASCII(c, 0, 0, rows[:])
-	// Keep outer edges cleanly outlined at x=0 and x=15.
-	for y := 1; y <= 6; y++ {
-		c.Set(0, y, 1)
-		c.Set(15, y, 1)
-	}
 	return c
 }
 
@@ -923,17 +929,17 @@ func buildBridge2x2() *bakeart.Canvas {
 func buildLedge3x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(24, 16)
 	rows := [16]string{
-		"..11111111111111111111..",
-		".1AA22E2AA2222A22E22AA1.",
-		"1A22222222222222222222A1",
-		"122322223222322222232221",
-		"133343333333433333433331",
+		"..44444444444444444444..",
+		".4AA22E2AA2222A22E22AA4.",
+		"4A22222222222222222222A1",
+		"422322223222322222232221",
+		"433343333333433333433331",
 		"144444444444444444444441",
 		".1111111111111111111111.",
-		"..15566755667756766551..",
-		"..15667156677566176651..",
-		"...1671.16711671.1761...",
-		"...171...171.171..171...",
+		"..75566755667756766551..",
+		"..75667175667756176651..",
+		"...7671.76717671.7761...",
+		"...771...771.771..771...",
 		"....1.....1...1....1....",
 		"........................",
 		"........................",
@@ -948,13 +954,13 @@ func buildLedge3x2() *bakeart.Canvas {
 func buildDecorA2x1() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 8)
 	rows := [8]string{
-		"......11........",
-		".....1F51...11..",
-		"..11.15D1..1A21.",
-		".1E511561.1231..",
-		".15611D6111341..",
-		"1E5611671E234E1.",
-		"1EE671671EE3EE1.",
+		"......77........",
+		".....7F51...44..",
+		"..77.75D1..4A21.",
+		".7E517561.4231..",
+		".75617D6144341..",
+		"7E5617671E234E1.",
+		"9EE677671EE3EE1.",
 		"1111111111111111",
 	}
 	stampASCII(c, 0, 0, rows[:])
@@ -965,20 +971,20 @@ func buildDecorA2x1() *bakeart.Canvas {
 func buildDecorB2x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 16)
 	rows := [16]string{
-		".......11.......",
-		"......1F51......",
-		".....1A5561.....",
-		".....155671.....",
-		"..11.156671.....",
-		".1A21156771.11..",
-		".12231567711F51.",
-		".123415667115D1.",
-		".13441567711561.",
-		"113441667711671.",
-		"1E4441677711671.",
-		"1EE841677911791.",
-		"188991779911991.",
-		"18999899998999E1",
+		".......77.......",
+		"......7F51......",
+		".....7A5561.....",
+		".....755671.....",
+		"..44.756671.....",
+		".4A21756771.77..",
+		".42237567717F51.",
+		".423475667175D1.",
+		".43447567717561.",
+		"943447667717671.",
+		"9E4447677717671.",
+		"9EE847677917791.",
+		"988997779917991.",
+		"98999899998999E1",
 		"1999999999999EE1",
 		"1111111111111111",
 	}
@@ -988,17 +994,17 @@ func buildDecorB2x2() *bakeart.Canvas {
 
 // buildDecorC2x1 crafts the 16x8 (2x1 tiles, VRAM 433..434) repeatable frosted crystal balustrade.
 // Wraps 100% seamlessly horizontally from x=15 to x=0 with airy transparent openings and crisp
-// 1px {0,0,1} dark ink outlines on every exposed edge (including the top rail underside).
+// 1px dark sel-out outlines on every exposed edge.
 func buildDecorC2x1() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 8)
 	cleanRows := [8]string{
-		"1111111111111111",
+		"4444444444444444",
 		"2A2233222A223322",
-		"1211111112111111",
-		"121.11..121.11..",
-		"1311FD1.1311FD1.",
-		"141.11..141.11..",
-		"1411231.1411231.",
+		"4211111142111111",
+		"421.77..421.77..",
+		"4317FD1.4317FD1.",
+		"941.11..941.11..",
+		"9414231.9414231.",
 		"1111111111111111",
 	}
 	stampASCII(c, 0, 0, cleanRows[:])
@@ -1009,36 +1015,36 @@ func buildDecorC2x1() *bakeart.Canvas {
 func buildShrine4x4() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 32)
 	rows := [32]string{
-		"...............11...............",
-		"..............1FA1..............",
-		".............1AFDA1.............",
-		"............1A2FD2A1............",
-		".....11....1123223211....11.....",
-		"....1F51..1A22333322A1..15F1....",
-		"...1A561.1A2341111432A1.165A1...",
-		"...155611A2341....1432A116551...",
-		"..15567112341..11..14321176551..",
-		"..1566711341..1FF1..1431176651..",
-		"..156771141..1FAFD1..141177651..",
-		"..16677111..1FADDDF1..11177661..",
-		"..167771....1ADDDDA1....177761..",
-		"..156771.....1FADF1.....177651..",
-		"..155671......1FF1......176551..",
-		"..156671.......11.......176651..",
-		"..166771......1551......177661..",
-		"..167771......1DD1......177761..",
-		"..156771.......11.......177651..",
-		"..156671................176651..",
-		"..166771................177661..",
-		"..167771................177761..",
-		"..186771................177681..",
-		".1A28791................19782A1.",
-		".1238991................1998321.",
-		".134999111111111111111111999431.",
-		"114488888822222AA222228888884411",
-		"1E8888888833333223333388888888E1",
-		"1EE88999994444433444449999988EE1",
-		"18899999998888888888889999999881",
+		"...............44...............",
+		"..............4FA1..............",
+		".............4AFDA1.............",
+		"............4A2FD2A1............",
+		".....77....4423223241....77.....",
+		"....7F51..4A22333322A1..75F1....",
+		"...7A561.4A2341111432A1.765A1...",
+		"...755614A2341....1432A176551...",
+		"..75567142341..77..14321776551..",
+		"..7566714341..7FF1..1431776651..",
+		"..756771441..7FAFD1..141777651..",
+		"..76677141..7FADDDF1..14777661..",
+		"..767771....7ADDDDA1....777761..",
+		"..756771.....7FADF1.....777651..",
+		"..755671......7FF1......776551..",
+		"..756671.......11.......776651..",
+		"..766771......7551......777661..",
+		"..767771......7DD1......777761..",
+		"..756771.......11.......777651..",
+		"..756671................776651..",
+		"..766771................777661..",
+		"..767771................777761..",
+		"..986771................777681..",
+		".4A28791................99782A1.",
+		".4238991................9998321.",
+		".434999444444444444444449999431.",
+		"944488888822222AA222228888884441",
+		"9E8888888833333223333388888888E1",
+		"9EE88999994444433444449999988EE1",
+		"98899999998888888888889999999881",
 		"19999999999999999999999999999991",
 		"11111111111111111111111111111111",
 	}
@@ -1052,49 +1058,49 @@ func buildShrine4x4() *bakeart.Canvas {
 func buildTunnel4x3() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 24)
 	rows := [24]string{
-		"11111111111111111111111111111111",
-		"1AA222322A22222AA22222A223222AA1",
-		"12233343323333322333332334333221",
-		"13444444434411111111443444444431",
+		"44444444444444444444444444444441",
+		"4AA222322A22222AA22222A223222AA1",
+		"42233343323333322333332334333221",
+		"43444444434411111111443444444431",
 		"11111111111188888888111111111111",
-		"15566778891899999999819887766551",
-		"15667788991899999999819988776651",
-		"16677889991899999999819998877661",
-		"16778899881899999999818899887761",
-		"15678998871899999999817889987651",
-		"15678988761899999999816788987651",
-		"16789987661899999999816678998761",
-		"16789876671899999999817667898761",
-		"17898766771899999999817766789871",
-		"17898767781899999999818776789871",
-		"18987677881899999999818877678981",
-		"18987678891188888888119887678981",
-		"19876788911111111111111988767891",
-		"198767891..............198767891",
-		"18766781................18766781",
-		"1876781..................1876781",
-		"176671....................176671",
-		"17671......................17671",
+		"75566778891899999999819887766551",
+		"75667788991899999999819988776651",
+		"76677889991899999999819998877661",
+		"76778899881899999999818899887761",
+		"75678998871899999999817889987651",
+		"75678988761899999999816788987651",
+		"76789987661899999999816678998761",
+		"76789876671899999999817667898761",
+		"97898766771899999999817766789871",
+		"97898767781899999999818776789871",
+		"98987677881899999999818877678981",
+		"98987678899988888888999887678981",
+		"99876788977771111117777988767891",
+		"998767891..............798767891",
+		"98766781................78766781",
+		"9876781..................7876781",
+		"976671....................776671",
+		"97671......................77671",
 		"1111........................1111",
 	}
 	stampASCII(c, 0, 0, rows[:])
 
 	// Carved keystone plaque (16x13 centered at x=8..23, y=4..16) with an unmistakable
-	// glowing 4-toe cat paw-print (outer toes lower, inner toes higher, plump paw pad below)!
+	// glowing 4-toe cat paw-print recessed into dark amethyst & basalt stone!
 	pawPlaque := [13]string{
-		".11888888888811.",
-		"1881111111111881",
-		"18111FF11FF11181",
-		"18111FA11AF11181",
-		"181FF111111FF181",
-		"181FA11FF11AF181",
-		"181111FAAF111181",
-		"18111FAAAAF11181",
-		"1811FF2AA2FF1181",
-		"1811FF2222FF1181",
-		"18111FF11FF11181",
-		"1881111111111881",
-		".11888888888811.",
+		".99888888888899.",
+		"9887777777777881",
+		"98771FF11FF17781",
+		"98771FA11AF17781",
+		"981FF177771FF181",
+		"981FA11FF11AF181",
+		"987111FAAF111781",
+		"98771FAAAAF17781",
+		"9871FF2AA2FF1781",
+		"9871FF2222FF1781",
+		"98771FF11FF17781",
+		"9887777777777881",
+		".99888888888899.",
 	}
 	stampASCII(c, 8, 4, pawPlaque[:])
 	return c
@@ -1104,36 +1110,36 @@ func buildTunnel4x3() *bakeart.Canvas {
 func buildPillar4x4() *bakeart.Canvas {
 	c := bakeart.NewCanvas(32, 32)
 	rows := [32]string{
+		"44444444444444444444444444444441",
+		"4AA222222222222AA222222222222AA1",
+		"42233333333333322333333333333221",
+		"43344444444444433444444444444331",
 		"11111111111111111111111111111111",
-		"1AA222222222222AA222222222222AA1",
-		"12233333333333322333333333333221",
-		"13344444444444433444444444444331",
+		"98889755667188899888755667198881",
+		"98899756677188999988756677199881",
+		"98999766777189999998766777199981",
+		"98889755667188899888755667198881",
+		"9889975F67718899998875F677199881",
+		"98999756677189999998756677199981",
+		"98999766777189988998766777199981",
+		"98889755667188899888755667198881",
+		"98899756677188999988756677199881",
+		"98999766777189999998766777199981",
+		"11111756677111111111756677111111",
+		"98889755667188899888755667198881",
+		"98899756677188999988756677199881",
+		"98999766777189999998766777199981",
+		"98889755667188899888755667198881",
+		"9889975F67718899998875F677199881",
+		"98999756677189999998756677199981",
+		"98999766777189988998766777199981",
+		"98889755667188899888755667198881",
 		"11111111111111111111111111111111",
-		"18889155667188899888155667198881",
-		"18899156677188999988156677199881",
-		"18999166777189999998166777199981",
-		"18889155667188899888155667198881",
-		"1889915F67718899998815F677199881",
-		"18999156677189999998156677199981",
-		"18999166777189988998166777199981",
-		"18889155667188899888155667198881",
-		"18899156677188999988156677199881",
-		"18999166777189999998166777199981",
-		"11111156677111111111156677111111",
-		"18889155667188899888155667198881",
-		"18899156677188999988156677199881",
-		"18999166777189999998166777199981",
-		"18889155667188899888155667198881",
-		"1889915F67718899998815F677199881",
-		"18999156677189999998156677199981",
-		"18999166777189988998166777199981",
-		"18889155667188899888155667198881",
-		"11111111111111111111111111111111",
-		"18888888888888888888888888888881",
-		"18899999999966655666999999999881",
-		"18999999999977666677999999999981",
-		"1E8999999999777667779999999998E1",
-		"1EE89999999999999999999999998EE1",
+		"98888888888888888888888888888881",
+		"98899999999966655666999999999881",
+		"98999999999977666677999999999981",
+		"9E8999999999777667779999999998E1",
+		"9EE89999999999999999999999998EE1",
 		"18899999999999999999999999999881",
 		"11111111111111111111111111111111",
 	}
@@ -1146,20 +1152,20 @@ func buildPillar4x4() *bakeart.Canvas {
 func buildHazard2x2() *bakeart.Canvas {
 	c := bakeart.NewCanvas(16, 16)
 	rows := [16]string{
-		".......11.......",
-		"......1FA1......",
-		"..1...1AD1...1..",
-		".1F1..1AD1..1F1.",
-		".1A21.1DD1.12A1.",
-		".12D1.1D51.1D21.",
-		".12D11AD5111D21.",
-		"112D11AD5111D211",
-		"1A2D11DD6111D2A1",
-		"123D11D56111D321",
-		"123411D671114321",
-		"1344115671114431",
-		"1344116771114431",
-		"1444767776774441",
+		".......77.......",
+		"......7FA1......",
+		"..4...7AD1...4..",
+		".4F1..7AD1..4F1.",
+		".4A21.7DD1.42A1.",
+		".42D1.7D51.4D21.",
+		".42D17AD5141D21.",
+		"442D17AD5141D211",
+		"4A2D17DD6141D2A1",
+		"423D17D56141D321",
+		"423417D671414321",
+		"4344175671414431",
+		"4344176771414431",
+		"9444767776774441",
 		"1477777777777741",
 		"1111111111111111",
 	}
@@ -1254,15 +1260,21 @@ func verifyPanoramaWrap(pano *bakeart.Canvas, pal [16][3]uint8) error {
 	return nil
 }
 
+// isDarkSelOutPal3 reports whether v is a valid 1px dark selective-outline index in Biome4Pal3:
+// 1={0,0,1} deepest ink, 4={1,3,5} deep glacial blue, 7={2,1,4} deep amethyst, 9={2,2,4} dark basalt.
+func isDarkSelOutPal3(v uint8) bool {
+	return v == 1 || v == 4 || v == 7 || v == 9
+}
+
 // verifyPropOutlines checks that every non-transparent pixel 4-adjacent to transparent index 0
-// uses ink index 1 ({0,0,1}). For horizontally repeatable props (wrapHoriz=true), x wraps mod W.
+// uses a dark sel-out index (1, 4, 7, or 9). For horizontally repeatable props (wrapHoriz=true), x wraps mod W.
 func verifyPropOutlines(name string, c *bakeart.Canvas, wrapHoriz bool) error {
 	var leaks []string
 	dirs := [4][2]int{{0, -1}, {0, 1}, {-1, 0}, {1, 0}}
 	for y := 0; y < c.H; y++ {
 		for x := 0; x < c.W; x++ {
 			v := c.Get(x, y)
-			if v == 0 || v == 1 {
+			if v == 0 || isDarkSelOutPal3(v) {
 				continue
 			}
 			for _, d := range dirs {
@@ -1286,6 +1298,39 @@ func verifyPropOutlines(name string, c *bakeart.Canvas, wrapHoriz bool) error {
 	if len(leaks) > 0 {
 		return fmt.Errorf("prop %s has %d un-outlined pixels adjacent to transparent 0: %s",
 			name, len(leaks), strings.Join(leaks, ", "))
+	}
+	return nil
+}
+
+// verifyNonBlankTiles fails fast if any 8x8 tile in c is completely transparent.
+func verifyNonBlankTiles(name string, c *bakeart.Canvas) error {
+	for ty := 0; ty < c.H/8; ty++ {
+		for tx := 0; tx < c.W/8; tx++ {
+			nonZero := false
+			for py := 0; py < 8 && !nonZero; py++ {
+				for px := 0; px < 8; px++ {
+					if c.Get(tx*8+px, ty*8+py) != 0 {
+						nonZero = true
+						break
+					}
+				}
+			}
+			if !nonZero {
+				return fmt.Errorf("%s has blank 8x8 tile at (%d,%d)", name, tx, ty)
+			}
+		}
+	}
+	return nil
+}
+
+// verifyOpaqueRegion fails fast if any pixel in [0..c.W) x [y0..y1) is transparent (index 0).
+func verifyOpaqueRegion(name string, c *bakeart.Canvas, y0, y1 int) error {
+	for y := y0; y < y1; y++ {
+		for x := 0; x < c.W; x++ {
+			if c.Get(x, y) == 0 {
+				return fmt.Errorf("%s has unintended transparent hole at (%d,%d)", name, x, y)
+			}
+		}
 	}
 	return nil
 }
@@ -1362,30 +1407,70 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Automated hygiene report on individual foreground props & extra structures.
+	// Solid-region opacity & non-blank tile assertions (zero unintended holes or blank tiles).
+	if err := verifyOpaqueRegion("ground", ground, 0, ground.H); err != nil {
+		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		os.Exit(1)
+	}
+	if err := verifyOpaqueRegion("pillar", pillar, 0, pillar.H); err != nil {
+		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		os.Exit(1)
+	}
+	if err := verifyOpaqueRegion("tunnel-ceiling", tunnel, 0, 16); err != nil {
+		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		os.Exit(1)
+	}
+
+	// Automated hygiene & sel-out report on individual foreground props & extra structures.
 	auditItems := []struct {
-		name      string
-		c         *bakeart.Canvas
-		wrapHoriz bool
+		name       string
+		c          *bakeart.Canvas
+		wrapHoriz  bool
+		allowHoles bool // true only for intentionally open archways / balustrades (shrine, decorC)
+		seamMask   uint8
 	}{
-		{"bridge", bridge, true},
-		{"ledge", ledge, false},
-		{"decorA", decorA, false},
-		{"decorB", decorB, false},
-		{"decorC", decorC, true},
-		{"shrine", shrine, false},
-		{"tunnel", tunnel, false},
-		{"pillar", pillar, false},
-		{"hazard", hazard, false},
+		{"bridge", bridge, true, false, bakeart.SeamLeft | bakeart.SeamRight},
+		{"ledge", ledge, false, false, 0},
+		{"decorA", decorA, false, false, bakeart.SeamBottom},
+		{"decorB", decorB, false, false, bakeart.SeamBottom},
+		{"decorC", decorC, true, true, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamBottom},
+		{"shrine", shrine, false, true, bakeart.SeamBottom},
+		{"tunnel", tunnel, false, false, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamTop | bakeart.SeamBottom},
+		{"pillar", pillar, false, false, bakeart.SeamLeft | bakeart.SeamRight | bakeart.SeamTop | bakeart.SeamBottom},
+		{"hazard", hazard, false, false, bakeart.SeamBottom},
 	}
 	for _, it := range auditItems {
+		if err := verifyNonBlankTiles(it.name, it.c); err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+			os.Exit(1)
+		}
 		if err := verifyPropOutlines(it.name, it.c, it.wrapHoriz); err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
 			os.Exit(1)
 		}
 		a := it.c.AuditSprite()
-		fmt.Printf("audit %-8s: holes=%d strays=%d outlines=OK bounds=(%d,%d)-(%d,%d)\n",
-			it.name, a.InteriorHoleCount, a.StrayPixelCount, a.MinX, a.MinY, a.MaxX, a.MaxY)
+		if !it.allowHoles && a.InteriorHoleCount > 0 {
+			fmt.Fprintf(os.Stderr, "ERROR: prop %s has %d unintended interior transparency holes\n",
+				it.name, a.InteriorHoleCount)
+			os.Exit(1)
+		}
+		if a.StrayPixelCount > 0 {
+			fmt.Fprintf(os.Stderr, "ERROR: prop %s has %d stray pixels\n", it.name, a.StrayPixelCount)
+			os.Exit(1)
+		}
+		sel := bakeart.AuditSelOut(it.c, bakeart.SelOutOpts{
+			InkIdx:         1,
+			MaxBlackExtPct: 60,
+			AllowSeamMask:  it.seamMask,
+		})
+		if !sel.Pass {
+			fmt.Fprintf(os.Stderr, "ERROR: prop %s failed sel-out audit: %s\n",
+				it.name, strings.Join(sel.Reasons, "; "))
+			os.Exit(1)
+		}
+		fmt.Printf("audit %-8s: holes=%d strays=%d blackExt=%d%% doubles=%d selout=OK bounds=(%d,%d)-(%d,%d)\n",
+			it.name, a.InteriorHoleCount, a.StrayPixelCount, sel.BlackExteriorPct, sel.ExtBlackDoubleCount,
+			a.MinX, a.MinY, a.MaxX, a.MaxY)
 	}
 
 	// 6. Emit examples/chibitenshi/art_biome4.go.

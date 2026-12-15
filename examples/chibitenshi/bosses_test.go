@@ -33,51 +33,63 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	s.press(input.BtnStart)
 	s.waitSceneReady(modePlay, 120)
 
-	// STAGE 1: Sunlit Sky Meadow & Boss King Grumblepuff (5 HP, 2 phases).
-	s.placePlayer(int16(stage1Desc.arenaLockCol<<3)+16, 168, true)
+	// STAGE 1: Sunlit Sky Meadow & Boss King Grumblepuff (6 HP, 2 phases) with smooth bStateIntroPan.
+	s.placePlayer(int16(stage1Desc.arenaLockCol<<3)+16, bossFloorY(&stage1Desc)-8, true)
 	s.step(0)
-	if !tenshiGame.arenaLocked || !tenshiGame.bossActive || !tenshiGame.cutscene.active || tenshiGame.cutscene.cutID != cutS1PreBoss {
-		t.Fatalf("expected Stage 1 arena lock + cutS1PreBoss, got locked=%v bossActive=%v cut=%v/%d",
-			tenshiGame.arenaLocked, tenshiGame.bossActive, tenshiGame.cutscene.active, tenshiGame.cutscene.cutID)
+	if !tenshiGame.arenaLocked || !tenshiGame.bossActive || !tenshiGame.bossGateClosed || tenshiGame.boss.state != bStateIntroPan {
+		t.Fatalf("expected Stage 1 smooth boss intro pan (bStateIntroPan), got locked=%v bossActive=%v gate=%v state=%d",
+			tenshiGame.arenaLocked, tenshiGame.bossActive, tenshiGame.bossGateClosed, tenshiGame.boss.state)
+	}
+	for i := 0; i < 160 && !tenshiGame.cutscene.active; i++ {
+		s.step(0)
+	}
+	if !tenshiGame.cutscene.active || tenshiGame.cutscene.cutID != cutS1PreBoss {
+		t.Fatalf("expected Stage 1 cutS1PreBoss after intro pan, got active=%v cutID=%d timer=%d",
+			tenshiGame.cutscene.active, tenshiGame.cutscene.cutID, tenshiGame.bossIntroTimer)
 	}
 	s.skipBanter()
-	if !tenshiGame.boss.active || tenshiGame.boss.kind != bossKingGrumble || tenshiGame.boss.hp != 5 {
-		t.Fatalf("expected King Grumblepuff active with 5 HP, got active=%v kind=%d hp=%d",
+	if !tenshiGame.boss.active || tenshiGame.boss.kind != bossKingGrumble || tenshiGame.boss.hp != 6 {
+		t.Fatalf("expected King Grumblepuff active with 6 HP, got active=%v kind=%d hp=%d",
 			tenshiGame.boss.active, tenshiGame.boss.kind, tenshiGame.boss.hp)
 	}
-	s.placePlayer(tenshiGame.arenaSealX+64, 168, true)
+	s.placePlayer(tenshiGame.arenaSealX+64, bossFloorY(&stage1Desc)-8, true)
 	s.run(0, 14)
 	if !tenshiGame.hudBossMode {
 		t.Fatal("expected Boss HP bar HUD mode active for King Grumblepuff")
 	}
 	s.qaShot("04_stage1_boss_grumblepuff.png")
 
-	// Hit 1: Pure Cat Claw Scratch (1 dmg -> 4 HP).
+	// Hit 1: Pure Cat Claw Scratch (1 dmg -> 5 HP).
 	tenshiGame.boss.invuln = 0
 	tenshiGame.scratchBossHit = false
-	if !tenshiGame.hitBossWithClaw(tenshiGame.boss.x-24, tenshiGame.boss.x-20, tenshiGame.boss.y-30, tenshiGame.boss.x+20, tenshiGame.boss.y, 1) || tenshiGame.boss.hp != 4 {
-		t.Fatalf("expected Claw Scratch hit on Grumblepuff -> 4 HP, got hp=%d", tenshiGame.boss.hp)
+	if !tenshiGame.hitBossWithClaw(tenshiGame.boss.x-24, tenshiGame.boss.x-20, tenshiGame.boss.y-30, tenshiGame.boss.x+20, tenshiGame.boss.y, 1) || tenshiGame.boss.hp != 5 {
+		t.Fatalf("expected Claw Scratch hit on Grumblepuff -> 5 HP, got hp=%d", tenshiGame.boss.hp)
 	}
-	// Hit 2: Cat-Girl Halo Boomerang (1 dmg -> 3 HP).
+	// Hit 2: Cat-Girl Halo Boomerang (1 dmg -> 4 HP).
 	s.run(0, 52)
 	tenshiGame.boss.invuln = 0
 	tenshiGame.halo = haloState{active: true, phase: haloOut, x: tenshiGame.boss.x, y: tenshiGame.boss.y - 16, timer: 20}
 	tenshiGame.hitBossWithHalo()
 	tenshiGame.halo.active = false
-	if tenshiGame.boss.hp != 3 {
-		t.Fatalf("expected Halo Boomerang hit on Grumblepuff -> 3 HP, got hp=%d", tenshiGame.boss.hp)
+	if tenshiGame.boss.hp != 4 {
+		t.Fatalf("expected Halo Boomerang hit on Grumblepuff -> 4 HP, got hp=%d", tenshiGame.boss.hp)
 	}
-	// Hit 3: armed Paper Ball (1 dmg -> 2 HP, triggers Phase 2 transition).
+	// Hit 3: armed Paper Ball (1 dmg -> 3 HP, triggers Phase 2 transition).
 	s.run(0, 52)
 	tenshiGame.boss.invuln = 0
 	b := &tenshiGame.balls[0]
 	*b = paperBall{x: tenshiGame.boss.x - 8, y: tenshiGame.boss.y - 20, armed: true}
-	if !tenshiGame.hitBossWithBall(b) || tenshiGame.boss.hp != 2 || tenshiGame.boss.phase != 2 {
-		t.Fatalf("expected paper ball hit on Grumblepuff -> Phase 2 at 2 HP, got hp=%d phase=%d",
+	if !tenshiGame.hitBossWithBall(b) || tenshiGame.boss.hp != 3 || tenshiGame.boss.phase != 2 {
+		t.Fatalf("expected paper ball hit on Grumblepuff -> Phase 2 at 3 HP, got hp=%d phase=%d",
 			tenshiGame.boss.hp, tenshiGame.boss.phase)
 	}
-	// Hit 4: reflected Dream-Orb (2 dmg -> 0 HP Defeat).
+	// Hit 4 & 5: reflected Dream-Orbs (2 dmg -> 1 HP, then 2 dmg -> 0 HP Defeat).
 	s.run(0, 70)
+	tenshiGame.boss.invuln = 0
+	if !tenshiGame.damageBoss(2, false) || tenshiGame.boss.hp != 1 {
+		t.Fatalf("expected Grumblepuff at 1 HP, got hp=%d", tenshiGame.boss.hp)
+	}
+	s.run(0, 60)
 	tenshiGame.boss.invuln = 0
 	if !tenshiGame.damageBoss(2, false) || tenshiGame.boss.hp != 0 || tenshiGame.boss.state != bStateDefeat {
 		t.Fatalf("expected Grumblepuff defeat at 0 HP, got hp=%d state=%d", tenshiGame.boss.hp, tenshiGame.boss.state)
@@ -91,8 +103,11 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	}
 	s.collectChimeAndAdvance(cutS1Clear, 1)
 
-	// STAGE 2: Honeycomb Windmills (Updraft Lift + 3-Bell Climax via Halo).
-	s.placePlayer(268, 168, true)
+	// STAGE 2: Honeycomb Windmills (Solo Paprika, Updraft Lift + Stage 2 Boss Queen Honeybell).
+	if tenshiGame.shoyu.x >= 0 || tenshiGame.sophie.x >= 0 {
+		t.Fatalf("expected Stage 2 solo Paprika (no companions), got shoyu=%d sophie=%d", tenshiGame.shoyu.x, tenshiGame.sophie.x)
+	}
+	s.placePlayer(268, stage2Desc.spawnY, true)
 	s.run(0, 12)
 	s.qaShot("05_stage2_windmills.png")
 
@@ -114,36 +129,68 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 			startY, afterY, sawUpdraftFlutter)
 	}
 
-	s.placePlayer(int16(stage2Desc.arenaLockCol<<3)+16, 168, true)
+	s.placePlayer(int16(stage2Desc.arenaLockCol<<3)+16, bossFloorY(&stage2Desc)-8, true)
 	s.step(0)
-	if !tenshiGame.arenaLocked || stage2Desc.climaxBellsReq != 3 {
-		t.Fatalf("expected Stage 2 3-Bell Climax locked, got locked=%v req=%d",
-			tenshiGame.arenaLocked, stage2Desc.climaxBellsReq)
+	if !tenshiGame.arenaLocked || !tenshiGame.bossActive || tenshiGame.boss.kind != bossHoneybell || tenshiGame.boss.state != bStateIntroPan {
+		t.Fatalf("expected Stage 2 Queen Honeybell intro pan, got locked=%v active=%v kind=%d state=%d",
+			tenshiGame.arenaLocked, tenshiGame.bossActive, tenshiGame.boss.kind, tenshiGame.boss.state)
 	}
-	for idx, gi := range findClimaxBells(t, &stage2Desc) {
-		z := tenshiGame.gizmos[gi]
-		s.ringBellWithHalo(z.x, z.y)
-		if tenshiGame.climaxBellsRung != uint8(idx+1) {
-			t.Fatalf("expected Stage 2 climaxBellsRung=%d after bell %d, got %d",
-				idx+1, idx, tenshiGame.climaxBellsRung)
+	for i := 0; i < 160 && !tenshiGame.cutscene.active; i++ {
+		s.step(0)
+	}
+	if !tenshiGame.cutscene.active || tenshiGame.cutscene.cutID != cutS2PreBoss {
+		t.Fatalf("expected cutS2PreBoss banter for Queen Honeybell, got active=%v cutID=%d",
+			tenshiGame.cutscene.active, tenshiGame.cutscene.cutID)
+	}
+	s.skipBanter()
+	if !tenshiGame.boss.active || tenshiGame.boss.kind != bossHoneybell || tenshiGame.boss.hp != 7 {
+		t.Fatalf("expected Queen Honeybell active with 7 HP, got active=%v kind=%d hp=%d",
+			tenshiGame.boss.active, tenshiGame.boss.kind, tenshiGame.boss.hp)
+	}
+	for _, wantHP := range []uint8{5, 3, 1, 0} {
+		s.run(0, 68)
+		tenshiGame.boss.invuln = 0
+		tenshiGame.boss.shieldUp = false
+		if tenshiGame.boss.state == bStateTransition {
+			s.run(0, 56)
+			tenshiGame.boss.invuln = 0
+			tenshiGame.boss.shieldUp = false
+		}
+		if !tenshiGame.damageBoss(2, false) || tenshiGame.boss.hp != wantHP {
+			t.Fatalf("expected Queen Honeybell HP=%d, got hp=%d state=%d",
+				wantHP, tenshiGame.boss.hp, tenshiGame.boss.state)
 		}
 	}
-	if !tenshiGame.chimeSpawned {
-		t.Fatal("expected Stage 2 Amber Star Chime to spawn after ringing 3 climax bells")
+	for i := 0; i < 120 && !tenshiGame.chimeSpawned; i++ {
+		s.step(0)
+	}
+	if !tenshiGame.boss.defeated || !tenshiGame.chimeSpawned {
+		t.Fatalf("expected Queen Honeybell defeated and Amber Star Chime spawned, got defeated=%v chime=%v",
+			tenshiGame.boss.defeated, tenshiGame.chimeSpawned)
 	}
 	s.collectChimeAndAdvance(cutS2Clear, 2)
 
-	// STAGE 3: Lantern Cloud Harbor (Ferries, Shell-Snorer Flip, Captain Ticktock).
+	// STAGE 3: Lantern Cloud Harbor (Sophie beat, Ferries, Shell-Snorer Flip, Captain Ticktock).
 	tenshiGame.setForm(formCatGirl)
 	tenshiGame.halo = haloState{}
 	tenshiGame.facingLeft = false
-	s.placePlayer(176, 160, true)
+	shellIdx := -1
+	for i := uint8(0); i < tenshiGame.enemyCount; i++ {
+		if tenshiGame.enemies[i].kind == enemyShellSnorer {
+			shellIdx = int(i)
+			break
+		}
+	}
+	if shellIdx < 0 {
+		t.Fatal("expected Stage 3 to contain a Shell-Snorer")
+	}
+	s.placePlayer(tenshiGame.enemies[shellIdx].x-48, tenshiGame.enemies[shellIdx].y-8, true)
 	s.press(input.BtnB)
-	for i := 0; i < 20 && tenshiGame.enemies[0].state != eStateFlipped; i++ {
+	for i := 0; i < 24 && tenshiGame.enemies[shellIdx].state != eStateFlipped; i++ {
 		s.step(0)
 	}
-	if tenshiGame.enemies[0].state != eStateFlipped {
-		t.Fatalf("expected Halo Boomerang to flip Stage 3 Shell-Snorer, got state=%d", tenshiGame.enemies[0].state)
+	if tenshiGame.enemies[shellIdx].state != eStateFlipped {
+		t.Fatalf("expected Halo Boomerang to flip Stage 3 Shell-Snorer, got state=%d", tenshiGame.enemies[shellIdx].state)
 	}
 
 	ferry := &tenshiGame.gizmos[findGizmoIdx(t, gizmoMovingPlat)]
@@ -157,8 +204,11 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	}
 	s.qaShot("06_stage3_harbor.png")
 
-	s.placePlayer(int16(stage3Desc.arenaLockCol<<3)+16, 168, true)
+	s.placePlayer(int16(stage3Desc.arenaLockCol<<3)+16, bossFloorY(&stage3Desc)-8, true)
 	s.step(0)
+	for i := 0; i < 160 && !tenshiGame.cutscene.active; i++ {
+		s.step(0)
+	}
 	if !tenshiGame.arenaLocked || !tenshiGame.cutscene.active || tenshiGame.cutscene.cutID != cutS3PreBoss {
 		t.Fatalf("expected cutS3PreBoss banter, got locked=%v active=%v cutID=%d",
 			tenshiGame.arenaLocked, tenshiGame.cutscene.active, tenshiGame.cutscene.cutID)
@@ -168,7 +218,7 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 		t.Fatalf("expected Captain Ticktock active with 7 HP, got active=%v kind=%d hp=%d",
 			tenshiGame.boss.active, tenshiGame.boss.kind, tenshiGame.boss.hp)
 	}
-	s.placePlayer(tenshiGame.arenaSealX+64, 168, true)
+	s.placePlayer(tenshiGame.arenaSealX+64, bossFloorY(&stage3Desc)-8, true)
 	s.run(0, 14)
 	if !tenshiGame.hudBossMode {
 		t.Fatal("expected Boss HP bar HUD mode active for Captain Ticktock")
@@ -219,7 +269,7 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	}
 	s.qaShot("08_stage4_caverns.png")
 
-	s.placePlayer(int16(stage4Desc.arenaLockCol<<3)+16, 168, true)
+	s.placePlayer(int16(stage4Desc.arenaLockCol<<3)+16, bossFloorY(&stage4Desc)-8, true)
 	s.step(0)
 	if !tenshiGame.arenaLocked || stage4Desc.climaxBellsReq != 2 {
 		t.Fatalf("expected Stage 4 2-Bell Climax locked, got locked=%v req=%d",
@@ -237,12 +287,18 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	}
 	s.collectChimeAndAdvance(cutS4Clear, 4)
 
-	// STAGE 5: Starlit Clocktower & Count Nemu 3-Phase Boss -> Ending -> Credits -> Secret 100%.
+	// STAGE 5: Starlit Clocktower (Trio reunion) & Count Nemu 3-Phase Boss -> Ending -> Credits -> Secret 100% -> Awareness.
+	if tenshiGame.shoyu.x < 0 || tenshiGame.sophie.x < 0 {
+		t.Fatalf("expected Stage 5 full trio reunion, got shoyu=%d sophie=%d", tenshiGame.shoyu.x, tenshiGame.sophie.x)
+	}
 	s.run(input.BtnRight, 22)
 	s.qaShot("09_stage5_clocktower.png")
 
-	s.placePlayer(int16(stage5Desc.arenaLockCol<<3)+16, 168, true)
+	s.placePlayer(int16(stage5Desc.arenaLockCol<<3)+16, bossFloorY(&stage5Desc)-8, true)
 	s.step(0)
+	for i := 0; i < 160 && !tenshiGame.cutscene.active; i++ {
+		s.step(0)
+	}
 	if !tenshiGame.arenaLocked || !tenshiGame.cutscene.active || tenshiGame.cutscene.cutID != cutS5PreBoss {
 		t.Fatalf("expected cutS5PreBoss banter, got locked=%v active=%v cutID=%d",
 			tenshiGame.arenaLocked, tenshiGame.cutscene.active, tenshiGame.cutscene.cutID)
@@ -252,7 +308,7 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 		t.Fatalf("expected Count Nemu Phase 1 with 10 HP, got active=%v kind=%d hp=%d phase=%d",
 			tenshiGame.boss.active, tenshiGame.boss.kind, tenshiGame.boss.hp, tenshiGame.boss.phase)
 	}
-	s.placePlayer(tenshiGame.arenaSealX+64, 168, true)
+	s.placePlayer(tenshiGame.arenaSealX+64, bossFloorY(&stage5Desc)-8, true)
 	s.run(0, 14)
 	if !tenshiGame.hudBossMode {
 		t.Fatal("expected Boss HP bar HUD mode active for Count Nemu")
@@ -290,7 +346,7 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 		t.Fatalf("expected Phase 3 banter resume to grant player safety invuln, got %d", tenshiGame.invulnTimer)
 	}
 
-	s.placePlayer(tenshiGame.arenaSealX+156, 140, false)
+	s.placePlayer(tenshiGame.arenaSealX+156, bossFloorY(&stage5Desc)-36, false)
 	if !tenshiGame.isPlayerInUpdraft() {
 		t.Fatal("expected Count Nemu Phase 3 Observatory center updraft to be active")
 	}
@@ -366,14 +422,25 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 		t.Fatalf("expected cutSecret100 after 100%% credits, got cutID=%d", tenshiGame.cutscene.cutID)
 	}
 	s.run(0, 6) // renders drawCrown100 & secret card cleanly
+	// Advance from cutSecret100 -> modeAwareness (Paprika Dedication & Feline Low-Grade Lymphoma Awareness).
+	s.press(input.BtnStart)
+	s.waitSceneReady(modeAwareness, 120)
+	s.run(0, 34)
+	s.press(input.BtnA) // page 0 -> page 1
+	s.run(0, 34)
+	if n := s.nonBlack(); n < 15000 {
+		t.Fatalf("awareness tribute page looks blank: %d lit pixels", n)
+	}
+	s.press(input.BtnA) // page 1 -> Title
+	s.waitSceneReady(modeTitle, 120)
 }
 
 // TestBossCombatRegressions verifies every P0/P1 boss and climax arena fix.
 func TestBossCombatRegressions(t *testing.T) {
-	t.Run("Stage2PreLockBellSoftlockRegression", func(t *testing.T) {
+	t.Run("Stage4PreLockBellSoftlockRegression", func(t *testing.T) {
 		s := newShowcase(t)
-		s.startStageDirect(1) // Stage 2: 3-Bell Climax
-		bells := findClimaxBells(t, &stage2Desc)
+		s.startStageDirect(3) // Stage 4: 2-Bell Climax
+		bells := findClimaxBells(t, &stage4Desc)
 		// Ring Bell #1 BEFORE crossing arenaLockCol!
 		b0 := tenshiGame.gizmos[bells[0]]
 		s.ringBellWithHalo(b0.x, b0.y)
@@ -381,27 +448,30 @@ func TestBossCombatRegressions(t *testing.T) {
 			t.Fatal("expected Bell #1 to trigger before arena lock")
 		}
 		// Now cross arenaLockCol -> triggerArenaLock must sync climaxBellsRung=1!
-		s.placePlayer(int16(stage2Desc.arenaLockCol<<3)+16, 168, true)
+		s.placePlayer(int16(stage4Desc.arenaLockCol<<3)+16, bossFloorY(&stage4Desc)-8, true)
 		s.step(0)
 		if !tenshiGame.arenaLocked || tenshiGame.climaxBellsRung != 1 {
 			t.Fatalf("expected arena lock to sync pre-rung climax bell (climaxBellsRung=1), got locked=%v rung=%d",
 				tenshiGame.arenaLocked, tenshiGame.climaxBellsRung)
 		}
-		// Ring the remaining 2 bells -> Star Chime MUST spawn (zero softlock!).
+		// Ring the remaining bell -> Star Chime MUST spawn (zero softlock!).
 		for _, gi := range bells[1:] {
 			z := tenshiGame.gizmos[gi]
 			s.ringBellWithHalo(z.x, z.y)
 		}
 		if !tenshiGame.chimeSpawned {
-			t.Fatal("expected Stage 2 Star Chime to spawn after ringing remaining 2 bells")
+			t.Fatal("expected Stage 4 Star Chime to spawn after ringing remaining climax bell")
 		}
 	})
 
 	t.Run("TicktockShieldDirectionHaloBounceAndBeamScanlineLimit", func(t *testing.T) {
 		s := newShowcase(t)
 		s.startStageDirect(2) // Stage 3 Captain Ticktock
-		s.placePlayer(int16(stage3Desc.arenaLockCol<<3)+16, 168, true)
+		s.placePlayer(int16(stage3Desc.arenaLockCol<<3)+16, bossFloorY(&stage3Desc)-8, true)
 		s.step(0)
+		for i := 0; i < 160 && !tenshiGame.cutscene.active; i++ {
+			s.step(0)
+		}
 		s.skipBanter()
 
 		// 1. Rear Claw Scratch bypasses frontal shield; frontal Claw Scratch is blocked.
@@ -448,27 +518,30 @@ func TestBossCombatRegressions(t *testing.T) {
 
 	t.Run("ReflectedOrbBossComboSeraphHitAndDispenserClear", func(t *testing.T) {
 		s := newShowcase(t)
-		s.startStageDirect(0) // Stage 1 King Grumblepuff
-		s.placePlayer(int16(stage1Desc.arenaLockCol<<3)+16, 168, true)
+		s.startStageDirect(0) // Stage 1 King Grumblepuff (6 HP)
+		s.placePlayer(int16(stage1Desc.arenaLockCol<<3)+16, bossFloorY(&stage1Desc)-8, true)
 		s.step(0)
+		for i := 0; i < 160 && !tenshiGame.cutscene.active; i++ {
+			s.step(0)
+		}
 		s.skipBanter()
 
-		// Spawn a reflected Dream-Orb heading directly into King Grumblepuff (5 -> 3 HP).
+		// Spawn a reflected Dream-Orb heading directly into King Grumblepuff (6 -> 4 HP).
 		tenshiGame.boss.invuln = 0
 		p := tenshiGame.spawnProjectile(projDreamOrb, tenshiGame.boss.x-24, tenshiGame.boss.y-18, 10, 0, true)
 		p.reflected = true
 		s.run(0, 6)
-		if tenshiGame.boss.hp != 3 {
-			t.Fatalf("expected reflected Dream-Orb to hit boss via bossHitBox (5->3 HP), got hp=%d", tenshiGame.boss.hp)
+		if tenshiGame.boss.hp != 4 {
+			t.Fatalf("expected reflected Dream-Orb to hit boss via bossHitBox (6->4 HP), got hp=%d", tenshiGame.boss.hp)
 		}
 
-		// Seraph Crescent hits boss cleanly for 2 DMG (3 -> 1 HP).
+		// Seraph Crescent hits boss cleanly for 2 DMG (4 -> 2 HP).
 		s.run(0, 52)
 		tenshiGame.boss.invuln = 0
 		tenshiGame.seraph = seraphWave{active: true, x: tenshiGame.boss.x, y: tenshiGame.boss.y - 18, vx: 14, life: 20}
 		tenshiGame.hitBossWithSeraph()
-		if tenshiGame.boss.hp != 1 || !tenshiGame.seraph.bossHit {
-			t.Fatalf("expected Seraph Crescent to deal 2 DMG to boss (3->1 HP), got hp=%d bossHit=%v",
+		if tenshiGame.boss.hp != 2 || !tenshiGame.seraph.bossHit {
+			t.Fatalf("expected Seraph Crescent to deal 2 DMG to boss (4->2 HP), got hp=%d bossHit=%v",
 				tenshiGame.boss.hp, tenshiGame.seraph.bossHit)
 		}
 

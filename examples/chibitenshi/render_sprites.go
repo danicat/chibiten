@@ -24,6 +24,7 @@ const (
 	sprSize1x4 uint8 = 0x03
 	sprSize2x1 uint8 = 0x04
 	sprSize2x2 uint8 = 0x05
+	sprSize2x4 uint8 = 0x07
 	sprSize3x2 uint8 = 0x09
 	sprSize3x3 uint8 = 0x0A
 	sprSize3x4 uint8 = 0x0B
@@ -31,6 +32,8 @@ const (
 	sprSize4x3 uint8 = 0x0E
 	sprSize4x4 uint8 = 0x0F
 
+	sprAttrPal2     uint16 = 0x4000 // Pal 2, prio = false (world sprites pass behind frontal Plane A props)
+	sprAttrPal3     uint16 = 0x6000 // Pal 3, prio = false
 	sprAttrPal2Prio uint16 = 0xC000
 	sprAttrPal3Prio uint16 = 0xE000
 	sprAttrHFlip    uint16 = 0x0800
@@ -63,12 +66,12 @@ func drawPlayTransformFX(scr *chibiten.Screen, cx, cy int16, t uint8) {
 	if t >= 24 {
 		return
 	}
-	burstAttr := tileTransformSparkle0 | sprAttrPal2Prio
-	spAttr := tileSparkle0 | sprAttrPal2Prio
+	burstAttr := tileTransformSparkle0 | sprAttrPal2
+	spAttr := tileSparkle0 | sprAttrPal2
 	alt := (t & 2) != 0
 	if alt {
-		burstAttr = tileTransformSparkle1 | sprAttrPal2Prio
-		spAttr = tileSparkle1 | sprAttrPal2Prio
+		burstAttr = tileTransformSparkle1 | sprAttrPal2
+		spAttr = tileSparkle1 | sprAttrPal2
 	}
 	x0 := cx - 4
 	y0 := cy - 4
@@ -129,10 +132,14 @@ func particleAttr(kind, life uint8) uint16 {
 func (g *chibiTenshiGame) drawOneCompanion(
 	scr *chibiten.Screen, c *companion, npcID uint8,
 	slot uint16, bank string, lastKey *uint8,
-	camX, shakeY int16, frame uint16, allowDMA, clipDialog bool,
+	camX, camY, shakeY int16, frame uint16, allowDMA, clipDialog bool,
 ) {
 	sx := c.x - camX
 	if uint16(sx+32) >= uint16(chibiten.ScreenWidth+64) {
+		return
+	}
+	cy := c.y - camY + shakeY
+	if uint16(cy+16) >= uint16(chibiten.ScreenHeight+64) {
 		return
 	}
 	bossLocked := g.arenaLocked && g.bossActive
@@ -152,7 +159,6 @@ func (g *chibiTenshiGame) drawOneCompanion(
 			scr.QueueTileDMA(slot, bank, compDMAOff[frameIdx], 20)
 		}
 	}
-	cy := c.y + shakeY
 	if c.cheerTick > 0 {
 		cy -= 3
 	}
@@ -172,29 +178,28 @@ func (g *chibiTenshiGame) drawOneCompanion(
 	}
 	dx := sx - companionW/2
 	dy := cy - companionH + 1
-	prio := !clipDialog || dy+companionH <= dialogClipY
-	drawCompanionSAT(scr, slot, dx, dy, c.left, prio)
+	drawCompanionSAT(scr, slot, dx, dy, c.left, false)
 }
 
 // drawCompanions renders stationary friendly NPCs Shoyu and Sophie in one call with
 // boss-sideline zero-DMA locking, cheer hops, and bobbing interaction prompt cues.
-// Pre-culls off-screen companions to avoid 11-argument 68000 stack frames on non-NPC frames.
-func (g *chibiTenshiGame) drawCompanions(scr *chibiten.Screen, camX, shakeY int16, frame uint16, allowDMA bool) {
-	if uint16(g.shoyu.x-camX+32) < uint16(chibiten.ScreenWidth+64) {
-		g.drawOneCompanion(scr, &g.shoyu, 1, tileSlotShoyu, shoyuFrameData, &lastShoyuKey, camX, shakeY, frame, allowDMA, false)
+// Pre-culls absent (x < 0) and off-screen companions to avoid 68000 stack frames on non-NPC frames.
+func (g *chibiTenshiGame) drawCompanions(scr *chibiten.Screen, camX, camY, shakeY int16, frame uint16, allowDMA bool) {
+	if g.shoyu.x >= 0 && uint16(g.shoyu.x-camX+32) < uint16(chibiten.ScreenWidth+64) && uint16(g.shoyu.y-camY+shakeY+16) < uint16(chibiten.ScreenHeight+64) {
+		g.drawOneCompanion(scr, &g.shoyu, 1, tileSlotShoyu, shoyuFrameData, &lastShoyuKey, camX, camY, shakeY, frame, allowDMA, false)
 	}
-	if uint16(g.sophie.x-camX+32) < uint16(chibiten.ScreenWidth+64) {
-		g.drawOneCompanion(scr, &g.sophie, 2, tileSlotSophie, sophieFrameData, &lastSophieKey, camX, shakeY, frame, allowDMA, false)
+	if g.sophie.x >= 0 && uint16(g.sophie.x-camX+32) < uint16(chibiten.ScreenWidth+64) && uint16(g.sophie.y-camY+shakeY+16) < uint16(chibiten.ScreenHeight+64) {
+		g.drawOneCompanion(scr, &g.sophie, 2, tileSlotSophie, sophieFrameData, &lastSophieKey, camX, camY, shakeY, frame, allowDMA, false)
 	}
 }
 
-// drawPlayParticles renders active gameplay particles with cached camX/shakeY and unsigned bounds checks.
-func (g *chibiTenshiGame) drawPlayParticles(scr *chibiten.Screen, camX, shakeY int16) {
+// drawPlayParticles renders active gameplay particles with cached camX/camY/shakeY and unsigned bounds checks.
+func (g *chibiTenshiGame) drawPlayParticles(scr *chibiten.Screen, camX, camY, shakeY int16) {
 	n := min(g.partCount, maxParticles)
 	for i := uint8(0); i < n; i++ {
 		p := &g.particles[i]
 		sx := p.x - camX
-		sy := p.y + shakeY
+		sy := p.y - camY + shakeY
 		if uint16(sx+8) >= uint16(chibiten.ScreenWidth+8) || uint16(sy+8) >= uint16(chibiten.ScreenHeight+8) {
 			continue
 		}
@@ -202,25 +207,25 @@ func (g *chibiTenshiGame) drawPlayParticles(scr *chibiten.Screen, camX, shakeY i
 		switch p.kind {
 		case partFeather:
 			if (p.life & 8) != 0 {
-				attr = tileFeather1 | sprAttrPal2Prio
+				attr = tileFeather1 | sprAttrPal2
 			} else {
-				attr = tileFeather0 | sprAttrPal2Prio
+				attr = tileFeather0 | sprAttrPal2
 			}
 		case partHeart:
-			attr = tileHeart | sprAttrPal2Prio
+			attr = tileHeart | sprAttrPal2
 		case partStunStar:
 			if (p.life & 2) != 0 {
-				attr = tileSparkle1 | sprAttrPal2Prio
+				attr = tileSparkle1 | sprAttrPal2
 			} else {
-				attr = tileSparkle0 | sprAttrPal2Prio
+				attr = tileSparkle0 | sprAttrPal2
 			}
 		case partZzz:
-			attr = (tileFontBase + uint16('Z'-32)) | sprAttrPal3Prio
+			attr = (tileFontBase + uint16('Z'-32)) | sprAttrPal3
 		default:
 			if (p.life & 4) != 0 {
-				attr = tileSparkle1 | sprAttrPal2Prio
+				attr = tileSparkle1 | sprAttrPal2
 			} else {
-				attr = tileSparkle0 | sprAttrPal2Prio
+				attr = tileSparkle0 | sprAttrPal2
 			}
 		}
 		scr.AddSpriteRaw(sx, sy, sprSize1x1, attr)
@@ -237,7 +242,7 @@ func (g *chibiTenshiGame) drawParticles(scr *chibiten.Screen) {
 	if g.boss.shakeTimer > 0 && (g.frame&1) != 0 {
 		shakeY = 2
 	}
-	g.drawPlayParticles(scr, g.camX, shakeY)
+	g.drawPlayParticles(scr, g.camX, g.camY, shakeY)
 }
 
 // drawPlaySprites renders all gameplay sprites and VFX for modePlay while respecting
@@ -251,6 +256,7 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 	}
 
 	camX := g.camX
+	camY := g.camY
 	frame := g.frame
 	shakeY := int16(0)
 	if g.boss.shakeTimer > 0 && (frame&1) != 0 {
@@ -258,7 +264,7 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 	}
 
 	px := int16(paprikaBody.X>>physics.SubShift9) - camX
-	footY := int16(paprikaBody.Y>>physics.SubShift9) + 9 + shakeY
+	footY := int16(paprikaBody.Y>>physics.SubShift9) + 9 - camY + shakeY
 
 	// 1. Transform burst, Claw Slash, Halo Boomerang, Seraph Crescent, and Particles.
 	if g.transformTimer > 0 {
@@ -271,7 +277,7 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 		} else if g.scratchTimer <= 14 {
 			clawOff = 6
 		}
-		attr := (tileClawSlash0 + clawOff) | sprAttrPal2Prio
+		attr := (tileClawSlash0 + clawOff) | sprAttrPal2
 		sx := px + 14
 		tipX := sx + 20
 		if g.facingLeft {
@@ -281,23 +287,23 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 		}
 		scr.AddSpriteRaw(sx, footY-26, sprSize3x2, attr)
 		if (g.save.upgrades&upgStarClaws) != 0 || g.lungeTimer > 0 {
-			spAttr := tileSparkle0 | sprAttrPal2Prio
+			spAttr := tileSparkle0 | sprAttrPal2
 			if (frame & 2) != 0 {
-				spAttr = tileSparkle1 | sprAttrPal2Prio
+				spAttr = tileSparkle1 | sprAttrPal2
 			}
 			scr.AddSpriteRaw(tipX, footY-22, sprSize1x1, spAttr)
 		}
 	}
 	if g.halo.active {
 		hx := g.halo.x - camX - 8
-		hy := g.halo.y + shakeY - 8
-		if uint16(hx+16) < uint16(chibiten.ScreenWidth+16) {
-			hAttr := (tileHaloSpin0 + haloSpinOff[(frame>>1)&3]) | sprAttrPal2Prio
+		hy := g.halo.y - camY + shakeY - 8
+		if uint16(hx+16) < uint16(chibiten.ScreenWidth+16) && uint16(hy+16) < uint16(chibiten.ScreenHeight+16) {
+			hAttr := (tileHaloSpin0 + haloSpinOff[(frame>>1)&3]) | sprAttrPal2
 			scr.AddSpriteRaw(hx, hy, sprSize2x2, hAttr)
 			if g.halo.twinSpin && g.halo.phase == haloHover {
-				spAttr := tileSparkle0 | sprAttrPal2Prio
+				spAttr := tileSparkle0 | sprAttrPal2
 				if (frame & 2) != 0 {
-					spAttr = tileSparkle1 | sprAttrPal2Prio
+					spAttr = tileSparkle1 | sprAttrPal2
 				}
 				scr.AddSpriteRaw(hx+4, hy-6, sprSize1x1, spAttr)
 			}
@@ -305,13 +311,13 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 	}
 	if g.seraph.active {
 		sx := g.seraph.x - camX - 8
-		sy := g.seraph.y + shakeY - 8
-		if uint16(sx+16) < uint16(chibiten.ScreenWidth+16) {
+		sy := g.seraph.y - camY + shakeY - 8
+		if uint16(sx+16) < uint16(chibiten.ScreenWidth+16) && uint16(sy+16) < uint16(chibiten.ScreenHeight+16) {
 			sOff := uint16(0)
 			if (frame & 4) != 0 {
 				sOff = 4
 			}
-			sAttr := (tileSeraphWave0 + sOff) | sprAttrPal2Prio
+			sAttr := (tileSeraphWave0 + sOff) | sprAttrPal2
 			if g.seraph.facingLeft {
 				sAttr |= sprAttrHFlip
 			}
@@ -319,7 +325,7 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 		}
 	}
 	if g.hasParticles && g.partCount > 0 {
-		g.drawPlayParticles(scr, camX, shakeY)
+		g.drawPlayParticles(scr, camX, camY, shakeY)
 	}
 
 	// 2. Paprika (DMA-staggered to even frames during boss fights and off column-stream frames).
@@ -418,12 +424,12 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 		if allowPaprikaDMA {
 			queuePaprikaDMA(scr, g.form, g.paprikaDrawAct, g.paprikaDrawIdx, g.carriedBall >= 0)
 		}
-		emitPaprikaSAT(scr, px, drawFootY, g.facingLeft, true)
+		emitPaprikaSAT(scr, px, drawFootY, g.facingLeft, false)
 	}
 
 	// 3. Companions (Shoyu & Sophie); defer DMA off odd boss-DMA frames to avoid VBlank spikes.
 	allowCompDMA := !streamed && (!g.bossActive || (frame&1) == 0)
-	g.drawCompanions(scr, camX, shakeY, frame, allowCompDMA)
+	g.drawCompanions(scr, camX, camY, shakeY, frame, allowCompDMA)
 
 	// 4. Active Boss & Boss FX (Boss DMA strictly staggered to odd frames).
 	if g.dispenserTelegraph > 0 || g.boss.active || (g.arenaLocked && g.boss.kind != bossNone && !g.boss.defeated) {
@@ -432,7 +438,7 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 
 	// 5. Active Enemies.
 	if !(g.arenaLocked && g.bossActive) {
-		g.drawEnemies(scr, camX, shakeY, frame, streamed)
+		g.drawEnemies(scr, camX, camY, shakeY, frame, streamed)
 	}
 
 	// 6. Active Projectiles.
@@ -449,16 +455,16 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 	// 8. Star Chime Reward Pickup.
 	if g.chimeSpawned && !g.chimeCollected {
 		cx := g.chimeX - camX
-		cy := g.chimeY + bobTable[(frame>>2)&7] + shakeY
-		if cx >= -24 && cx < chibiten.ScreenWidth+24 {
-			scr.AddSpriteRaw(cx-8, cy-8, sprSize2x2, tileStarChime|sprAttrPal2Prio)
+		cy := g.chimeY - camY + bobTable[(frame>>2)&7] + shakeY
+		if cx >= -24 && cx < chibiten.ScreenWidth+24 && cy >= -24 && cy < chibiten.ScreenHeight+24 {
+			scr.AddSpriteRaw(cx-8, cy-8, sprSize2x2, tileStarChime|sprAttrPal2)
 			ang := (frame >> 2) & 15
 			angCos := (ang + 4) & 15
 			ox := sine16[angCos]
 			oy := sine16[ang] >> 1
-			spAttr := tileSparkle0 | sprAttrPal2Prio
+			spAttr := tileSparkle0 | sprAttrPal2
 			if (frame & 4) != 0 {
-				spAttr = tileSparkle1 | sprAttrPal2Prio
+				spAttr = tileSparkle1 | sprAttrPal2
 			}
 			scr.AddSpriteRaw(cx+ox-4, cy+oy-4, sprSize1x1, spAttr)
 			scr.AddSpriteRaw(cx-ox-4, cy-oy-4, sprSize1x1, spAttr|sprAttrHFlip)
@@ -467,15 +473,16 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 
 	// 9. Star Treats, Food Bowls, and Paper Balls.
 	if !(g.arenaLocked && g.bossActive) {
-		if (!streamed && (g.visTreatDirty || camX < g.visTreatCamX-80 || camX > g.visTreatCamX+80)) || camX < g.visTreatCamX-120 || camX > g.visTreatCamX+120 {
+		if (!streamed && (g.visTreatDirty || camX < g.visTreatCamX-84 || camX > g.visTreatCamX+84)) || camX < g.visTreatCamX-120 || camX > g.visTreatCamX+120 {
 			g.rebuildVisTreats()
 		}
 		if g.visTreatOverflow || g.visTreatCount > 0 {
 			bob := bobTable[(frame>>3)&7]
-			starBob := bob + shakeY
-			starAttr := tileStarTreat0 | sprAttrPal2Prio
+			starBob := bob - camY + shakeY
+			foodBob := (bob >> 1) - camY + shakeY
+			starAttr := tileStarTreat0 | sprAttrPal2
 			if (frame & 16) != 0 {
-				starAttr = tileStarTreat1 | sprAttrPal2Prio
+				starAttr = tileStarTreat1 | sprAttrPal2
 			}
 			if !g.visTreatOverflow {
 				cnt := g.visTreatCount
@@ -489,21 +496,29 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 						continue
 					}
 					if t.isFood {
-						foodAttr := tileFoodBowl0 | sprAttrPal2Prio
-						if (frame & 16) != 0 {
-							foodAttr = tileFoodBowl1 | sprAttrPal2Prio
+						sy := t.y + foodBob
+						if uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
+							continue
 						}
-						scr.AddSpriteRaw(sx, t.y+(bob>>1)+shakeY, sprSize2x2, foodAttr)
+						foodAttr := tileFoodBowl0 | sprAttrPal2
+						if (frame & 16) != 0 {
+							foodAttr = tileFoodBowl1 | sprAttrPal2
+						}
+						scr.AddSpriteRaw(sx, sy, sprSize2x2, foodAttr)
 					} else {
-						scr.AddSpriteRaw(sx, t.y+starBob, sprSize2x2, starAttr)
+						sy := t.y + starBob
+						if uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
+							continue
+						}
+						scr.AddSpriteRaw(sx, sy, sprSize2x2, starAttr)
 					}
 				}
 			} else {
-				foodAttr := tileFoodBowl0 | sprAttrPal2Prio
+				foodAttr := tileFoodBowl0 | sprAttrPal2
 				if (frame & 16) != 0 {
-					foodAttr = tileFoodBowl1 | sprAttrPal2Prio
+					foodAttr = tileFoodBowl1 | sprAttrPal2
 				}
-				g.drawTreatsOverflow(scr, camX, starBob, (bob>>1)+shakeY, starAttr, foodAttr)
+				g.drawTreatsOverflow(scr, camX, starBob, foodBob, starAttr, foodAttr)
 			}
 		}
 	}
@@ -514,13 +529,14 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 			ballMinSX = sealSX
 		}
 	}
-	if (!streamed && (g.visBallDirty || camX < g.visBallCamX-88 || camX > g.visBallCamX+88)) || camX < g.visBallCamX-120 || camX > g.visBallCamX+120 {
+	if (!streamed && (g.visBallDirty || camX < g.visBallCamX-96 || camX > g.visBallCamX+96)) || camX < g.visBallCamX-120 || camX > g.visBallCamX+120 {
 		g.rebuildVisBalls()
 	}
 	if g.visBallOverflow || g.visBallCount > 0 {
-		ballAttr := tilePaperBall0 | sprAttrPal2Prio
+		ballYOff := shakeY - camY
+		ballAttr := tilePaperBall0 | sprAttrPal2
 		if (frame & 4) != 0 {
-			ballAttr = tilePaperBall1 | sprAttrPal2Prio
+			ballAttr = tilePaperBall1 | sprAttrPal2
 		}
 		if !g.visBallOverflow {
 			cnt := g.visBallCount
@@ -533,10 +549,14 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 				if sx < ballMinSX || sx >= chibiten.ScreenWidth {
 					continue
 				}
-				scr.AddSpriteRaw(sx, b.y+shakeY, sprSize2x2, ballAttr)
+				sy := b.y + ballYOff
+				if uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
+					continue
+				}
+				scr.AddSpriteRaw(sx, sy, sprSize2x2, ballAttr)
 			}
 		} else {
-			g.drawBallsOverflow(scr, camX, ballMinSX, shakeY, ballAttr)
+			g.drawBallsOverflow(scr, camX, ballMinSX, ballYOff, ballAttr)
 		}
 	}
 
@@ -554,6 +574,7 @@ func (g *chibiTenshiGame) drawPlaySprites(scr *chibiten.Screen, streamed bool) {
 // high-priority Plane A box if they stand near the bottom).
 func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed bool) {
 	camX := g.camX
+	camY := g.camY
 	frame := g.frame
 
 	// 1. Above-box particles (hearts, sparkles, emotes).
@@ -562,7 +583,7 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 		for i := uint8(0); i < n; i++ {
 			p := &g.particles[i]
 			sx := p.x - camX
-			sy := p.y
+			sy := p.y - camY
 			if sx < -8 || sx >= chibiten.ScreenWidth || sy < -8 || sy+8 > dialogClipY {
 				continue
 			}
@@ -570,9 +591,9 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 		}
 	}
 
-	// 2. Paprika (low priority if standing inside the dialogue band so Plane A box masks her feet).
+	// 2. Paprika (low priority so frontal Plane A props and the high-priority Plane A dialogue box mask her cleanly).
 	px := int16(paprikaBody.X>>physics.SubShift9) - camX
-	footY := int16(paprikaBody.Y>>physics.SubShift9) + 9
+	footY := int16(paprikaBody.Y>>physics.SubShift9) + 9 - camY
 	act := actIdle
 	animIdx := uint8((frame >> 3) & 7)
 	if g.form == formCatGirl && g.happyTimer > 0 {
@@ -585,12 +606,16 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 		g.paprikaDrawIdx = animIdx
 		queuePaprikaDMA(scr, g.form, act, animIdx, g.carriedBall >= 0)
 	}
-	emitPaprikaSAT(scr, px, footY, g.facingLeft, footY <= dialogClipY)
+	emitPaprikaSAT(scr, px, footY, g.facingLeft, false)
 
 	// 3. Companions (Shoyu & Sophie) and above-box hearts.
 	allowCompDMA := !streamed && (frame&1) == 0
-	g.drawOneCompanion(scr, &g.shoyu, 1, tileSlotShoyu, shoyuFrameData, &lastShoyuKey, camX, 0, frame, allowCompDMA, true)
-	g.drawOneCompanion(scr, &g.sophie, 2, tileSlotSophie, sophieFrameData, &lastSophieKey, camX, 0, frame, allowCompDMA, true)
+	if g.shoyu.x >= 0 {
+		g.drawOneCompanion(scr, &g.shoyu, 1, tileSlotShoyu, shoyuFrameData, &lastShoyuKey, camX, camY, 0, frame, allowCompDMA, true)
+	}
+	if g.sophie.x >= 0 {
+		g.drawOneCompanion(scr, &g.sophie, 2, tileSlotSophie, sophieFrameData, &lastSophieKey, camX, camY, 0, frame, allowCompDMA, true)
+	}
 
 	// 4. Boss (during pre-boss, mid-fight, or Count Nemu defeat banter).
 	if g.boss.kind != bossNone && (g.boss.active || (g.arenaLocked && !g.boss.defeated) || g.cutscene.cutID == cutS5Defeat) {
@@ -598,6 +623,8 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 		switch g.boss.kind {
 		case bossKingGrumble:
 			halfW, height = 24, 40
+		case bossHoneybell:
+			halfW, height = 24, 48
 		case bossTicktock:
 			halfW, height = 24, 48
 		case bossCountNemu:
@@ -605,10 +632,10 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 		}
 		if halfW > 0 {
 			bx := g.boss.x - camX - halfW
-			by := g.boss.y - height
+			by := g.boss.y - height - camY
 			if bx >= -64 && bx < chibiten.ScreenWidth+64 && by >= -64 && by < chibiten.ScreenHeight+16 {
 				allowBossDMA := (frame&1) == 1 && scr.PendingDMABytes() == 0
-				drawBossSprite(scr, g.boss.kind, bx, by, g.boss.frameIdx, g.boss.facingLeft, allowBossDMA, by+height <= dialogClipY)
+				drawBossSprite(scr, g.boss.kind, bx, by, g.boss.frameIdx, g.boss.facingLeft, allowBossDMA, false)
 			}
 		}
 	}
@@ -616,11 +643,11 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 	// 5. Above-box Star Treats & Food Bowls.
 	if !(g.arenaLocked && g.bossActive) {
 		bob := bobTable[(frame>>3)&7]
-		starAttr := tileStarTreat0 | sprAttrPal2Prio
-		foodAttr := tileFoodBowl0 | sprAttrPal2Prio
+		starAttr := tileStarTreat0 | sprAttrPal2
+		foodAttr := tileFoodBowl0 | sprAttrPal2
 		if (frame & 16) != 0 {
-			starAttr = tileStarTreat1 | sprAttrPal2Prio
-			foodAttr = tileFoodBowl1 | sprAttrPal2Prio
+			starAttr = tileStarTreat1 | sprAttrPal2
+			foodAttr = tileFoodBowl1 | sprAttrPal2
 		}
 		for i := uint8(0); i < g.treatCount && i < maxTreats; i++ {
 			t := &g.treats[i]
@@ -632,13 +659,13 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 				continue
 			}
 			if t.isFood {
-				ty := t.y + (bob >> 1)
-				if ty+16 <= dialogClipY {
+				ty := t.y - camY + (bob >> 1)
+				if ty >= -16 && ty+16 <= dialogClipY {
 					scr.AddSpriteRaw(tx, ty, sprSize2x2, foodAttr)
 				}
 			} else {
-				ty := t.y + bob
-				if ty+16 <= dialogClipY {
+				ty := t.y - camY + bob
+				if ty >= -16 && ty+16 <= dialogClipY {
 					scr.AddSpriteRaw(tx, ty, sprSize2x2, starAttr)
 				}
 			}
@@ -646,9 +673,9 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 	}
 
 	// 6. Above-box Paper Balls.
-	ballAttr := tilePaperBall0 | sprAttrPal2Prio
+	ballAttr := tilePaperBall0 | sprAttrPal2
 	if (frame & 4) != 0 {
-		ballAttr = tilePaperBall1 | sprAttrPal2Prio
+		ballAttr = tilePaperBall1 | sprAttrPal2
 	}
 	for i := uint8(0); i < g.ballCount && i < maxBalls; i++ {
 		b := &g.balls[i]
@@ -656,13 +683,14 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 			continue
 		}
 		bx := b.x - camX
-		if bx < -16 || bx >= chibiten.ScreenWidth || b.y+16 > dialogClipY {
+		by := b.y - camY
+		if bx < -16 || bx >= chibiten.ScreenWidth || by < -16 || by+16 > dialogClipY {
 			continue
 		}
 		if g.arenaLocked && b.x < g.arenaSealX {
 			continue
 		}
-		scr.AddSpriteRaw(bx, b.y, sprSize2x2, ballAttr)
+		scr.AddSpriteRaw(bx, by, sprSize2x2, ballAttr)
 	}
 
 	// 7. Above-box Gizmos.
@@ -676,34 +704,39 @@ func (g *chibiTenshiGame) drawPlaySpritesDialog(scr *chibiten.Screen, streamed b
 			if gx < -60 || gx >= chibiten.ScreenWidth+12 {
 				continue
 			}
+			gy := z.y - camY
 			switch z.kind {
 			case gizmoBounceCloud:
-				if gx >= -32 && z.y+16 <= dialogClipY {
-					drawBounceCloud(scr, gx, z.y, 0, true)
+				if gx >= -32 && gy >= -16 && gy+16 <= dialogClipY {
+					drawBounceCloud(scr, gx, gy, 0, false)
 				}
 			case gizmoWindUpdraft:
 				if gx >= -24 {
-					drawWindUpdraftGizmo(scr, gx, z.y, z.rangePx, frame, dialogClipY)
+					drawWindUpdraftGizmo(scr, gx, gy, z.rangePx, frame, dialogClipY)
 				}
 			case gizmoBellSwitch:
-				if gx >= -16 && z.y+16 <= dialogClipY {
+				if gx >= -16 && gy >= -16 && gy+16 <= dialogClipY {
 					var f uint16
 					if z.triggered {
 						f = 2
 					}
-					scr.AddSpriteRaw(gx, z.y, sprSize2x2, (tileBellSwitch0+(f<<2))|sprAttrPal2Prio)
+					scr.AddSpriteRaw(gx, gy, sprSize2x2, (tileBellSwitch0+(f<<2))|sprAttrPal2)
 				}
 			case gizmoSlumberGate:
 				if gx >= -16 && !(z.gateOffset >= 48 && z.mode == 0) {
-					drawSlumberGateGizmo(scr, gx, z.y-int16(z.gateOffset), dialogClipY)
+					drawSlumberGateGizmo(scr, gx, gy-int16(z.gateOffset), dialogClipY)
 				}
 			case gizmoMovingPlat:
-				if z.y+16 <= dialogClipY {
-					drawMovingPlat(scr, gx, z.y, uint8(frame), true)
+				if gy >= -16 && gy+16 <= dialogClipY {
+					drawMovingPlat(scr, gx, gy, uint8(frame), false)
 				}
 			case gizmoCheckpoint:
-				if gx >= -32 && z.y+32 <= dialogClipY {
-					drawCheckpointShrine(scr, gx, z.y, z.triggered || g.checkpointReached, true)
+				if gx >= -32 && gy >= -32 && gy+32 <= dialogClipY {
+					drawCheckpointShrine(scr, gx, gy, z.triggered || g.checkpointReached, false)
+				}
+			case gizmoStarShrine:
+				if gx >= -32 && gy >= -32 && gy+32 <= dialogClipY {
+					drawCheckpointShrine(scr, gx-4, gy, z.triggered, false)
 				}
 			}
 		}
@@ -725,14 +758,20 @@ func (g *chibiTenshiGame) drawTreatsOverflow(scr *chibiten.Screen, camX, starBob
 			continue
 		}
 		if t.isFood {
-			scr.AddSpriteRaw(sx, t.y+foodBob, sprSize2x2, foodAttr)
+			sy := t.y + foodBob
+			if uint16(sy+16) < uint16(chibiten.ScreenHeight+16) {
+				scr.AddSpriteRaw(sx, sy, sprSize2x2, foodAttr)
+			}
 		} else {
-			scr.AddSpriteRaw(sx, t.y+starBob, sprSize2x2, starAttr)
+			sy := t.y + starBob
+			if uint16(sy+16) < uint16(chibiten.ScreenHeight+16) {
+				scr.AddSpriteRaw(sx, sy, sprSize2x2, starAttr)
+			}
 		}
 	}
 }
 
-func (g *chibiTenshiGame) drawBallsOverflow(scr *chibiten.Screen, camX, ballMinSX, shakeY int16, ballAttr uint16) {
+func (g *chibiTenshiGame) drawBallsOverflow(scr *chibiten.Screen, camX, ballMinSX, yOff int16, ballAttr uint16) {
 	for i := uint8(0); i < g.ballCount && i < maxBalls; i++ {
 		b := &g.balls[i]
 		if b.carried || b.consumed {
@@ -742,7 +781,11 @@ func (g *chibiTenshiGame) drawBallsOverflow(scr *chibiten.Screen, camX, ballMinS
 		if sx < ballMinSX || sx >= chibiten.ScreenWidth {
 			continue
 		}
-		scr.AddSpriteRaw(sx, b.y+shakeY, sprSize2x2, ballAttr)
+		sy := b.y + yOff
+		if uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
+			continue
+		}
+		scr.AddSpriteRaw(sx, sy, sprSize2x2, ballAttr)
 	}
 }
 
@@ -804,16 +847,25 @@ func (g *chibiTenshiGame) rebuildVisTreats() {
 // DMA stagger plus Lantern Beam, Teleport Reticle, Flying Nightcap, Mega-Yawn wind,
 // and Paper Ball Dispenser telegraph FX.
 func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
+	desc := g.activeStageDesc()
+	// Sealed Boss Gate visual at desc.bossGateCol when boss encounter is active.
+	if g.bossGateClosed && desc != nil && desc.bossGateCol > 0 {
+		gx := int16(desc.bossGateCol<<3) - g.camX
+		gy := bossFloorY(desc) - 48 - g.camY + shakeY
+		if gx >= -16 && gx < chibiten.ScreenWidth {
+			drawSlumberGateGizmo(scr, gx, gy, chibiten.ScreenHeight+16)
+		}
+	}
+
 	// Paper Ball Dispenser sparkle telegraph (used in boss and climax arenas).
 	if g.dispenserTelegraph > 0 {
-		desc := g.activeStageDesc()
 		if desc != nil && desc.dispenserX > 0 {
 			dx := desc.dispenserX - g.camX
-			dy := desc.dispenserY + shakeY
-			if dx >= -16 && dx < chibiten.ScreenWidth+16 {
-				spAttr := tileSparkle0 | sprAttrPal2Prio
+			dy := desc.dispenserY - g.camY + shakeY
+			if dx >= -16 && dx < chibiten.ScreenWidth+16 && dy >= -16 && dy < chibiten.ScreenHeight+16 {
+				spAttr := tileSparkle0 | sprAttrPal2
 				if (g.frame & 2) != 0 {
-					spAttr = tileSparkle1 | sprAttrPal2Prio
+					spAttr = tileSparkle1 | sprAttrPal2
 				}
 				off := int16(g.dispenserTelegraph >> 2)
 				scr.AddSpriteRaw(dx-4-off, dy-8, sprSize1x1, spAttr)
@@ -833,6 +885,8 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 	switch g.boss.kind {
 	case bossKingGrumble:
 		halfW, height = 24, 40
+	case bossHoneybell:
+		halfW, height = 24, 48
 	case bossTicktock:
 		halfW, height = 24, 48
 	case bossCountNemu:
@@ -842,15 +896,15 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 	}
 
 	bx := g.boss.x - g.camX - halfW
-	by := g.boss.y - height + shakeY
+	by := g.boss.y - height - g.camY + shakeY
 	// Keep the boss visible during hitstop so the hurt pose reads cleanly before blinking.
 	bossBlink := g.hitstop == 0 && g.boss.invuln > 0 && (g.boss.invuln&4) != 0
 	if !bossBlink && bx >= -64 && bx < chibiten.ScreenWidth+64 && by >= -64 && by < chibiten.ScreenHeight+16 {
-		drawBossSprite(scr, g.boss.kind, bx, by, g.boss.frameIdx, g.boss.facingLeft, (g.frame&1) == 1, true)
+		drawBossSprite(scr, g.boss.kind, bx, by, g.boss.frameIdx, g.boss.facingLeft, (g.frame&1) == 1, false)
 		if g.boss.state == bStateStunned {
-			spAttr := tileSparkle0 | sprAttrPal2Prio
+			spAttr := tileSparkle0 | sprAttrPal2
 			if (g.frame & 4) != 0 {
-				spAttr = tileSparkle1 | sprAttrPal2Prio
+				spAttr = tileSparkle1 | sprAttrPal2
 			}
 			ox := sine16[(g.frame>>1)&15]
 			scr.AddSpriteRaw(bx+halfW+ox-4, by-8, sprSize1x1, spAttr)
@@ -861,7 +915,47 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 			if g.boss.facingLeft {
 				shX = bx + halfW - 24
 			}
-			scr.AddSpriteRaw(shX, by+18, sprSize1x1, tileSparkle1|sprAttrPal2Prio)
+			scr.AddSpriteRaw(shX, by+18, sprSize1x1, tileSparkle1|sprAttrPal2)
+		}
+		if g.boss.kind == bossHoneybell && g.boss.shieldUp {
+			ang := uint8((g.frame >> 2) & 15)
+			ox := sine16[(ang+4)&15] + 6
+			oy := sine16[ang]
+			spAttr := tileSparkle0 | sprAttrPal2
+			if (g.frame & 4) != 0 {
+				spAttr = tileSparkle1 | sprAttrPal2
+			}
+			scr.AddSpriteRaw(bx+halfW+ox-4, by+20+oy-4, sprSize1x1, spAttr)
+			scr.AddSpriteRaw(bx+halfW-ox-4, by+20-oy-4, sprSize1x1, spAttr|sprAttrHFlip)
+		}
+	}
+
+	floorY := bossFloorY(desc)
+
+	// Queen Honeybell dive reticle & Windmill Gale wind streaks.
+	if g.boss.kind == bossHoneybell {
+		if g.boss.reticleTimer > 0 {
+			rx := g.boss.reticleX - g.camX - 8
+			ry := floorY - 16 - g.camY + shakeY
+			if rx >= -16 && rx < chibiten.ScreenWidth && ry >= -16 && ry < chibiten.ScreenHeight {
+				drawBossFXSprite(scr, bossHoneybell, 0, rx, ry, uint8((g.frame>>2)&1), false, false)
+			}
+		}
+		if g.boss.windDir != 0 {
+			shift := int16((g.frame << 2) & 255)
+			if g.boss.windDir < 0 {
+				shift = 256 - shift
+			}
+			wx1 := 24 + shift
+			wx2 := 24 + ((shift + 128) & 255)
+			wy1 := floorY - 36 - g.camY + shakeY
+			wy2 := floorY - 72 - g.camY + shakeY
+			if uint16(wy1+8) < uint16(chibiten.ScreenHeight+8) {
+				scr.AddSpriteRaw(wx1, wy1, sprSize1x1, tileSparkle1|sprAttrPal2)
+			}
+			if uint16(wy2+8) < uint16(chibiten.ScreenHeight+8) {
+				scr.AddSpriteRaw(wx2, wy2, sprSize1x1, tileSparkle0|sprAttrPal2)
+			}
 		}
 	}
 
@@ -872,9 +966,9 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 		beamL, beamR := g.bossBeamBounds()
 		x0 := max(beamL-g.camX, int16(0))
 		x1 := min(beamR-g.camX-16, int16(chibiten.ScreenWidth-16))
-		beamY := int16(arenaFloorY) - 20 + shakeY
-		if g.boss.beamActive && x0 <= x1 {
-			baseAttr := tileOrbHostile | sprAttrPal2Prio
+		beamY := floorY - 20 - g.camY + shakeY
+		if g.boss.beamActive && x0 <= x1 && beamY >= -16 && beamY < chibiten.ScreenHeight {
+			baseAttr := tileOrbHostile | sprAttrPal2
 			if (g.frame & 4) != 0 {
 				baseAttr |= sprAttrVFlip
 			}
@@ -893,11 +987,11 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 				flipH = !flipH
 				emitted++
 			}
-		} else if g.boss.beamWarn && (g.frame&4) == 0 && x0 <= x1 {
+		} else if g.boss.beamWarn && (g.frame&4) == 0 && x0 <= x1 && beamY >= -16 && beamY < chibiten.ScreenHeight {
 			ef := uint8((g.frame >> 3) & 1)
 			emitted := 0
 			for x := x0 + 4; x <= x1+8 && emitted < 8; x += 32 {
-				drawBossFXSprite(scr, bossTicktock, 1, x, beamY+4, ef, false, true)
+				drawBossFXSprite(scr, bossTicktock, 1, x, beamY+4, ef, false, false)
 				emitted++
 			}
 		}
@@ -907,16 +1001,16 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 	if g.boss.kind == bossCountNemu {
 		if g.boss.reticleTimer > 0 {
 			rx := g.boss.reticleX - g.camX - 8
-			ry := int16(arenaFloorY) - 16 + shakeY
-			if rx >= -16 && rx < chibiten.ScreenWidth {
-				drawBossFXSprite(scr, bossCountNemu, 2, rx, ry, uint8((g.frame>>2)&1), false, true)
+			ry := floorY - 16 - g.camY + shakeY
+			if rx >= -16 && rx < chibiten.ScreenWidth && ry >= -16 && ry < chibiten.ScreenHeight {
+				drawBossFXSprite(scr, bossCountNemu, 2, rx, ry, uint8((g.frame>>2)&1), false, false)
 			}
 		}
 		if g.boss.nightcapFly {
 			nx := g.boss.nightcapX - g.camX - 8
-			ny := g.boss.nightcapY - 8 + shakeY
+			ny := g.boss.nightcapY - 8 - g.camY + shakeY
 			if nx >= -16 && nx < chibiten.ScreenWidth && ny >= -16 && ny < chibiten.ScreenHeight {
-				drawBossFXSprite(scr, bossCountNemu, 3, nx, ny, uint8((g.frame>>2)&1), (g.frame&4) != 0, true)
+				drawBossFXSprite(scr, bossCountNemu, 3, nx, ny, uint8((g.frame>>2)&1), (g.frame&4) != 0, false)
 			}
 		}
 		if g.boss.windDir != 0 {
@@ -926,22 +1020,24 @@ func (g *chibiTenshiGame) drawBossAndFX(scr *chibiten.Screen, shakeY int16) {
 			}
 			wx1 := 24 + shift
 			wx2 := 24 + ((shift + 128) & 255)
-			scr.AddSpriteRaw(wx1, int16(arenaFloorY)-36+shakeY, sprSize1x1, tileSparkle1|sprAttrPal2Prio)
-			scr.AddSpriteRaw(wx2, int16(arenaFloorY)-64+shakeY, sprSize1x1, tileSparkle0|sprAttrPal2Prio)
+			wy1 := floorY - 36 - g.camY + shakeY
+			wy2 := floorY - 64 - g.camY + shakeY
+			if uint16(wy1+8) < uint16(chibiten.ScreenHeight+8) {
+				scr.AddSpriteRaw(wx1, wy1, sprSize1x1, tileSparkle1|sprAttrPal2)
+			}
+			if uint16(wy2+8) < uint16(chibiten.ScreenHeight+8) {
+				scr.AddSpriteRaw(wx2, wy2, sprSize1x1, tileSparkle0|sprAttrPal2)
+			}
 		}
 	}
 }
 
 // drawOneEnemy emits a single active enemy sprite (and flipped-shell sparkle cue) with
 // unified animation framing and centered Y alignment for flying enemies.
-func drawOneEnemy(scr *chibiten.Screen, e *enemy, camX, shakeY int16, frame uint16) {
-	if !e.active || (e.invuln&4) != 0 {
-		return
-	}
+// Caller (drawEnemies) pre-filters active, blink, and viewport bounds.
+func drawOneEnemy(scr *chibiten.Screen, e *enemy, camX, camY, shakeY int16, frame uint16) {
 	sx := e.x - camX
-	if uint16(sx+16) >= uint16(chibiten.ScreenWidth+32) {
-		return
-	}
+	sy := e.y - camY + shakeY
 	var halfW, yOff int16
 	var tile uint16
 	var sizeBits uint8
@@ -1013,17 +1109,16 @@ func drawOneEnemy(scr *chibiten.Screen, e *enemy, camX, shakeY int16, frame uint
 		return
 	}
 
-	sy := e.y + shakeY
-	attr := tile | sprAttrPal2Prio
+	attr := tile | sprAttrPal2
 	if e.facingLeft {
 		attr |= sprAttrHFlip
 	}
 	scr.AddSpriteRaw(sx-halfW, sy-yOff, sizeBits, attr)
 
 	if st == eStateFlipped {
-		spAttr := tileSparkle0 | sprAttrPal2Prio
+		spAttr := tileSparkle0 | sprAttrPal2
 		if (frame & 4) != 0 {
-			spAttr = tileSparkle1 | sprAttrPal2Prio
+			spAttr = tileSparkle1 | sprAttrPal2
 		}
 		ox := bobTable[(frame>>2)&7]
 		scr.AddSpriteRaw(sx-4+ox, sy-yOff-6, sprSize1x1, spAttr)
@@ -1031,8 +1126,8 @@ func drawOneEnemy(scr *chibiten.Screen, e *enemy, camX, shakeY int16, frame uint
 }
 
 // drawEnemies culls and renders active stage enemies using the spatial visEnemies cache.
-func (g *chibiTenshiGame) drawEnemies(scr *chibiten.Screen, camX, shakeY int16, frame uint16, streamed bool) {
-	if (!streamed && (g.visEnemyDirty || camX < g.visEnemyCamX-80 || camX > g.visEnemyCamX+80)) || camX < g.visEnemyCamX-120 || camX > g.visEnemyCamX+120 {
+func (g *chibiTenshiGame) drawEnemies(scr *chibiten.Screen, camX, camY, shakeY int16, frame uint16, streamed bool) {
+	if (!streamed && (g.visEnemyDirty || camX < g.visEnemyCamX-72 || camX > g.visEnemyCamX+72)) || camX < g.visEnemyCamX-120 || camX > g.visEnemyCamX+120 {
 		g.rebuildVisEnemies(camX)
 	}
 	if !g.visEnemyOverflow && g.visEnemyCount == 0 {
@@ -1042,19 +1137,19 @@ func (g *chibiTenshiGame) drawEnemies(scr *chibiten.Screen, camX, shakeY int16, 
 		cnt := g.visEnemyCount
 		for k := uint8(0); k < cnt; k++ {
 			e := &g.enemies[g.visEnemies[k]]
-			if !e.active || (e.invuln&4) != 0 || uint16(e.x-camX+16) >= uint16(chibiten.ScreenWidth+32) {
+			if !e.active || (e.invuln&4) != 0 || uint16(e.x-camX+16) >= uint16(chibiten.ScreenWidth+32) || uint16(e.y-camY+shakeY+16) >= uint16(chibiten.ScreenHeight+48) {
 				continue
 			}
-			drawOneEnemy(scr, e, camX, shakeY, frame)
+			drawOneEnemy(scr, e, camX, camY, shakeY, frame)
 		}
 		return
 	}
 	for i := uint8(0); i < g.enemyCount && i < maxEnemies; i++ {
 		e := &g.enemies[i]
-		if !e.active || (e.invuln&4) != 0 || uint16(e.x-camX+16) >= uint16(chibiten.ScreenWidth+32) {
+		if !e.active || (e.invuln&4) != 0 || uint16(e.x-camX+16) >= uint16(chibiten.ScreenWidth+32) || uint16(e.y-camY+shakeY+16) >= uint16(chibiten.ScreenHeight+48) {
 			continue
 		}
-		drawOneEnemy(scr, e, camX, shakeY, frame)
+		drawOneEnemy(scr, e, camX, camY, shakeY, frame)
 	}
 }
 
@@ -1067,29 +1162,29 @@ func (g *chibiTenshiGame) drawProjectiles(scr *chibiten.Screen, shakeY int16) {
 			continue
 		}
 		sx := p.x - g.camX
-		sy := p.y + shakeY
+		sy := p.y - g.camY + shakeY
 		if sx < -16 || sx >= chibiten.ScreenWidth+16 || sy < -16 || sy >= chibiten.ScreenHeight+16 {
 			continue
 		}
 
 		switch p.kind {
 		case projDreamOrb:
-			attr := tileOrbHostile | sprAttrPal2Prio
+			attr := tileOrbHostile | sprAttrPal2
 			if p.reflected {
-				attr = tileOrbReflected | sprAttrPal2Prio
+				attr = tileOrbReflected | sprAttrPal2
 			}
 			if (g.frame & 4) != 0 {
 				attr |= sprAttrHFlip
 			}
 			scr.AddSpriteRaw(sx-8, sy-8, sprSize2x2, attr)
 		case projSleepBubble:
-			attr := (tileSleepBubble0 + uint16((g.frame>>3)&1)) | sprAttrPal2Prio
+			attr := (tileSleepBubble0 + uint16((g.frame>>3)&1)) | sprAttrPal2
 			scr.AddSpriteRaw(sx-4, sy-4, sprSize1x1, attr)
 		case projPillowBolt:
 			if g.boss.kind == bossCountNemu {
-				drawBossFXSprite(scr, bossCountNemu, 0, sx-8, sy-8, uint8((g.frame>>2)&1), (g.frame&4) != 0, true)
+				drawBossFXSprite(scr, bossCountNemu, 0, sx-8, sy-8, uint8((g.frame>>2)&1), (g.frame&4) != 0, false)
 			} else {
-				attr := tileOrbHostile | sprAttrPal2Prio
+				attr := tileOrbHostile | sprAttrPal2
 				if (g.frame & 4) != 0 {
 					attr |= sprAttrHFlip
 				}
@@ -1097,19 +1192,19 @@ func (g *chibiTenshiGame) drawProjectiles(scr *chibiten.Screen, shakeY int16) {
 			}
 		case projAlarmOrb:
 			if p.reflectable || p.reflected {
-				scr.AddSpriteRaw(sx-8, sy-8, sprSize2x2, tileOrbReflected|sprAttrPal2Prio)
+				scr.AddSpriteRaw(sx-8, sy-8, sprSize2x2, tileOrbReflected|sprAttrPal2)
 			} else if g.boss.kind == bossCountNemu {
-				drawBossFXSprite(scr, bossCountNemu, 1, sx-8, sy-8, uint8((g.frame>>2)&1), false, true)
+				drawBossFXSprite(scr, bossCountNemu, 1, sx-8, sy-8, uint8((g.frame>>2)&1), false, false)
 			} else {
-				scr.AddSpriteRaw(sx-8, sy-8, sprSize2x2, tileOrbHostile|sprAttrPal2Prio)
+				scr.AddSpriteRaw(sx-8, sy-8, sprSize2x2, tileOrbHostile|sprAttrPal2)
 			}
 		case projShockwave:
 			if g.boss.kind == bossKingGrumble {
-				drawBossFXSprite(scr, bossKingGrumble, 0, sx-8, sy-8, uint8((g.frame>>2)&1), p.vx < 0, true)
+				drawBossFXSprite(scr, bossKingGrumble, 0, sx-8, sy-8, uint8((g.frame>>2)&1), p.vx < 0, false)
 			} else {
-				attr := tileShockwave0 | sprAttrPal2Prio
+				attr := tileShockwave0 | sprAttrPal2
 				if (g.frame & 4) != 0 {
-					attr = tileShockwave1 | sprAttrPal2Prio
+					attr = tileShockwave1 | sprAttrPal2
 				}
 				if p.vx < 0 {
 					attr |= sprAttrHFlip
@@ -1149,7 +1244,7 @@ func drawWindUpdraftGizmo(scr *chibiten.Screen, sx, sy, rangePx int16, frame uin
 			if f == 3 {
 				f = 1
 			}
-			scr.AddSpriteRaw(sx, ry, sprSize3x2, (tileUpdraft0+(f<<2)+(f<<1))|sprAttrPal2Prio)
+			scr.AddSpriteRaw(sx, ry, sprSize3x2, (tileUpdraft0+(f<<2)+(f<<1))|sprAttrPal2)
 		}
 		ry -= step
 	}
@@ -1157,16 +1252,16 @@ func drawWindUpdraftGizmo(scr *chibiten.Screen, sx, sy, rangePx int16, frame uin
 
 func drawSlumberGateGizmo(scr *chibiten.Screen, sx, gy, clipY int16) {
 	if gy >= 24 && gy+16 <= clipY {
-		scr.AddSpriteRaw(sx, gy, sprSize2x2, tileSlumberGate0|sprAttrPal2Prio)
+		scr.AddSpriteRaw(sx, gy, sprSize2x2, tileSlumberGate0|sprAttrPal2)
 	}
 	if gy+16 >= 24 && gy+24 <= clipY {
-		scr.AddSpriteRaw(sx, gy+16, sprSize2x1, (tileSlumberGate0+4)|sprAttrPal2Prio)
+		scr.AddSpriteRaw(sx, gy+16, sprSize2x1, (tileSlumberGate0+4)|sprAttrPal2)
 	}
 	if gy+24 >= 24 && gy+32 <= clipY {
-		scr.AddSpriteRaw(sx, gy+24, sprSize2x1, (tileSlumberGate0+6)|sprAttrPal2Prio)
+		scr.AddSpriteRaw(sx, gy+24, sprSize2x1, (tileSlumberGate0+6)|sprAttrPal2)
 	}
 	if gy+32 >= 24 && gy+48 <= clipY {
-		scr.AddSpriteRaw(sx, gy+32, sprSize2x2, (tileSlumberGate0+8)|sprAttrPal2Prio)
+		scr.AddSpriteRaw(sx, gy+32, sprSize2x2, (tileSlumberGate0+8)|sprAttrPal2)
 	}
 }
 
@@ -1180,11 +1275,11 @@ func (g *chibiTenshiGame) drawGizmos(scr *chibiten.Screen, shakeY int16) {
 			continue
 		}
 		sx := z.x - g.camX
-		sy := z.y + shakeY
+		sy := z.y - g.camY + shakeY
 
 		switch z.kind {
 		case gizmoBounceCloud:
-			if sx < -32 || sx >= chibiten.ScreenWidth {
+			if sx < -32 || sx >= chibiten.ScreenWidth || uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
 				continue
 			}
 			var f uint8
@@ -1195,20 +1290,20 @@ func (g *chibiTenshiGame) drawGizmos(scr *chibiten.Screen, shakeY int16) {
 			} else if z.animTick > 0 {
 				f = 2
 			}
-			drawBounceCloud(scr, sx, sy+squishY, f, true)
+			drawBounceCloud(scr, sx, sy+squishY, f, false)
 
 		case gizmoWindUpdraft:
-			if sx < -24 || sx >= chibiten.ScreenWidth {
+			if sx < -24 || sx >= chibiten.ScreenWidth || sy < 24 {
 				continue
 			}
 			drawWindUpdraftGizmo(scr, sx, sy, z.rangePx, g.frame, chibiten.ScreenHeight+16)
 
 		case gizmoBellSwitch:
-			if sx < -16 || sx >= chibiten.ScreenWidth {
+			if sx < -16 || sx >= chibiten.ScreenWidth || uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
 				continue
 			}
 			var f uint16
-			attr := sprAttrPal2Prio
+			attr := sprAttrPal2
 			if z.animTick > 0 {
 				f = 1 + uint16((g.frame>>2)&1)
 				if (g.frame & 4) != 0 {
@@ -1220,7 +1315,7 @@ func (g *chibiTenshiGame) drawGizmos(scr *chibiten.Screen, shakeY int16) {
 			scr.AddSpriteRaw(sx, sy, sprSize2x2, (tileBellSwitch0+(f<<2))|attr)
 
 		case gizmoSlumberGate:
-			if sx < -16 || sx >= chibiten.ScreenWidth {
+			if sx < -16 || sx >= chibiten.ScreenWidth || sy >= chibiten.ScreenHeight+64 || sy+48 < 24 {
 				continue
 			}
 			// Timed gate blinks rapidly during its final 90 frames before closing.
@@ -1233,13 +1328,26 @@ func (g *chibiTenshiGame) drawGizmos(scr *chibiten.Screen, shakeY int16) {
 			drawSlumberGateGizmo(scr, sx, sy-int16(z.gateOffset), chibiten.ScreenHeight+16)
 
 		case gizmoMovingPlat:
-			drawMovingPlat(scr, sx, sy, uint8(g.frame), true)
-
-		case gizmoCheckpoint:
-			if sx < -32 || sx >= chibiten.ScreenWidth {
+			if uint16(sy+16) >= uint16(chibiten.ScreenHeight+16) {
 				continue
 			}
-			drawCheckpointShrine(scr, sx, sy, z.triggered || g.checkpointReached, true)
+			drawMovingPlat(scr, sx, sy, uint8(g.frame), false)
+
+		case gizmoCheckpoint:
+			if sx < -32 || sx >= chibiten.ScreenWidth || uint16(sy+32) >= uint16(chibiten.ScreenHeight+32) {
+				continue
+			}
+			drawCheckpointShrine(scr, sx, sy, z.triggered || g.checkpointReached, false)
+
+		case gizmoStarShrine:
+			if sx < -32 || sx >= chibiten.ScreenWidth || uint16(sy+32) >= uint16(chibiten.ScreenHeight+32) {
+				continue
+			}
+			drawCheckpointShrine(scr, sx-4, sy, z.triggered, false)
+			if !z.triggered {
+				bob := bobTable[(g.frame>>2)&7]
+				scr.AddSpriteRaw(sx+4, sy-14+bob, sprSize2x2, tileStarChime|sprAttrPal2)
+			}
 		}
 	}
 }

@@ -15,8 +15,9 @@
 package main
 
 // ROM-resident story scripts, speaker names, chapter headers, biome selectors,
-// and Mega Drive credits roll for Chibi Tenshi (GDD-01 Sections 5 & 6).
-// Every displayed string is strictly <= 34 chars and uppercase ASCII 32..90.
+// Mega Drive credits roll, and Paprika dedication/awareness pages.
+// Every dialogue line is strictly <= 29 chars, every header/credits/awareness
+// line is strictly <= 32 chars, and every byte is uppercase ASCII 32..90.
 
 // Standalone scenic cutscene headers (in-stage banter IDs never enter modeCutscene).
 //
@@ -32,7 +33,7 @@ var cutsceneHeaders = [12]string{
 }
 
 //chibiten:rodata
-var speakerNames = [7]string{
+var speakerNames = [8]string{
 	speakerNarrator:    "",
 	speakerPaprika:     "PAPRIKA",
 	speakerShoyu:       "SHOYU",
@@ -40,6 +41,7 @@ var speakerNames = [7]string{
 	speakerGrumblepuff: "KING GRUMBLEPUFF",
 	speakerTicktock:    "CAPTAIN TICKTOCK",
 	speakerNemu:        "COUNT NEMU",
+	speakerHoneybell:   "QUEEN HONEYBELL",
 }
 
 //chibiten:rodata
@@ -64,36 +66,36 @@ var cutIntroBoxes = [4]cutsceneBox{
 	{
 		speaker: speakerNemu,
 		line1:   "HOOT... TOO MUCH PLAYTIME!",
-		line2:   "I CLAIM THESE FIVE STAR CHIMES",
+		line2:   "I CLAIM ALL FIVE STAR CHIMES",
 		line3:   "FOR ETERNAL NO-PLAY NAPTIME!",
 	},
 	{
 		speaker: speakerShoyu,
 		line1:   "MRROW! HANG ON, SOPHIE!",
-		line2:   "THE WIND IS BLOWING US TOWARD",
-		line3:   "SUNLIT SKY MEADOW! HELP, PAPRIKA!",
+		line2:   "THE WIND SPLIT US UP! I AM",
+		line3:   "NEAR SKY MEADOW! HELP!",
 	},
 	{
 		speaker: speakerPaprika,
-		line1:   "NO-PLAY NAPTIME? NO WAY, HOOTY!",
-		line2:   "I WILL FIND SHOYU AND SOPHIE,",
-		line3:   "AND RING ALL FIVE STAR CHIMES!",
+		line1:   "NO-PLAY NAPTIME? NO WAY!",
+		line2:   "I WILL FIND SHOYU AND SOPHIE",
+		line3:   "AND RING ALL FIVE CHIMES!",
 	},
 }
 
 //chibiten:rodata
 var cutS1PreBossBoxes = [4]cutsceneBox{
 	{
-		speaker: speakerSophie,
-		line1:   "MEW... PAPRIKA! YOU FOUND US!",
-		line2:   "THE MEADOW STAR CHIME IS RIGHT",
-		line3:   "AHEAD, BEHIND THAT BIG CLOUD!",
+		speaker: speakerShoyu,
+		line1:   "MRROW! PAPRIKA, YOU MADE IT!",
+		line2:   "THE WIND BLEW SOPHIE PAST THE",
+		line3:   "WINDMILLS TOWARD THE HARBOR!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! WE WILL CHEER YOU ON FROM",
-		line2:   "THE SIDELINES! LET'S SHOW THAT",
-		line3:   "SOGGY BULLY WHO'S BOSS!",
+		line1:   "THE MEADOW CHIME IS RIGHT",
+		line2:   "AHEAD! I WILL CHEER YOU ON",
+		line3:   "AGAINST THAT SOGGY BULLY!",
 	},
 	{
 		speaker: speakerGrumblepuff,
@@ -104,7 +106,7 @@ var cutS1PreBossBoxes = [4]cutsceneBox{
 	{
 		speaker: speakerPaprika,
 		line1:   "NYAA! NO HOGGING STAR CHIMES!",
-		line2:   "TIME TO BONK SOME SUNSHINE BACK",
+		line2:   "TIME TO BONK SOME SUNSHINE",
 		line3:   "INTO THIS GRUMPY CLOUD!",
 	},
 }
@@ -113,71 +115,99 @@ var cutS1PreBossBoxes = [4]cutsceneBox{
 var cutS1ClearBoxes = [3]cutsceneBox{
 	{
 		speaker: speakerPaprika,
-		line1:   "WHEEE! THE MEADOW STAR CHIME IS",
-		line2:   "SINGING AGAIN! THAT'S ONE DOWN,",
-		line3:   "FOUR MORE TO GO!",
-	},
-	{
-		speaker: speakerSophie,
-		line1:   "MEW... HEAR THAT WARM BREEZE?",
-		line2:   "THE AMBER STAR CHIME IS CALLING",
-		line3:   "FROM THE HONEYCOMB WINDMILLS!",
+		line1:   "WHEEE! THE MEADOW STAR CHIME",
+		line2:   "IS SINGING AGAIN! ONE DOWN,",
+		line3:   "FOUR MORE CHIMES TO GO!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! SMELLS LIKE SWEET HONEY",
-		line2:   "AND STAR TREATS! RACE YOU TO",
-		line3:   "THE GREAT WINDMILL BELL!",
+		line1:   "MRROW! I WILL GUARD THE",
+		line2:   "MEADOW CHIME HERE SO NEMU",
+		line3:   "CANNOT SNATCH IT BACK!",
+	},
+	{
+		speaker: speakerPaprika,
+		line1:   "GOOD PLAN, SHOYU! I WILL FLY",
+		line2:   "TO HONEYCOMB WINDMILLS NEXT",
+		line3:   "AND FIND THE AMBER CHIME!",
+	},
+}
+
+//chibiten:rodata
+var cutS2PreBossBoxes = [4]cutsceneBox{
+	{
+		speaker: speakerHoneybell,
+		line1:   "BZZT! WELCOME, LITTLE ANGEL!",
+		line2:   "I AM QUEEN HONEYBELL, RULER",
+		line3:   "OF THE HONEYCOMB WINDMILLS!",
+	},
+	{
+		speaker: speakerPaprika,
+		line1:   "NYAA! YOUR MAJESTY, MAY I",
+		line2:   "PLEASE RING THE AMBER CHIME?",
+		line3:   "COUNT NEMU SILENCED THE SKY!",
+	},
+	{
+		speaker: speakerHoneybell,
+		line1:   "BZZ-HAHA! COUNT NEMU SAID A",
+		line2:   "BRAVE KITTEN WOULD DROP BY!",
+		line3:   "CARE FOR A ROYAL HONEY DUEL?",
+	},
+	{
+		speaker: speakerPaprika,
+		line1:   "A SWEET SKY DUEL? YOU BET!",
+		line2:   "READY OR NOT, YOUR MAJESTY,",
+		line3:   "HERE COMES MY ANGEL HALO!",
 	},
 }
 
 //chibiten:rodata
 var cutS2ClearBoxes = [3]cutsceneBox{
 	{
-		speaker: speakerPaprika,
-		line1:   "NYAA! WHAT A GOLDEN GUST!",
+		speaker: speakerHoneybell,
+		line1:   "BZZT! SPLENDID FLYING, DEAR!",
 		line2:   "THE AMBER STAR CHIME WOKE UP",
 		line3:   "EVERY WINDMILL IN THE SKY!",
 	},
 	{
-		speaker: speakerSophie,
-		line1:   "LOOK DOWN THERE! FLOATING SHIPS",
-		line2:   "AND PAPER LANTERNS! THAT MUST BE",
-		line3:   "LANTERN CLOUD HARBOR.",
+		speaker: speakerHoneybell,
+		line1:   "MY SCOUT BEES SPOTTED YOUR",
+		line2:   "STARRY-EYED FRIEND SOPHIE",
+		line3:   "AT LANTERN CLOUD HARBOR!",
 	},
 	{
-		speaker: speakerShoyu,
-		line1:   "HEY, MY EARS HEAR LOUD TICKING!",
-		line2:   "COUNT NEMU MUST HAVE LEFT A",
-		line3:   "GUARD AT THE DOCKS! STAY SHARP!",
+		speaker: speakerPaprika,
+		line1:   "REALLY?! THANK YOU, QUEEN!",
+		line2:   "HANG TIGHT, SOPHIE! I AM",
+		line3:   "FLYING TO THE HARBOR NOW!",
 	},
 }
 
 //chibiten:rodata
 var cutS3PreBossBoxes = [4]cutsceneBox{
 	{
-		speaker: speakerTicktock,
-		line1:   "TICK-TOCK! HALT, SKY TRESPASSERS!",
-		line2:   "HARBOR CURFEW BEGAN AT EIGHT",
-		line3:   "O'CLOCK! ALL CATS TO BED NOW!",
-	},
-	{
-		speaker: speakerShoyu,
-		line1:   "MRROW! SINCE WHEN DO CATS OBEY",
-		line2:   "BEDTIME?! ESPECIALLY FROM A",
-		line3:   "WIND-UP TEACUP OWL!",
+		speaker: speakerSophie,
+		line1:   "MEW... PAPRIKA! YOU FOUND ME!",
+		line2:   "THE LANTERN CHIME IS HERE,",
+		line3:   "BUT THAT WIND-UP OWL GUARD...",
 	},
 	{
 		speaker: speakerTicktock,
-		line1:   "INSOLENCE! MY BRASS SPRINGS ARE",
-		line2:   "WOUND TO MAXIMUM! THE LANTERN",
-		line3:   "STAR CHIME STAYS ON SCHEDULE!",
+		line1:   "TICK-TOCK! HALT, TRESPASSERS!",
+		line2:   "HARBOR CURFEW BEGAN AT EIGHT!",
+		line3:   "ALL CATS TO BED RIGHT NOW!",
+	},
+	{
+		speaker: speakerSophie,
+		line1:   "MEW! CATS NEVER OBEY CURFEW!",
+		line2:   "ESPECIALLY FROM A WIND-UP",
+		line3:   "TEACUP OWL! YOU GOT THIS!",
 	},
 	{
 		speaker: speakerPaprika,
-		line1:   "NYAA! SORRY, CAPTAIN CLOCKWORK,",
-		line2:   "OUR SCHEDULE SAYS IT'S TIME TO",
-		line3:   "RING THAT LANTERN STAR CHIME!",
+		line1:   "SORRY, CAPTAIN CLOCKWORK!",
+		line2:   "OUR SCHEDULE SAYS IT IS TIME",
+		line3:   "TO RING THE LANTERN CHIME!",
 	},
 }
 
@@ -186,19 +216,19 @@ var cutS3ClearBoxes = [3]cutsceneBox{
 	{
 		speaker: speakerTicktock,
 		line1:   "BZZT... SPRING UNWOUND...",
-		line2:   "CURFEW CANCELED... HAVE A VERY",
-		line3:   "PUNCTUAL EVENING, MISS ANGEL...",
+		line2:   "CURFEW CANCELED... HAVE A",
+		line3:   "PUNCTUAL EVENING, ANGELS...",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... OH! THE HARBOR LANTERNS",
-		line2:   "ARE GLOWING BRIGHT AGAIN! AND",
-		line3:   "LOOK AT THOSE AURORA RIBBONS!",
+		line1:   "MEW... THE HARBOR LANTERNS",
+		line2:   "GLOW BRIGHT AGAIN! I WILL",
+		line3:   "GUARD THIS CHIME FOR YOU!",
 	},
 	{
 		speaker: speakerPaprika,
-		line1:   "THREE STAR CHIMES SAVED! ONLY",
-		line2:   "TWO LEFT! NEXT STOP: CRYSTAL",
+		line1:   "THREE CHIMES SAVED! ONLY TWO",
+		line2:   "LEFT! NEXT STOP: CRYSTAL",
 		line3:   "AURORA CAVERNS! LET'S FLY!",
 	},
 }
@@ -206,42 +236,48 @@ var cutS3ClearBoxes = [3]cutsceneBox{
 //chibiten:rodata
 var cutS4ClearBoxes = [3]cutsceneBox{
 	{
-		speaker: speakerSophie,
-		line1:   "MEW... THE CRYSTAL CHOIR GATE",
-		line2:   "BUILT A BRIDGE OF STARLIGHT",
-		line3:   "STRAIGHT TO THE CLOCKTOWER!",
-	},
-	{
-		speaker: speakerShoyu,
-		line1:   "MRROW! THERE'S COUNT NEMU'S",
-		line2:   "STARLIT CLOCKTOWER! HE STILL",
-		line3:   "HAS THE LAST CROWN STAR CHIME!",
+		speaker: speakerNarrator,
+		line1:   "THE CRYSTAL CHIME RESONATES!",
+		line2:   "AURORA RIBBONS WEAVE A BRIDGE",
+		line3:   "OF STARLIGHT ACROSS THE SKY!",
 	},
 	{
 		speaker: speakerPaprika,
-		line1:   "FOUR CHIMES RINGING! ONE BIG",
-		line2:   "OWL LEFT TO WAKE UP! HOLD ON",
-		line3:   "TIGHT, SHOYU AND SOPHIE!",
+		line1:   "FOUR CHIMES RINGING! THERE",
+		line2:   "IS COUNT NEMU'S STARLIT",
+		line3:   "CLOCKTOWER RIGHT AHEAD!",
+	},
+	{
+		speaker: speakerPaprika,
+		line1:   "SHOYU AND SOPHIE WILL MEET ME",
+		line2:   "AT THE SUMMIT! ONE BIG OWL",
+		line3:   "LEFT TO WAKE UP! HERE I GO!",
 	},
 }
 
 //chibiten:rodata
-var cutS5PreBossBoxes = [3]cutsceneBox{
+var cutS5PreBossBoxes = [4]cutsceneBox{
+	{
+		speaker: speakerShoyu,
+		line1:   "MRROW! WE MADE IT, PAPRIKA!",
+		line2:   "MEADOW AND HARBOR ARE SAFE.",
+		line3:   "SOPHIE AND I HAVE YOUR BACK!",
+	},
 	{
 		speaker: speakerNemu,
-		line1:   "YAAAWN... HOOT! YOU LITTLE CATS",
-		line2:   "AGAIN?! DO YOU KNOW HOW HARD IT",
-		line3:   "IS TO NAP WITH CHIMES RINGING?",
+		line1:   "YAAAWN... HOOT! THREE CATS?!",
+		line2:   "DO YOU KNOW HOW HARD IT IS",
+		line3:   "TO NAP WITH CHIMES RINGING?",
 	},
 	{
 		speaker: speakerNemu,
 		line1:   "BEHOLD THE CROWN STAR CHIME!",
-		line2:   "AS LORD OF NAPTIME, I SENTENCE",
-		line3:   "THIS WHOLE SKY TO SILENCE! ZZZ!",
+		line2:   "AS LORD OF NAPTIME, I RULE",
+		line3:   "THIS SKY SILENT FOREVER! ZZZ!",
 	},
 	{
 		speaker: speakerPaprika,
-		line1:   "NYAA! NAPS ARE NICE, COUNT NEMU,",
+		line1:   "NYAA! NAPS ARE NICE, NEMU,",
 		line2:   "BUT FRIENDS AND PLAYTIME MAKE",
 		line3:   "THE SKY SHINE! GIVE IT BACK!",
 	},
@@ -251,15 +287,15 @@ var cutS5PreBossBoxes = [3]cutsceneBox{
 var cutS5Phase3Boxes = [2]cutsceneBox{
 	{
 		speaker: speakerNemu,
-		line1:   "WHOA-HOOT! WATCH THE NIGHTCAP!",
-		line2:   "MY GOLDEN POM-POM HOLDS ALL MY",
-		line3:   "NAP MAGIC! FULL LULLABY POWER!",
+		line1:   "WHOA-HOOT! MY NIGHTCAP!",
+		line2:   "MY GOLDEN POM-POM HOLDS ALL",
+		line3:   "MY NAP MAGIC! FULL POWER!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! HIS GOLDEN NIGHTCAP IS",
-		line2:   "SLIPPING! ONE BIG BONK, PAPRIKA!",
-		line3:   "",
+		line1:   "MRROW! HIS GOLDEN NIGHTCAP",
+		line2:   "IS SLIPPING! GIVE HIM ONE",
+		line3:   "BIG BONK, PAPRIKA!",
 	},
 }
 
@@ -267,21 +303,21 @@ var cutS5Phase3Boxes = [2]cutsceneBox{
 var cutS5DefeatBoxes = [3]cutsceneBox{
 	{
 		speaker: speakerNemu,
-		line1:   "HOOT?! MY NIGHTCAP... I'M AWAKE!",
+		line1:   "HOOT?! MY NIGHTCAP... AWAKE!",
 		line2:   "OH MY FEATHERS... I WAS SO",
 		line3:   "CRANKY WITHOUT MY COZY NAP!",
 	},
 	{
 		speaker: speakerNemu,
-		line1:   "PLEASE FORGIVE THIS SILLY OWL.",
+		line1:   "FORGIVE THIS SILLY OLD OWL.",
 		line2:   "HERE IS THE CROWN STAR CHIME.",
-		line3:   "MAYBE PLAYTIME IS NOT SO BAD...",
+		line3:   "MAYBE PLAYTIME IS FUN TOO...",
 	},
 	{
 		speaker: speakerPaprika,
-		line1:   "NYAA! OF COURSE WE FORGIVE YOU!",
-		line2:   "COME TO THE AETHER SANCTUARY!",
-		line3:   "WE HAVE STAR TREATS AND SUNBEAMS!",
+		line1:   "NYAA! WE FORGIVE YOU, NEMU!",
+		line2:   "COME TO AETHER SANCTUARY FOR",
+		line3:   "STAR TREATS AND SUNBEAMS!",
 	},
 }
 
@@ -291,25 +327,25 @@ var cutEndingBoxes = [4]cutsceneBox{
 		speaker: speakerNarrator,
 		line1:   "ALL FIVE STAR CHIMES RING OUT",
 		line2:   "ACROSS THE AETHER SANCTUARY!",
-		line3:   "WARM SUNSHINE FILLS EVERY REALM.",
+		line3:   "WARM SUNSHINE FILLS THE SKY.",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... THE CHIMES SOUND SWEETER",
-		line2:   "THAN EVER! FOOD BOWLS AND STAR",
-		line3:   "TREATS ARE READY FOR EVERYONE!",
+		line1:   "MEW... THE CHIMES SOUND SO",
+		line2:   "SWEET! SHOYU AND I SET OUT",
+		line3:   "STAR TREATS FOR EVERYONE!",
 	},
 	{
 		speaker: speakerNemu,
-		line1:   "HOOT... THESE STAR TREATS ARE",
-		line2:   "SPLENDID! PLAY FIRST, NAP AFTER",
-		line3:   "IN A SUNBEAM... YAAAWN... ZZZ!",
+		line1:   "HOOT! THESE STAR TREATS ARE",
+		line2:   "SPLENDID! PLAY FIRST, THEN",
+		line3:   "NAP IN A SUNBEAM... ZZZ!",
 	},
 	{
 		speaker: speakerPaprika,
 		line1:   "WHEEE! BEST SKY PICNIC EVER!",
-		line2:   "THANK YOU FOR FLYING WITH US,",
-		line3:   "FRIEND! SEE YOU NEXT PLAYTIME!",
+		line2:   "THANK YOU FOR FLYING WITH US!",
+		line3:   "SEE YOU NEXT PLAYTIME!",
 	},
 }
 
@@ -318,7 +354,7 @@ var cutSecret100Boxes = [2]cutsceneBox{
 	{
 		speaker: speakerPaprika,
 		line1:   "NYAA! YOU FOUND EVERY SINGLE",
-		line2:   "STAR TREAT IN ALL FIVE REALMS!",
+		line2:   "STAR TREAT IN ALL FIVE SKIES!",
 		line3:   "YOU ARE A TRUE SKY ANGEL!",
 	},
 	{
@@ -333,68 +369,68 @@ var cutSecret100Boxes = [2]cutsceneBox{
 var npcDialogueBoxes = [10]cutsceneBox{
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! TAKE THESE STARLIGHT CLAWS!",
-		line2:   "PURE CAT B CLAW DEALS 2X POWER AND",
-		line3:   "CRACKS ARMORED SHELLS RIGHT OPEN!",
+		line1:   "MRROW! +2 HEARTS FOR YOU!",
+		line2:   "TIP: SWAP TO PURE CAT WITH C",
+		line3:   "AND CLAW SHELLS WITH B!",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... +2 HEARTS FOR YOU, PAPRIKA!",
-		line2:   "THE MEADOW STAR CHIME ONCE KEPT",
-		line3:   "THESE SKY FIELDS WARM AND SUNNY!",
+		line1:   "MEW... +2 HEARTS, PAPRIKA!",
+		line2:   "THE MEADOW CHIME ONCE KEPT",
+		line3:   "THESE FIELDS WARM AND SUNNY!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! PAPER BALL +3 STAR TREATS!",
-		line2:   "TIP: RIDE WINDMILL UPDRAFTS HIGH",
-		line3:   "AND FLUTTER GLIDE ACROSS THE SKY!",
+		line1:   "MRROW! FRESH PAPER BALL +3!",
+		line2:   "TIP: RIDE WINDMILL UPDRAFTS",
+		line3:   "AND FLUTTER GLIDE HIGH!",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... TAKE THIS TWIN-SPIN HALO!",
-		line2:   "LONGER REACH, APEX SPIN MULTI-HIT,",
-		line3:   "AND IT MAGNETS STAR TREATS BACK!",
+		line1:   "MEW... +2 HEARTS! STAY SHARP!",
+		line2:   "TIP: THROW YOUR HALO TO HIT",
+		line3:   "BELLS AND SNAG STAR TREATS!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! LEARN MY POUNCE LUNGE!",
-		line2:   "HOLD LEFT OR RIGHT + B AS PURE CAT",
-		line3:   "TO DASH RIGHT THROUGH FOES FAST!",
+		line1:   "MRROW! +2 HEARTS! GO GET EM!",
+		line2:   "TIP: STAY QUICK ON YOUR PAWS",
+		line3:   "WHEN CROSSING HARBOR DECKS!",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... +2 HEARTS! STAY BRAVE!",
-		line2:   "CAPTAIN TICKTOCK'S SHIELD BLOCKS:",
-		line3:   "STRIKE BEHIND OR REFLECT HIS ORBS!",
+		line1:   "MEW... +2 HEARTS! BE BRAVE!",
+		line2:   "TICKTOCK'S SHIELD BLOCKS:",
+		line3:   "STRIKE BEHIND OR REFLECT!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! FRESH BALL +3 STAR TREATS!",
-		line2:   "SECRET TIP: USE PURE CAT FORM IN",
-		line3:   "THE LOWER CRYSTAL VAULT TUNNEL!",
+		line1:   "MRROW! FRESH PAPER BALL +3!",
+		line2:   "SECRET TIP: USE PURE CAT IN",
+		line3:   "THE LOWER CRYSTAL TUNNEL!",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... BEHOLD THE SERAPH CRESCENT!",
-		line2:   "HALO THROW FIRES A PIERCING WAVE",
-		line3:   "THAT SUPER-REFLECTS DREAM-ORBS!",
+		line1:   "MEW... +2 HEARTS! SHINE ON!",
+		line2:   "TIP: REFLECT DREAM-ORBS BACK",
+		line3:   "WITH YOUR GOLDEN HALO!",
 	},
 	{
 		speaker: speakerShoyu,
-		line1:   "MRROW! +2 HEARTS FOR THE FINALE!",
+		line1:   "MRROW! +2 HEARTS FOR NEMU!",
 		line2:   "COUNT NEMU IS JUST UP AHEAD!",
-		line3:   "GO RING THAT CROWN STAR CHIME!",
+		line3:   "GO RING THAT CROWN CHIME!",
 	},
 	{
 		speaker: speakerSophie,
-		line1:   "MEW... FULL 4 HEARTS BLESSING!",
+		line1:   "MEW... FULL HEARTS BLESSING!",
 		line2:   "WE BELIEVE IN YOU, PAPRIKA!",
-		line3:   "SHINE BRIGHT IN THE FINAL BATTLE!",
+		line3:   "SHINE BRIGHT IN THE FINALE!",
 	},
 }
 
 //chibiten:rodata
-var creditsLines = [36]string{
+var creditsLines = [37]string{
 	"CHIBI TENSHI",
 	"THE FIVE STAR CHIMES",
 	"",
@@ -403,6 +439,7 @@ var creditsLines = [36]string{
 	"SHOYU - AMBER-EYED PAL",
 	"SOPHIE - STARRY-EYED PAL",
 	"KING GRUMBLEPUFF",
+	"QUEEN HONEYBELL",
 	"CAPTAIN TICKTOCK",
 	"COUNT NEMU, LORD OF NAPTIME",
 	"",
@@ -433,6 +470,38 @@ var creditsLines = [36]string{
 	"THE END!",
 }
 
+//chibiten:rodata
+var awarenessPage0Lines = [12]string{
+	"IN LOVING MEMORY OF PAPRIKA",
+	"",
+	"DEDICATED TO PAPRIKA, THE REAL",
+	"LITTLE ANGEL CAT WHO INSPIRED",
+	"CHIBI TENSHI.",
+	"",
+	"SHE PASSED AWAY FROM FELINE",
+	"LOW-GRADE LYMPHOMA, LEAVING",
+	"HER SWEET SPIRIT IN EVERY SKY",
+	"AND STAR CHIME OF THIS WORLD.",
+	"",
+	"FOREVER LOVED, NEVER FORGOTTEN.",
+}
+
+//chibiten:rodata
+var awarenessPage1Lines = [12]string{
+	"FELINE LOW-GRADE LYMPHOMA",
+	"(SMALL-CELL LYMPHOMA IN CATS)",
+	"",
+	"WATCH FOR EARLY SIGNS:",
+	"- GRADUAL WEIGHT LOSS",
+	"- CHRONIC VOMITING OR DIARRHEA",
+	"- APPETITE OR ENERGY CHANGES",
+	"",
+	"ASK YOUR VET ABOUT CHECKUPS AND",
+	"ABDOMINAL ULTRASOUND. CAUGHT",
+	"EARLY, THIS TREATABLE CONDITION",
+	"GIVES CATS MANY HAPPY YEARS.",
+}
+
 func getCutsceneHeader(cutID uint8) string {
 	if int(cutID) >= len(cutsceneHeaders) {
 		return ""
@@ -451,6 +520,8 @@ func getCutsceneBoxCount(cutID uint8) uint8 {
 		return uint8(len(cutS1PreBossBoxes))
 	case cutS1Clear:
 		return uint8(len(cutS1ClearBoxes))
+	case cutS2PreBoss:
+		return uint8(len(cutS2PreBossBoxes))
 	case cutS2Clear:
 		return uint8(len(cutS2ClearBoxes))
 	case cutS3PreBoss:
@@ -493,6 +564,10 @@ func getCutsceneBox(cutID, boxIdx uint8) cutsceneBox {
 	case cutS1Clear:
 		if int(boxIdx) < len(cutS1ClearBoxes) {
 			return cutS1ClearBoxes[boxIdx]
+		}
+	case cutS2PreBoss:
+		if int(boxIdx) < len(cutS2PreBossBoxes) {
+			return cutS2PreBossBoxes[boxIdx]
 		}
 	case cutS2Clear:
 		if int(boxIdx) < len(cutS2ClearBoxes) {
@@ -557,4 +632,30 @@ func getCreditsLine(idx uint8) string {
 		return ""
 	}
 	return creditsLines[idx]
+}
+
+func getAwarenessPageLineCount(page uint8) uint8 {
+	if page == 0 {
+		return uint8(len(awarenessPage0Lines))
+	}
+	if page == 1 {
+		return uint8(len(awarenessPage1Lines))
+	}
+	return 0
+}
+
+func getAwarenessPageLine(page, idx uint8) string {
+	if page == 0 {
+		if int(idx) < len(awarenessPage0Lines) {
+			return awarenessPage0Lines[idx]
+		}
+		return ""
+	}
+	if page == 1 {
+		if int(idx) < len(awarenessPage1Lines) {
+			return awarenessPage1Lines[idx]
+		}
+		return ""
+	}
+	return ""
 }

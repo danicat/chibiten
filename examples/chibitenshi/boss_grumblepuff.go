@@ -14,9 +14,15 @@
 
 package main
 
-// updateKingGrumblepuff drives Stage 1 Boss King Grumblepuff (5 HP, 2 phases).
+// updateKingGrumblepuff drives Stage 1 Boss King Grumblepuff (6 HP, 2 phases).
+// Both phases cycle cleanly through 3 distinct patterns (0 -> 1 -> 2 -> 0):
+//
+//	0: Storm-Cloud Bounce (single hop P1, 2 chained hops P2)
+//	1: Thunder-Puff Shockwave Roll (low wall-bouncing roll; emits floor shockwave on bounce in P2)
+//	2: Nectar-Storm Orb Volley (low reflectable orb P1; staggered low + high orbs P2)
 func (g *chibiTenshiGame) updateKingGrumblepuff(desc *stageDesc, px int16) {
 	b := &g.boss
+	floorY := bossFloorY(desc)
 	minX := g.arenaSealX + 40
 	maxX := g.arenaSealX + 280
 	fPhase := uint8(g.frame & 3)
@@ -30,9 +36,30 @@ func (g *chibiTenshiGame) updateKingGrumblepuff(desc *stageDesc, px int16) {
 		b.frameIdx = uint8((g.frame >> 3) & 3)
 		return
 
+	case bStateStunned:
+		b.vx = 0
+		b.vy = 0
+		if b.y < floorY {
+			b.y = min(b.y+4, floorY)
+		} else {
+			b.y = floorY
+		}
+		b.frameIdx = grumbleFrameDefeat
+		if (b.timer & 15) == 0 {
+			g.spawnParticle(b.x, b.y-42, 0, -1, 16, partStunStar)
+		}
+		if b.timer == 0 {
+			grumbleNextPattern(b)
+		}
+		return
+
 	case bStateTransition:
-		if b.y < arenaFloorY {
-			b.y = min(b.y+4, arenaFloorY)
+		b.vx = 0
+		b.vy = 0
+		if b.y < floorY {
+			b.y = min(b.y+4, floorY)
+		} else {
+			b.y = floorY
 		}
 		b.frameIdx = 4 + uint8((b.timer>>2)&1)
 		if (b.timer & 7) == 0 {
@@ -40,6 +67,16 @@ func (g *chibiTenshiGame) updateKingGrumblepuff(desc *stageDesc, px int16) {
 			g.spawnParticle(b.x+12, b.y-28, 1, -1, 16, partSparkle)
 		}
 		if b.timer == 0 {
+			if g.countArenaPaperBalls() < 2 {
+				dropX := g.arenaSealX + 160
+				if abs16(dropX-b.x) < 48 {
+					dropX = g.arenaSealX + 80
+					if b.x < g.arenaSealX+160 {
+						dropX = g.arenaSealX + 240
+					}
+				}
+				g.spawnArenaBallAt(dropX, floorY-128)
+			}
 			b.attackIdx = 0
 			b.subStep = 0
 			b.state = bStateTelegraph
@@ -50,6 +87,9 @@ func (g *chibiTenshiGame) updateKingGrumblepuff(desc *stageDesc, px int16) {
 	case bStateDefeat:
 		b.frameIdx = grumbleFrameDefeat
 		if b.timer > 60 {
+			if b.y < floorY {
+				b.y = min(b.y+4, floorY)
+			}
 			if (b.timer & 7) == 0 {
 				g.spawnParticle(b.x, b.y-24, 0, -1, 18, partFeather)
 			}
@@ -69,209 +109,246 @@ func (g *chibiTenshiGame) updateKingGrumblepuff(desc *stageDesc, px int16) {
 		return
 	}
 
-	if b.phase == 1 {
-		g.updateGrumblePhase1(minX, maxX, px, fPhase)
-		return
+	isP2 := b.phase >= 2
+	switch b.attackIdx {
+	case 0:
+		g.updateGrumbleBounce(minX, maxX, floorY, px, fPhase, isP2)
+	case 1:
+		g.updateGrumbleRoll(minX, maxX, floorY, px, fPhase, isP2)
+	default:
+		g.updateGrumbleOrbVolley(floorY, px, isP2)
 	}
-	g.updateGrumblePhase2(minX, maxX, px, fPhase)
 }
 
-func (g *chibiTenshiGame) updateGrumblePhase1(minX, maxX, px int16, fPhase uint8) {
+// grumbleNextPattern advances King Grumblepuff's 0 -> 1 -> 2 -> 0 attack cycle
+// and arms the telegraph timer for the incoming pattern.
+func grumbleNextPattern(b *bossState) {
+	b.attackIdx++
+	if b.attackIdx >= 3 {
+		b.attackIdx = 0
+	}
+	b.subStep = 0
+	b.vx = 0
+	b.vy = 0
+	b.state = bStateTelegraph
+	switch b.attackIdx {
+	case 0:
+		b.timer = 24
+	case 1:
+		b.timer = 28
+	default:
+		b.timer = 30
+	}
+}
+
+// updateGrumbleBounce runs Pattern 0 — Storm-Cloud Bounce.
+// Counterplay: Pure Cat sprints under the leaping arc and scratches on landing.
+func (g *chibiTenshiGame) updateGrumbleBounce(minX, maxX, floorY, px int16, fPhase uint8, isP2 bool) {
 	b := &g.boss
-	// Phase 1 loop: Storm Hop (0) -> Storm Hop (1) -> Dream-Orb Puff (2).
-	if b.attackIdx <= 1 {
-		switch b.state {
-		case bStateTelegraph:
-			b.facingLeft = px < b.x
-			b.y = arenaFloorY
-			b.frameIdx = 4 + uint8((b.timer>>3)&1)
-			if b.timer == 0 {
-				b.state = bStateActive
-				b.timer = 64
-				if b.facingLeft {
-					b.vx = -7
-				} else {
-					b.vx = 7
-				}
-				b.vy = -22
-				playSFX(sfxJump)
-			}
-		case bStateActive:
-			b.x += stepQuarterPx(b.vx, fPhase)
-			b.y += stepQuarterPx(b.vy, fPhase)
-			b.bounceArenaWalls(minX, maxX, 7)
-			b.vy++
-			if b.vy < 0 {
-				b.frameIdx = grumbleFrameHopRise
+	hopSpeed := int16(7)
+	hopVY := int16(-22)
+	maxHops := uint8(1)
+	if isP2 {
+		hopSpeed = 10
+		hopVY = -24
+		maxHops = 2
+	}
+
+	switch b.state {
+	case bStateTelegraph:
+		b.facingLeft = px < b.x
+		b.y = floorY
+		b.frameIdx = 4 + uint8((b.timer>>3)&1)
+		if b.timer == 0 {
+			b.subStep = 0
+			b.state = bStateActive
+			if isP2 {
+				b.timer = 140
 			} else {
-				b.frameIdx = grumbleFrameHopFall
+				b.timer = 64
 			}
-			if (b.y >= arenaFloorY && b.vy > 0) || b.timer == 0 {
-				b.y = arenaFloorY
+			if b.facingLeft {
+				b.vx = -hopSpeed
+			} else {
+				b.vx = hopSpeed
+			}
+			b.vy = hopVY
+			playSFX(sfxJump)
+		}
+
+	case bStateActive:
+		b.x += stepQuarterPx(b.vx, fPhase)
+		b.y += stepQuarterPx(b.vy, fPhase)
+		b.bounceArenaWalls(minX, maxX, hopSpeed)
+		b.vy++
+		if b.vy < 0 {
+			b.frameIdx = grumbleFrameHopRise
+		} else {
+			b.frameIdx = grumbleFrameHopFall
+		}
+		if (b.y >= floorY && b.vy > 0) || b.timer == 0 {
+			b.y = floorY
+			b.subStep++
+			if b.subStep < maxHops && b.timer > 0 {
+				b.facingLeft = px < b.x
+				if b.facingLeft {
+					b.vx = -hopSpeed
+				} else {
+					b.vx = hopSpeed
+				}
+				b.vy = hopVY
+				b.shakeTimer = 2
+				playSFX(sfxJump)
+				g.spawnParticle(b.x-14, floorY-4, -1, -1, 12, partSparkle)
+				g.spawnParticle(b.x+14, floorY-4, 1, -1, 12, partSparkle)
+			} else {
 				b.vx = 0
 				b.vy = 0
-				b.shakeTimer = 2
-				playSFX(sfxEnemyBonk)
-				g.spawnParticle(b.x-14, arenaFloorY-4, -1, -1, 14, partSparkle)
-				g.spawnParticle(b.x+14, arenaFloorY-4, 1, -1, 14, partSparkle)
-				b.state = bStateRecover
-				b.timer = 20
-			}
-		case bStateRecover:
-			b.y = arenaFloorY
-			if b.timer > 12 {
-				b.frameIdx = grumbleFrameHopFall
-			} else {
-				b.frameIdx = uint8((g.frame >> 3) & 3)
-			}
-			if b.timer == 0 {
-				b.attackIdx++
-				b.state = bStateTelegraph
-				if b.attackIdx == 1 {
-					b.timer = 24
+				if isP2 {
+					b.shakeTimer = 4
 				} else {
-					b.timer = 30
+					b.shakeTimer = 2
+				}
+				playSFX(sfxEnemyBonk)
+				g.spawnParticle(b.x-14, floorY-4, -1, -1, 14, partSparkle)
+				g.spawnParticle(b.x+14, floorY-4, 1, -1, 14, partSparkle)
+				b.state = bStateRecover
+				if isP2 {
+					b.timer = 26
+				} else {
+					b.timer = 22
 				}
 			}
 		}
-		return
-	}
 
-	// Phase 1 Dream-Orb Puff (attackIdx == 2).
-	switch b.state {
-	case bStateTelegraph:
-		b.facingLeft = px < b.x
-		b.y = arenaFloorY
-		b.frameIdx = 4 + uint8((b.timer>>2)&1)
-		if b.timer == 0 {
-			g.spawnBossDreamOrb(arenaFloorY-20, 9)
-			b.state = bStateActive
-			b.timer = 12
-		}
-	case bStateActive:
-		b.frameIdx = 8 + uint8((b.timer>>2)&1)
-		if b.timer == 0 {
-			b.state = bStateRecover
-			b.timer = 36
-		}
 	case bStateRecover:
-		b.frameIdx = uint8((g.frame >> 3) & 3)
+		b.y = floorY
+		if b.timer > 12 {
+			b.frameIdx = grumbleFrameHopFall
+		} else {
+			b.frameIdx = uint8((g.frame >> 3) & 3)
+		}
 		if b.timer == 0 {
-			b.attackIdx = 0
-			b.state = bStateTelegraph
-			b.timer = 24
+			grumbleNextPattern(b)
 		}
 	}
 }
 
-func (g *chibiTenshiGame) updateGrumblePhase2(minX, maxX, px int16, fPhase uint8) {
+// updateGrumbleRoll runs Pattern 1 — Thunder-Puff Shockwave Roll.
+// Counterplay: Angel Form flutters overhead and tosses Halo Boomerang down.
+func (g *chibiTenshiGame) updateGrumbleRoll(minX, maxX, floorY, px int16, fPhase uint8, isP2 bool) {
 	b := &g.boss
-	// Phase 2 loop: Triple Bounce Slam (0) -> Twin Dream-Orb Puff (1).
-	if b.attackIdx == 0 {
-		switch b.state {
-		case bStateTelegraph:
-			b.facingLeft = px < b.x
-			b.y = arenaFloorY
-			b.frameIdx = 4 + uint8((b.timer>>2)&1)
-			if b.timer == 0 {
-				b.subStep = 0
-				b.state = bStateActive
-				b.timer = 200
-				if b.facingLeft {
-					b.vx = -10
-				} else {
-					b.vx = 10
-				}
-				b.vy = -24
-				playSFX(sfxJump)
-			}
-		case bStateActive:
-			b.x += stepQuarterPx(b.vx, fPhase)
-			b.y += stepQuarterPx(b.vy, fPhase)
-			b.bounceArenaWalls(minX, maxX, 10)
-			b.vy++
-			if b.vy < 0 {
-				b.frameIdx = grumbleFrameHopRise
-			} else {
-				b.frameIdx = grumbleFrameHopFall
-			}
-			if (b.y >= arenaFloorY && b.vy > 0) || b.timer == 0 {
-				b.y = arenaFloorY
-				b.subStep++
-				if b.subStep < 3 && b.timer > 0 {
-					b.facingLeft = px < b.x
-					if b.facingLeft {
-						b.vx = -10
-					} else {
-						b.vx = 10
-					}
-					b.vy = -24
-					b.shakeTimer = 2
-					playSFX(sfxJump)
-				} else {
-					b.vx = 0
-					b.vy = 0
-					b.shakeTimer = 4
-					playSFX(sfxEnemyBonk)
-					g.spawnParticle(b.x-16, arenaFloorY-4, -1, -1, 16, partSparkle)
-					g.spawnParticle(b.x+16, arenaFloorY-4, 1, -1, 16, partSparkle)
-					if g.countArenaPaperBalls() < 2 {
-						dropX := g.arenaSealX + 160
-						if abs16(dropX-b.x) < 48 {
-							dropX = g.arenaSealX + 80
-							if b.x < g.arenaSealX+160 {
-								dropX = g.arenaSealX + 240
-							}
-						}
-						g.spawnArenaBallAt(dropX, 48)
-					}
-					b.state = bStateRecover
-					b.timer = 42
-				}
-			}
-		case bStateRecover:
-			b.y = arenaFloorY
-			b.frameIdx = grumbleFrameDefeat
-			if (b.timer & 15) == 0 {
-				g.spawnParticle(b.x, b.y-42, 0, -1, 16, partStunStar)
-			}
-			if b.timer == 0 {
-				b.attackIdx = 1
-				b.subStep = 0
-				b.state = bStateTelegraph
-				b.timer = 32
-			}
-		}
-		return
+	rollSpeed := int16(10)
+	if isP2 {
+		rollSpeed = 13
 	}
 
-	// Phase 2 Twin Dream-Orb Puff (attackIdx == 1).
 	switch b.state {
 	case bStateTelegraph:
 		b.facingLeft = px < b.x
-		b.y = arenaFloorY
+		b.y = floorY
+		b.frameIdx = 4 + uint8((b.timer>>2)&1)
+		if (b.timer & 7) == 0 {
+			g.spawnParticle(b.x-14, b.y-24, -1, -1, 12, partSparkle)
+			g.spawnParticle(b.x+14, b.y-24, 1, -1, 12, partSparkle)
+		}
+		if b.timer == 0 {
+			if b.facingLeft {
+				b.vx = -rollSpeed
+			} else {
+				b.vx = rollSpeed
+			}
+			b.vy = 0
+			b.subStep = 0
+			b.state = bStateActive
+			b.timer = 56
+			playSFX(sfxFlutter)
+		}
+
+	case bStateActive:
+		b.y = floorY
+		b.x += stepQuarterPx(b.vx, fPhase)
+		b.frameIdx = 6 + uint8((g.frame>>2)&1)
+		if (b.timer & 7) == 0 {
+			g.spawnParticle(b.x, floorY-6, 0, -1, 12, partSparkle)
+		}
+		bounced := false
+		if b.x <= minX {
+			b.x = minX
+			b.vx = rollSpeed
+			b.facingLeft = false
+			bounced = true
+		} else if b.x >= maxX {
+			b.x = maxX
+			b.vx = -rollSpeed
+			b.facingLeft = true
+			bounced = true
+		}
+		if bounced {
+			b.subStep++
+			b.shakeTimer = 3
+			playSFX(sfxEnemyBonk)
+			g.spawnParticle(b.x, floorY-14, 0, -1, 14, partSparkle)
+			if isP2 {
+				waveVX := int16(10)
+				waveX := b.x + 16
+				if b.facingLeft {
+					waveVX = -10
+					waveX = b.x - 16
+				}
+				g.spawnProjectile(projShockwave, waveX, floorY-8, waveVX, 0, false)
+			}
+		}
+		if b.timer == 0 {
+			b.vx = 0
+			b.state = bStateRecover
+			b.timer = 24
+		}
+
+	case bStateRecover:
+		b.y = floorY
+		b.frameIdx = uint8((g.frame >> 3) & 3)
+		if b.timer == 0 {
+			grumbleNextPattern(b)
+		}
+	}
+}
+
+// updateGrumbleOrbVolley runs Pattern 2 — Nectar-Storm Orb Volley.
+// Counterplay: Angel Form Halo reflects a Dream-Orb to trigger bStateStunned, then Pure Cat Claw punishes.
+func (g *chibiTenshiGame) updateGrumbleOrbVolley(floorY, px int16, isP2 bool) {
+	b := &g.boss
+	switch b.state {
+	case bStateTelegraph:
+		b.facingLeft = px < b.x
+		b.y = floorY
 		b.frameIdx = 4 + uint8((b.timer>>2)&1)
 		if b.timer == 0 {
-			g.spawnBossDreamOrb(arenaFloorY-20, 9)
+			g.spawnBossDreamOrb(floorY-20, 9)
 			b.state = bStateActive
-			b.timer = 30
+			if isP2 {
+				b.timer = 30
+			} else {
+				b.timer = 14
+			}
 		}
+
 	case bStateActive:
+		b.y = floorY
 		b.frameIdx = 8 + uint8((b.timer>>2)&1)
-		if b.timer == 12 {
-			g.spawnBossDreamOrb(arenaFloorY-44, 9)
+		if isP2 && b.timer == 14 {
+			g.spawnBossDreamOrb(floorY-48, 9)
 		}
 		if b.timer == 0 {
 			b.state = bStateRecover
 			b.timer = 36
 		}
+
 	case bStateRecover:
+		b.y = floorY
 		b.frameIdx = uint8((g.frame >> 3) & 3)
 		if b.timer == 0 {
-			b.attackIdx = 0
-			b.subStep = 0
-			b.state = bStateTelegraph
-			b.timer = 24
+			grumbleNextPattern(b)
 		}
 	}
 }

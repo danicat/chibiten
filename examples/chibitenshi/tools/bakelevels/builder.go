@@ -17,9 +17,9 @@ package main
 import "fmt"
 
 const (
-	mapHeightTiles = 32
-	worldH         = 28
-	visibleRows    = worldH - 3
+	mapHeightTiles = 48
+	worldH         = 48
+	visibleRows    = 25 // 28 - 3 (top 3 screen rows reserved for VDP Window HUD)
 
 	// Collision nibble codes matching tilemap.Attr*.
 	AttrAir    uint8 = 0
@@ -72,7 +72,15 @@ func vdpWord(tileID uint16) uint16 {
 	return 0x6000 | (tileID & 0x07FF)
 }
 
-// GroundSpan fills columns [C0..C1] inclusive from TopRow down to row 27 with
+// vdpWordPrio encodes a frontal-priority Plane A foreground tile ID using Palette 3 (0x8000 | 0x6000).
+func vdpWordPrio(tileID uint16) uint16 {
+	if tileID == tileEmpty {
+		return 0
+	}
+	return 0x8000 | 0x6000 | (tileID & 0x07FF)
+}
+
+// GroundSpan fills columns [C0..C1] inclusive from TopRow down to row worldH-1 (47) with
 // tileMeadowBase ground strata and AttrSolid collision.
 type GroundSpan struct {
 	C0, C1 int
@@ -122,13 +130,15 @@ type HazardStrip struct {
 	R0, R1 int
 }
 
-// PropPlacement places non-colliding background decor ("flowers", "bush", "fence", "shrine")
-// resting on GroundRow. Props are strictly AttrAir and never overwrite solid/one-way/hazard tiles.
+// PropPlacement places non-colliding decor or frontal architectural props resting on GroundRow.
+// Props are strictly AttrAir and never overwrite solid/one-way/hazard tiles.
 type PropPlacement struct {
-	Kind      string // "flowers", "bush", "fence", "shrine"
+	Kind      string // "flowers", "bush", "fence", "shrine", "fg_pillar", "fg_arch", "fg_beam"
 	Col       int
 	GroundRow int
-	Span      int // width in tiles for "fence" (and optional repeat span for "flowers")
+	Span      int // width in tiles for "fence", "fg_arch", "fg_beam" (and optional repeat span for "flowers")
+	Height    int // height in tiles for "fg_pillar", "fg_arch", "fg_beam"
+	Prio      bool
 }
 
 // ParallaxBandSpec describes one Plane B cell-row parallax strip.
@@ -177,15 +187,18 @@ type StageSpec struct {
 	ChimeName        string
 	SongConst        string // songStage1..songStage5
 	BossSongConst    string // songBoss, songFinalBoss, or songNone ("" emits songNone)
-	WidthTiles       int    // 240, 280, 280, 300, 320
+	WidthTiles       int    // 240, 260, 280, 280, 300
 	ParallaxBands    []ParallaxBandSpec
 	SpawnX, SpawnY   int16
 	CheckpointX      int16
 	CheckpointY      int16
 	ShoyuX, ShoyuY   int16
 	SophieX, SophieY int16
-	ArenaLockCol     int // WidthTiles - 37
-	ArenaStartCol    int // WidthTiles - 40
+	ArenaLockCol     int    // WidthTiles - 37
+	ArenaStartCol    int    // WidthTiles - 40
+	BossGateCol      int    // WidthTiles - 42
+	ShrineX, ShrineY int16  // < 0 if none
+	ShrineUpgrade    string // "", "upgStarClaws", "upgTwinHalo", "upgPounceLunge", "upgSeraphWave"
 	BossConst        string
 	ClimaxBellsReq   uint8
 	ChimeX, ChimeY   int16
@@ -215,8 +228,8 @@ type BuiltStage struct {
 	Width    int
 	Tiles    [][mapHeightTiles]uint16
 	Attrs    [][mapHeightTiles]uint8
-	TilesROM []byte // Width * 32 * 2 bytes (column-major big-endian uint16)
-	AttrROM  []byte // Width * 16 bytes (column-major packed 4-bit highFirst)
+	TilesROM []byte // Width * 48 * 2 bytes (column-major big-endian uint16)
+	AttrROM  []byte // Width * 24 bytes (column-major packed 4-bit highFirst)
 }
 
 // Build compiles a declarative StageSpec into a column-major VDP nametable and packed collision map.
@@ -390,9 +403,13 @@ func Build(spec StageSpec) (*BuiltStage, error) {
 	}
 
 	// 8. Props (strictly AttrAir, never overwrite solid/one-way/hazard cells)
-	setAirProp := func(c, r int, tileID uint16) {
+	setAirProp := func(c, r int, tileID uint16, prio bool) {
 		if inBounds(c, r) && r < worldH && b.Attrs[c][r] == AttrAir {
-			b.Tiles[c][r] = vdpWord(tileID)
+			if prio {
+				b.Tiles[c][r] = vdpWordPrio(tileID)
+			} else {
+				b.Tiles[c][r] = vdpWord(tileID)
+			}
 		}
 	}
 	for i, pr := range spec.Props {
@@ -403,26 +420,66 @@ func Build(spec StageSpec) (*BuiltStage, error) {
 				span = 2
 			}
 			for dx := 0; dx < span; dx++ {
-				setAirProp(pr.Col+dx, pr.GroundRow-1, tileFlowersBase+uint16(dx&1))
+				setAirProp(pr.Col+dx, pr.GroundRow-1, tileFlowersBase+uint16(dx&1), pr.Prio)
 			}
 		case "bush":
-			setAirProp(pr.Col, pr.GroundRow-2, tileBushBase)
-			setAirProp(pr.Col+1, pr.GroundRow-2, tileBushBase+1)
-			setAirProp(pr.Col, pr.GroundRow-1, tileBushBase+2)
-			setAirProp(pr.Col+1, pr.GroundRow-1, tileBushBase+3)
+			setAirProp(pr.Col, pr.GroundRow-2, tileBushBase, pr.Prio)
+			setAirProp(pr.Col+1, pr.GroundRow-2, tileBushBase+1, pr.Prio)
+			setAirProp(pr.Col, pr.GroundRow-1, tileBushBase+2, pr.Prio)
+			setAirProp(pr.Col+1, pr.GroundRow-1, tileBushBase+3, pr.Prio)
 		case "fence":
 			span := pr.Span
 			if span <= 0 {
 				span = 2
 			}
 			for dx := 0; dx < span; dx++ {
-				setAirProp(pr.Col+dx, pr.GroundRow-1, tileFenceBase+uint16(dx&1))
+				setAirProp(pr.Col+dx, pr.GroundRow-1, tileFenceBase+uint16(dx&1), pr.Prio)
 			}
 		case "shrine":
 			for dy := 0; dy < 4; dy++ {
 				for dx := 0; dx < 4; dx++ {
-					setAirProp(pr.Col+dx, pr.GroundRow-4+dy, tileShrineBase+uint16(dy*4+dx))
+					setAirProp(pr.Col+dx, pr.GroundRow-4+dy, tileShrineBase+uint16(dy*4+dx), pr.Prio)
 				}
+			}
+		case "fg_pillar":
+			h := pr.Height
+			if h <= 0 {
+				h = 6
+			}
+			for dy := 0; dy < h; dy++ {
+				for dx := 0; dx < 2; dx++ {
+					setAirProp(pr.Col+dx, pr.GroundRow-h+dy, tilePillarBase+uint16(dy&3)*4+uint16(dx&3), true)
+				}
+			}
+		case "fg_arch":
+			span := pr.Span
+			if span < 3 {
+				span = 4
+			}
+			h := pr.Height
+			if h < 3 {
+				h = 5
+			}
+			// Top lintel at dy = 0 across dx = 0..span-1.
+			for dx := 0; dx < span; dx++ {
+				setAirProp(pr.Col+dx, pr.GroundRow-h, tileTunnelBase+uint16(dx&3), true)
+			}
+			// Left pillar (dx = 0) and right pillar (dx = span-1) for dy = 1..h-1.
+			for dy := 1; dy < h; dy++ {
+				setAirProp(pr.Col, pr.GroundRow-h+dy, tilePillarBase+uint16(dy&3)*4, true)
+				setAirProp(pr.Col+span-1, pr.GroundRow-h+dy, tilePillarBase+uint16(dy&3)*4+uint16((span-1)&3), true)
+			}
+		case "fg_beam":
+			span := pr.Span
+			if span <= 0 {
+				span = 4
+			}
+			h := pr.Height
+			if h <= 0 {
+				h = 5
+			}
+			for dx := 0; dx < span; dx++ {
+				setAirProp(pr.Col+dx, pr.GroundRow-h, tileTunnelBase+8+uint16(dx&3), true)
 			}
 		default:
 			return nil, fmt.Errorf("stage %d: Props[%d] unknown prop kind %q", spec.Index+1, i, pr.Kind)

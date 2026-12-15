@@ -41,31 +41,33 @@ const (
 	songEnding     uint8 = 12 // CSB 11: Five Chimes, Endless Sky
 )
 
-// SFX (CSB IDs 0..22 -> Go constants 1..23)
+// SFX (CSB IDs 0..24 -> Go constants 1..25)
 const (
-	sfxJump        uint8 = 1  // CSB SFX 0: jump
-	sfxFlutter     uint8 = 2  // CSB SFX 1: flutter
-	sfxTransform   uint8 = 3  // CSB SFX 2: transform
-	sfxFood        uint8 = 4  // CSB SFX 3: food
-	sfxStar        uint8 = 5  // CSB SFX 4: star
-	sfxPaper       uint8 = 6  // CSB SFX 5: paper
-	sfxReunion     uint8 = 7  // CSB SFX 6: reunion
-	sfxStart       uint8 = 8  // CSB SFX 7: start
-	sfxHaloThrow   uint8 = 9  // CSB SFX 8: halo_throw
-	sfxEnemyBonk   uint8 = 10 // CSB SFX 9: enemy_bonk
-	sfxEnemyDefeat uint8 = 11 // CSB SFX 10: enemy_defeat
-	sfxOrbReflect  uint8 = 12 // CSB SFX 11: orb_reflect
-	sfxPlayerHurt  uint8 = 13 // CSB SFX 12: player_hurt
-	sfxBounceCloud uint8 = 14 // CSB SFX 13: bounce_cloud
-	sfxBellSwitch  uint8 = 15 // CSB SFX 14: bell_switch
-	sfxGateOpen    uint8 = 16 // CSB SFX 15: gate_open
-	sfxCheckpoint  uint8 = 17 // CSB SFX 16: checkpoint
-	sfxBossHit     uint8 = 18 // CSB SFX 17: boss_hit
-	sfxBossDefeat  uint8 = 19 // CSB SFX 18: boss_defeat
-	sfxTextBlip    uint8 = 20 // CSB SFX 19: text_blip
-	sfxTunnelDeny  uint8 = 21 // CSB SFX 20: tunnel_deny
-	sfxClawScratch uint8 = 22 // CSB SFX 21: claw_scratch
-	sfxUpgradeGet  uint8 = 23 // CSB SFX 22: upgrade_get
+	sfxJump          uint8 = 1  // CSB SFX 0: jump
+	sfxFlutter       uint8 = 2  // CSB SFX 1: flutter
+	sfxTransform     uint8 = 3  // CSB SFX 2: transform
+	sfxFood          uint8 = 4  // CSB SFX 3: food
+	sfxStar          uint8 = 5  // CSB SFX 4: star
+	sfxPaper         uint8 = 6  // CSB SFX 5: paper
+	sfxReunion       uint8 = 7  // CSB SFX 6: reunion
+	sfxStart         uint8 = 8  // CSB SFX 7: start
+	sfxHaloThrow     uint8 = 9  // CSB SFX 8: halo_throw
+	sfxEnemyBonk     uint8 = 10 // CSB SFX 9: enemy_bonk
+	sfxEnemyDefeat   uint8 = 11 // CSB SFX 10: enemy_defeat
+	sfxOrbReflect    uint8 = 12 // CSB SFX 11: orb_reflect
+	sfxPlayerHurt    uint8 = 13 // CSB SFX 12: player_hurt
+	sfxBounceCloud   uint8 = 14 // CSB SFX 13: bounce_cloud
+	sfxBellSwitch    uint8 = 15 // CSB SFX 14: bell_switch
+	sfxGateOpen      uint8 = 16 // CSB SFX 15: gate_open
+	sfxCheckpoint    uint8 = 17 // CSB SFX 16: checkpoint
+	sfxBossHit       uint8 = 18 // CSB SFX 17: boss_hit
+	sfxBossDefeat    uint8 = 19 // CSB SFX 18: boss_defeat
+	sfxTextBlip      uint8 = 20 // CSB SFX 19: text_blip
+	sfxTunnelDeny    uint8 = 21 // CSB SFX 20: tunnel_deny
+	sfxClawScratch   uint8 = 22 // CSB SFX 21: claw_scratch
+	sfxUpgradeGet    uint8 = 23 // CSB SFX 22: upgrade_get
+	sfxBossWarning   uint8 = 24 // CSB SFX 23: boss_warning
+	sfxAbilityUnlock uint8 = 25 // CSB SFX 24: ability_unlock
 )
 
 var (
@@ -111,7 +113,7 @@ func pauseAudio(paused bool) {
 }
 
 func playSFX(id uint8) {
-	if !musStarted || id == 0 || id > sfxUpgradeGet {
+	if !musStarted || id == 0 || id > sfxAbilityUnlock {
 		return
 	}
 	csb.PlaySFX(id - 1)

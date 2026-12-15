@@ -19,6 +19,7 @@ import (
 
 	"github.com/danicat/chibiten/input"
 	"github.com/danicat/chibiten/physics"
+	"github.com/danicat/chibiten/tilemap"
 )
 
 // TestChibiTenshiShowcaseAndStage1Mechanics covers Title, Intro Cutscene, and every
@@ -79,7 +80,8 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	s.qaShot("03_stage1_meadow.png")
 
 	// 4. Jump & Flutter Glide (hold BtnA while falling).
-	s.placePlayer(100, 168, true)
+	s.placePlayer(100, stage1Desc.spawnY, true)
+	s.step(0)
 	s.step(input.BtnA)
 	if paprikaBody.VY >= 0 {
 		t.Fatalf("expected jump to set negative VY, got %d", paprikaBody.VY)
@@ -95,7 +97,7 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	if !sawFlutter {
 		t.Fatal("expected holding BtnA while falling to activate Flutter Glide")
 	}
-	s.run(input.BtnA, 2)
+	s.run(input.BtnA, 6)
 	if !tenshiGame.fluttering || tenshiGame.paprikaDrawAct != actJump || tenshiGame.paprikaDrawIdx < 4 || tenshiGame.paprikaDrawIdx > 7 {
 		t.Fatalf("expected mid-air Cat-Girl Flutter-Glide frame (actJump F4..F7), got flutter=%v act=%d idx=%d",
 			tenshiGame.fluttering, tenshiGame.paprikaDrawAct, tenshiGame.paprikaDrawIdx)
@@ -148,7 +150,7 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	}
 
 	// 7. Pure Cat paper-ball carry, zero companion stealing, Cat-Girl "WOAH!" gag, Down+BtnB drop, and BtnB toss.
-	s.placePlayer(156, 168, true)
+	s.placePlayer(stage1Desc.balls[0].x-16, stage1Desc.spawnY, true)
 	tenshiGame.facingLeft = false
 	tenshiGame.transformTimer = 0
 	tenshiGame.hitstop = 0
@@ -170,7 +172,7 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	}
 	s.qaShot("17_action_cat_carry.png")
 
-	// 7b. Stationary companions never follow or steal carried balls.
+	// 7b. Stationary companions never follow or steal carried balls (Stage 1 has Shoyu, Sophie absent).
 	s.placePlayer(stage1Desc.shoyuX-24, stage1Desc.shoyuY-8, true)
 	s.run(input.BtnRight, 16)
 	if tenshiGame.shoyu.x != stage1Desc.shoyuX || tenshiGame.shoyu.y != stage1Desc.shoyuY {
@@ -181,15 +183,8 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("Shoyu must never steal carried ball (carriedBall=%d carried=%v)",
 			tenshiGame.carriedBall, tenshiGame.balls[ballIdx].carried)
 	}
-	s.placePlayer(stage1Desc.sophieX-24, stage1Desc.sophieY-8, true)
-	s.run(input.BtnRight, 16)
-	if tenshiGame.sophie.x != stage1Desc.sophieX || tenshiGame.sophie.y != stage1Desc.sophieY {
-		t.Fatalf("Sophie moved from (%d,%d) to (%d,%d)",
-			stage1Desc.sophieX, stage1Desc.sophieY, tenshiGame.sophie.x, tenshiGame.sophie.y)
-	}
-	if tenshiGame.carriedBall != ballIdx || !tenshiGame.balls[ballIdx].carried {
-		t.Fatalf("Sophie must never steal carried ball (carriedBall=%d carried=%v)",
-			tenshiGame.carriedBall, tenshiGame.balls[ballIdx].carried)
+	if tenshiGame.sophie.x >= 0 {
+		t.Fatalf("expected Sophie absent in Stage 1 (sophieX < 0), got x=%d", tenshiGame.sophie.x)
 	}
 
 	// 7c. Cat-Girl "WOAH!" F0..F1 mouth-ball -> auto-drop at woahTimer==22 -> F2..F3 :O recoil.
@@ -242,11 +237,29 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 			tenshiGame.carriedBall, tenshiGame.balls[ballIdx].armed, tenshiGame.balls[ballIdx].vx)
 	}
 
-	// 8. Cat-Tunnel ceiling block.
+	// 8. Cat-Tunnel ceiling block (locate a 3-tile-high tunnel dynamically in Stage 1).
+	m1 := &stage1Map
+	tunX, tunY := int16(-1), int16(-1)
+	for col := int16(10); col < int16(m1.WidthTiles)-10 && tunX < 0; col++ {
+		for row := int16(6); row < int16(m1.HeightTiles)-2; row++ {
+			if stageAttrAtTile(m1, col, row) == tilemap.AttrSolid &&
+				stageAttrAtTile(m1, col, row-1) == tilemap.AttrAir &&
+				stageAttrAtTile(m1, col, row-2) == tilemap.AttrAir &&
+				stageAttrAtTile(m1, col, row-3) == tilemap.AttrAir &&
+				stageAttrAtTile(m1, col, row-4) == tilemap.AttrSolid {
+				tunX = col*8 + 4
+				tunY = row*8 - 8
+				break
+			}
+		}
+	}
+	if tunX < 0 {
+		t.Fatal("expected Stage 1 to contain a 24px Cat-Tunnel")
+	}
 	tenshiGame.setForm(formPureCat)
 	tenshiGame.transformTimer = 0
 	tenshiGame.blockedSwapTimer = 0
-	s.placePlayer(800, 168, true)
+	s.placePlayer(tunX, tunY, true)
 	s.press(input.BtnC)
 	if tenshiGame.form != formPureCat || tenshiGame.blockedSwapTimer == 0 {
 		t.Fatalf("expected Cat-Tunnel ceiling to block Cat-Girl swap, got form=%d blockedSwapTimer=%d",
@@ -279,11 +292,11 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	s.qaShot("15_action_claw_scratch.png")
 	s.run(0, 16)
 
-	s.placePlayer(stage1Desc.sophieX-32, stage1Desc.sophieY-8, true)
+	s.placePlayer(stage1Desc.shoyuX+32, stage1Desc.shoyuY-8, true)
 	tenshiGame.facingLeft = false
 	s.run(0, 6)
 	if tenshiGame.form != formPureCat || tenshiGame.carriedBall >= 0 || tenshiGame.paprikaDrawAct != actIdle {
-		t.Fatalf("expected Pure Cat Idle beside Sophie, got form=%d carried=%d act=%d",
+		t.Fatalf("expected Pure Cat Idle beside Shoyu, got form=%d carried=%d act=%d",
 			tenshiGame.form, tenshiGame.carriedBall, tenshiGame.paprikaDrawAct)
 	}
 	s.qaShot("19_action_cat_idle_scale.png")
@@ -461,12 +474,8 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected cutNpcS1Shoyu active, got active=%v isNpc=%v cutID=%d",
 			tenshiGame.cutscene.active, tenshiGame.cutscene.isNpc, tenshiGame.cutscene.cutID)
 	}
-	if (tenshiGame.save.upgrades & upgStarClaws) == 0 {
-		t.Fatalf("expected Stage 1 Shoyu to unlock upgStarClaws, got upgrades=0x%02x", tenshiGame.save.upgrades)
-	}
-	var sramBuf [savePayloadSize]byte
-	if n, ok, err := tenshiStore.Load(0, sramBuf[:]); err != nil || !ok || n < savePayloadSize || ((sramBuf[2]>>4)&upgStarClaws) == 0 {
-		t.Fatalf("expected upgStarClaws persisted in PAP2 SRAM, got n=%d ok=%v err=%v byte2=0x%02x", n, ok, err, sramBuf[2])
+	if (tenshiGame.save.upgrades & upgStarClaws) != 0 {
+		t.Fatalf("expected Stage 1 Shoyu NOT to grant free upgStarClaws, got upgrades=0x%02x", tenshiGame.save.upgrades)
 	}
 	s.run(0, 8)
 	s.step(input.BtnA)
@@ -484,18 +493,16 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 			tenshiGame.cutscene.active, tenshiGame.cutscene.restorePlane)
 	}
 
-	tenshiGame.hp = 2
-	s.placePlayer(stage1Desc.sophieX-24, stage1Desc.sophieY-8, true)
-	s.run(0, 3)
-	if tenshiGame.nearNpc != 2 {
-		t.Fatalf("expected nearNpc=2 next to Sophie, got %d", tenshiGame.nearNpc)
+	// 11b. Stage 1 hidden Star Shrine unlocks upgStarClaws & persists in PAP2 SRAM.
+	s.placePlayer(stage1Desc.shrineX+12, stage1Desc.shrineY+16, true)
+	s.step(0)
+	if (tenshiGame.save.upgrades & upgStarClaws) == 0 {
+		t.Fatalf("expected Stage 1 Star Shrine to unlock upgStarClaws, got upgrades=0x%02x", tenshiGame.save.upgrades)
 	}
-	s.press(input.BtnUp)
-	if !tenshiGame.cutscene.active || !tenshiGame.cutscene.isNpc || tenshiGame.cutscene.cutID != cutNpcS1Sophie || tenshiGame.hp != maxHP {
-		t.Fatalf("expected Stage 1 Sophie heal & dialogue, got active=%v cut=%d hp=%d",
-			tenshiGame.cutscene.active, tenshiGame.cutscene.cutID, tenshiGame.hp)
+	var sramBuf [savePayloadSize]byte
+	if n, ok, err := tenshiStore.Load(0, sramBuf[:]); err != nil || !ok || n < savePayloadSize || ((sramBuf[2]>>4)&upgStarClaws) == 0 {
+		t.Fatalf("expected upgStarClaws persisted in PAP2 SRAM, got n=%d ok=%v err=%v byte2=0x%02x", n, ok, err, sramBuf[2])
 	}
-	s.skipBanter()
 
 	// 12. Checkpoint Shrine activation.
 	cpIdx := findGizmoIdx(t, gizmoCheckpoint)
@@ -550,30 +557,60 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 	t.Run("PureCatTransformWallNudgeAndCatTunnelWalk", func(t *testing.T) {
 		s := newShowcase(t)
 		s.startStageDirect(0)
-		// Walk Pure Cat cleanly through Cat-Tunnel 1A (cols 94..111, floor r22, ceiling r18).
+		// Walk Pure Cat cleanly across 48-row Stage 1 ground and verify camY vertical tracking.
 		tenshiGame.setForm(formPureCat)
 		tenshiGame.transformTimer = 0
-		s.placePlayer(94*8, 168, true)
+		s.placePlayer(48, stage1Desc.spawnY, true)
 		startX := int16(paprikaBody.X >> physics.SubShift9)
 		s.run(input.BtnRight, 32)
 		endX := int16(paprikaBody.X >> physics.SubShift9)
 		if endX < startX+40 {
-			t.Fatalf("expected Pure Cat to walk smoothly through Cat-Tunnel 1A, moved %d -> %d", startX, endX)
+			t.Fatalf("expected Pure Cat to walk smoothly across Stage 1, moved %d -> %d", startX, endX)
+		}
+		if tenshiGame.maxCamY != 160 || tenshiGame.camY <= 0 {
+			t.Fatalf("expected 48-row 2D vertical scrolling (maxCamY=160, camY>0), got maxCamY=%d camY=%d",
+				tenshiGame.maxCamY, tenshiGame.camY)
 		}
 
-		// Place Cat-Girl flush against Stage 5 solid Vault portcullis wall (cols 156..157, r3..15)
-		// at a walkable height, then verify Pure Cat widen-transform nudges cleanly out of the wall.
+		// Find any solid wall edge in Stage 5 with open space to its left, place Cat-Girl flush
+		// against it, and verify Pure Cat widen-transform nudges cleanly left out of the wall.
 		s.enterStage(4)
+		m5 := &stage5Map
+		wallCol := int16(-1)
+		wallRow := int16(-1)
+		for col := int16(10); col < int16(m5.WidthTiles)-10 && wallCol < 0; col++ {
+			for row := int16(8); row < int16(m5.HeightTiles)-8; row++ {
+				if stageAttrAtTile(m5, col, row) == tilemap.AttrSolid &&
+					stageAttrAtTile(m5, col, row-1) == tilemap.AttrSolid &&
+					stageAttrAtTile(m5, col, row-2) == tilemap.AttrSolid &&
+					stageAttrAtTile(m5, col-1, row) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-1, row-1) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-1, row-2) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-2, row) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-2, row-1) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-2, row-2) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-3, row) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-3, row-1) == tilemap.AttrAir &&
+					stageAttrAtTile(m5, col-3, row-2) == tilemap.AttrAir {
+					wallCol = col
+					wallRow = row
+					break
+				}
+			}
+		}
+		if wallCol < 0 {
+			t.Fatal("expected Stage 5 to contain a solid wall edge for transform-nudge test")
+		}
 		tenshiGame.setForm(formCatGirl)
 		tenshiGame.transformTimer = 0
-		s.placePlayer(156*8-7, 15*8, false)
+		s.placePlayer(wallCol*8-girlHalfW, wallRow*8, false)
 		s.press(input.BtnC)
 		if tenshiGame.form != formPureCat {
-			t.Fatalf("expected Cat-Girl near wall to nudge left and transform into Pure Cat, got form=%d", tenshiGame.form)
+			t.Fatalf("expected Cat-Girl near wall col %d to nudge left and transform into Pure Cat, got form=%d", wallCol, tenshiGame.form)
 		}
 		px := int16(paprikaBody.X >> physics.SubShift9)
-		if px+11 >= 156*8 {
-			t.Fatalf("expected Pure Cat right edge (%d) nudged clear of wall col 156 (%d)", px+11, 156*8)
+		if px+catHalfW > wallCol*8 {
+			t.Fatalf("expected Pure Cat right edge (%d) nudged clear of wall col %d (%d)", px+catHalfW, wallCol, wallCol*8)
 		}
 	})
 
@@ -640,7 +677,7 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 		gate := &tenshiGame.gizmos[gateIdx]
 		gate.triggered = false
 		gate.gateOffset = 0
-		// Pure Cat (22px tall) fits under the col 190 Cat-Tunnel ceiling (row 18), so closed gate pushes left.
+		// Closed Slumber Gate pushes Pure Cat left of gate.x.
 		tenshiGame.setForm(formPureCat)
 		s.placePlayer(gate.x-2, gate.y+40, true)
 		s.step(0)
@@ -649,13 +686,13 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 			t.Fatalf("expected closed Slumber Gate to push Pure Cat left of %d, got right edge %d",
 				gate.x, px+int16(paprikaBody.HitBox.Right))
 		}
-		// Cat-Girl (32px tall) would hit the col 190 Cat-Tunnel ceiling at row 18 on the left, so wall-safe pushout shifts right.
+		// Closed Slumber Gate pushes Cat-Girl clear of gate box (left or right depending on side).
 		tenshiGame.setForm(formCatGirl)
-		s.placePlayer(gate.x-2, gate.y+40, true)
+		s.placePlayer(gate.x+14, gate.y+40, true)
 		s.step(0)
 		pxWall := int16(paprikaBody.X >> physics.SubShift9)
 		if pxWall-int16(paprikaBody.HitBox.Left) < gate.x+16 {
-			t.Fatalf("expected wall-safe Slumber Gate pushout for Cat-Girl right of %d, got left edge %d",
+			t.Fatalf("expected closed Slumber Gate pushout for Cat-Girl right of %d, got left edge %d",
 				gate.x+16, pxWall-int16(paprikaBody.HitBox.Left))
 		}
 
@@ -683,11 +720,11 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 		// Set checkpoint reached and safe lastSafe coords.
 		tenshiGame.checkpointReached = true
 		tenshiGame.safeX = 120
-		tenshiGame.safeY = 168
+		tenshiGame.safeY = stage1Desc.spawnY
 		tenshiGame.hp = 3
 		tenshiGame.lives = 2
 		tenshiGame.invulnTimer = 0
-		s.placePlayer(420, 214, false)
+		s.placePlayer(420, stageHeightPx(&stage1Desc)-10, false)
 		s.step(0)
 		if tenshiGame.hp != 2 || tenshiGame.invulnTimer == 0 || tenshiGame.lungeTimer != 0 {
 			t.Fatalf("expected pit recovery to cost 1 HP and grant invuln, got hp=%d invuln=%d",
@@ -696,7 +733,7 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 		// At 1 HP, pit fall triggers death tumble and respawns at checkpoint with lives-1.
 		tenshiGame.hp = 1
 		tenshiGame.invulnTimer = 0
-		s.placePlayer(420, 214, false)
+		s.placePlayer(420, stageHeightPx(&stage1Desc)-10, false)
 		s.step(0)
 		if tenshiGame.deathTimer == 0 {
 			t.Fatal("expected pit fall at 1 HP to trigger death tumble")
@@ -714,11 +751,25 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 
 	t.Run("Stage5HazardsAndEvery3rdKillDropRecycling", func(t *testing.T) {
 		s := newShowcase(t)
-		s.startStageDirect(4) // Stage 5 has hazard gears (cols 56..99, r24..25) and 34 treats
-		// Touching hazard gears damages player.
+		s.startStageDirect(4) // Stage 5 has hazard gears
+		// Locate a Stage 5 hazard tile dynamically and verify touching it damages player.
+		m5 := &stage5Map
+		hazX, hazY := int16(-1), int16(-1)
+		for col := int16(0); col < int16(m5.WidthTiles) && hazX < 0; col++ {
+			for row := int16(0); row < int16(m5.HeightTiles); row++ {
+				if stageAttrAtTile(m5, col, row) == tilemap.AttrHazard {
+					hazX = col*8 + 4
+					hazY = row*8 - 2
+					break
+				}
+			}
+		}
+		if hazX < 0 {
+			t.Fatal("expected Stage 5 to contain AttrHazard tiles")
+		}
 		tenshiGame.hp = maxHP
 		tenshiGame.invulnTimer = 0
-		s.placePlayer(60*8, 24*8-4, false)
+		s.placePlayer(hazX, hazY, false)
 		s.step(0)
 		if tenshiGame.hp != maxHP-1 {
 			t.Fatalf("expected Stage 5 hazard gears to deal 1 damage, got hp=%d", tenshiGame.hp)
@@ -739,6 +790,86 @@ func TestPhysicsAndGizmoRegressions(t *testing.T) {
 		tenshiGame.stageStars = stage5Desc.starQuota
 		if tenshiGame.collectStarTreat(true) {
 			t.Fatal("collectStarTreat should return false when stageStars already reached starQuota")
+		}
+	})
+
+	t.Run("VerticalAndDiagonalScrollTileIntegrity", func(t *testing.T) {
+		s := newShowcase(t)
+		s.startStageDirect(0)
+		m := &stage1Map
+		w := m.WorldWidthTiles()
+		h := m.WorldHeightTiles()
+
+		// Disable enemies so camera sweeps are uninterrupted.
+		for i := range tenshiGame.enemies {
+			tenshiGame.enemies[i].active = false
+		}
+
+		assertVisiblePlaneA := func(label string) {
+			t.Helper()
+			cx := tenshiGame.camX
+			cy := tenshiGame.camY
+			if syb := clampScrollYB(cy); syb < 0 || syb > 32 {
+				t.Fatalf("%s: clampScrollYB(%d)=%d out of safe [0..32] range", label, cy, syb)
+			}
+			visCol0 := max(cx>>3, 0)
+			visCol1 := min((cx+319)>>3, w-1)
+			visRow0 := max((cy+24)>>3, 0)
+			visRow1 := min((cy+223)>>3, h-1)
+			vram := &s.host.VDP.VRAM
+			for wr := visRow0; wr <= visRow1; wr++ {
+				rowOff := uint16(wr&31) << 6
+				for wc := visCol0; wc <= visCol1; wc++ {
+					addr := uint16(0xC000) + ((rowOff | uint16(wc&63)) << 1)
+					got := (uint16(vram[addr]) << 8) | uint16(vram[addr+1])
+					want := readMapTile48(m, wc, wr)
+					if got != want {
+						t.Fatalf("%s: stale Plane A tile at world (%d,%d) cam=(%d,%d): got=0x%04x want=0x%04x (win=[%d..%d]x[%d..%d] pend=%d)",
+							label, wc, wr, cx, cy, got, want,
+							plane2DCol0, plane2DCol1, plane2DRow0, plane2DRow1, plane2DPendKind)
+					}
+				}
+			}
+		}
+
+		driveCam := func(cx, cy int16, label string) {
+			t.Helper()
+			tenshiGame.camX = cx
+			tenshiGame.camY = cy
+			tenshiGame.invulnTimer = 60
+			s.placePlayer(cx+140, cy+116, true)
+			s.step(0)
+			assertVisiblePlaneA(label)
+		}
+
+		// 1. Sub-tile vertical sweep across [0..16] (explicitly tests camY=7 -> bottom row 28).
+		for cy := int16(0); cy <= 16; cy++ {
+			driveCam(0, cy, "subtile-v")
+		}
+		if tenshiGame.camY != 16 {
+			t.Fatalf("expected camY=16 after subtile sweep, got %d", tenshiGame.camY)
+		}
+
+		// 2. Fast 4 px/f vertical drop across full [0..maxCamY] and 4 px/f ascent back to 0.
+		for cy := int16(0); cy <= tenshiGame.maxCamY; cy += 4 {
+			driveCam(0, cy, "fast-drop-v")
+		}
+		for cy := tenshiGame.maxCamY; cy >= 0; cy -= 4 {
+			driveCam(0, cy, "fast-rise-v")
+		}
+
+		// 3. Fast 4 px/f H + 4 px/f V diagonal sweeps (down-right, up-right, down-left, up-left).
+		for step := int16(0); step <= 40; step++ {
+			driveCam(step*4, step*4, "diag-down-right")
+		}
+		for step := int16(0); step <= 40; step++ {
+			driveCam(160+step*4, 160-step*4, "diag-up-right")
+		}
+		for step := int16(0); step <= 40; step++ {
+			driveCam(320-step*4, step*4, "diag-down-left")
+		}
+		for step := int16(0); step <= 40; step++ {
+			driveCam(160-step*4, 160-step*4, "diag-up-left")
 		}
 	})
 }

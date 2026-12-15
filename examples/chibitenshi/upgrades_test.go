@@ -28,14 +28,20 @@ func TestChibiTenshiUpgradesAndCombatMastery(t *testing.T) {
 	s := newShowcase(t)
 	s.startStageDirect(0)
 
-	// 1. UPGRADE 1: STARLIGHT CLAWS (upgStarClaws) via Stage 1 Shoyu.
+	// 1. UPGRADE 1: STARLIGHT CLAWS (upgStarClaws) earned via Stage 1 Star Shrine (NOT free NPC handout).
 	s.placePlayer(stage1Desc.shoyuX-24, stage1Desc.shoyuY-8, true)
 	s.step(0)
 	s.press(input.BtnUp)
-	if (tenshiGame.save.upgrades & upgStarClaws) == 0 {
-		t.Fatal("expected Stage 1 Shoyu to unlock upgStarClaws")
+	if (tenshiGame.save.upgrades & upgStarClaws) != 0 {
+		t.Fatal("expected Stage 1 Shoyu NOT to hand out free upgStarClaws")
 	}
 	s.skipBanter()
+	s.placePlayer(stage1Desc.shrineX+12, stage1Desc.shrineY+16, true)
+	s.step(0)
+	if (tenshiGame.save.upgrades&upgStarClaws) == 0 || tenshiGame.abilityBannerTimer == 0 || tenshiGame.abilityBannerID != upgStarClaws {
+		t.Fatalf("expected Stage 1 Star Shrine to unlock upgStarClaws with banner, got upg=0x%02x banner=%d/%d",
+			tenshiGame.save.upgrades, tenshiGame.abilityBannerTimer, tenshiGame.abilityBannerID)
+	}
 
 	tenshiGame.setForm(formPureCat)
 	tenshiGame.carriedBall = -1
@@ -70,25 +76,13 @@ func TestChibiTenshiUpgradesAndCombatMastery(t *testing.T) {
 	}
 	s.run(0, 22)
 
-	// 2. UPGRADE 2: TWIN-SPIN HALO (upgTwinHalo) via Stage 2 Sophie + Stage 2 Shoyu gift.
+	// 2. UPGRADE 2: TWIN-SPIN HALO (upgTwinHalo) via Stage 2 Star Shrine (Stage 2 is solo Paprika).
 	s.enterStage(1)
-	s.placePlayer(stage2Desc.sophieX, stage2Desc.sophieY-8, true)
+	s.placePlayer(stage2Desc.shrineX+12, stage2Desc.shrineY+16, true)
 	s.step(0)
-	s.press(input.BtnUp)
 	if (tenshiGame.save.upgrades & upgTwinHalo) == 0 {
-		t.Fatal("expected Stage 2 Sophie to unlock upgTwinHalo")
+		t.Fatal("expected Stage 2 Star Shrine to unlock upgTwinHalo")
 	}
-	s.skipBanter()
-
-	scoreBeforeShoyu := tenshiGame.score
-	s.placePlayer(stage2Desc.shoyuX, stage2Desc.shoyuY-8, true)
-	s.step(0)
-	s.press(input.BtnUp)
-	if tenshiGame.score < scoreBeforeShoyu+300 {
-		t.Fatalf("expected Stage 2 Shoyu to gift +3 Star Treats (+300 score), got %d -> %d",
-			scoreBeforeShoyu, tenshiGame.score)
-	}
-	s.skipBanter()
 
 	tenshiGame.setForm(formCatGirl)
 	tenshiGame.carriedBall = -1
@@ -127,15 +121,13 @@ func TestChibiTenshiUpgradesAndCombatMastery(t *testing.T) {
 			tenshiGame.treats[0].collected, starsBeforeMagnet, tenshiGame.stageStars)
 	}
 
-	// 3. UPGRADE 3: POUNCE LUNGE (upgPounceLunge) via Stage 3 Shoyu.
+	// 3. UPGRADE 3: POUNCE LUNGE (upgPounceLunge) via Stage 3 Star Shrine.
 	s.enterStage(2)
-	s.placePlayer(stage3Desc.shoyuX, stage3Desc.shoyuY-8, true)
+	s.placePlayer(stage3Desc.shrineX+12, stage3Desc.shrineY+16, true)
 	s.step(0)
-	s.press(input.BtnUp)
 	if (tenshiGame.save.upgrades & upgPounceLunge) == 0 {
-		t.Fatal("expected Stage 3 Shoyu to unlock upgPounceLunge")
+		t.Fatal("expected Stage 3 Star Shrine to unlock upgPounceLunge")
 	}
-	s.skipBanter()
 
 	tenshiGame.setForm(formPureCat)
 	tenshiGame.carriedBall = -1
@@ -168,15 +160,13 @@ func TestChibiTenshiUpgradesAndCombatMastery(t *testing.T) {
 			startX, endX, tenshiGame.enemies[0].active, tenshiGame.hp)
 	}
 
-	// 4. UPGRADE 4: SERAPH CRESCENT (upgSeraphWave) via Stage 4 Sophie.
+	// 4. UPGRADE 4: SERAPH CRESCENT (upgSeraphWave) via Stage 4 Star Shrine.
 	s.enterStage(3)
-	s.placePlayer(stage4Desc.sophieX, stage4Desc.sophieY-8, true)
+	s.placePlayer(stage4Desc.shrineX+12, stage4Desc.shrineY+16, true)
 	s.step(0)
-	s.press(input.BtnUp)
 	if (tenshiGame.save.upgrades & upgSeraphWave) == 0 {
-		t.Fatal("expected Stage 4 Sophie to unlock upgSeraphWave")
+		t.Fatal("expected Stage 4 Star Shrine to unlock upgSeraphWave")
 	}
-	s.skipBanter()
 
 	tenshiGame.setForm(formCatGirl)
 	tenshiGame.carriedBall = -1
@@ -186,24 +176,27 @@ func TestChibiTenshiUpgradesAndCombatMastery(t *testing.T) {
 	for i := range tenshiGame.enemies {
 		tenshiGame.enemies[i].active = false
 	}
+	ax := int16(stage4Desc.arenaStartCol<<3) + 24
+	ay := bossFloorY(&stage4Desc) - 8
 	tenshiGame.enemies[0] = enemy{
 		kind: enemySnoozeTurret, state: eStatePatrol, active: true, facingLeft: true,
-		hp: 2, x: 108, y: 168, homeX: 108, homeY: 168, timer: 200,
+		hp: 2, x: ax + 56, y: ay + 8, homeX: ax + 56, homeY: ay + 8, timer: 200,
 	}
 	tenshiGame.enemies[1] = enemy{
 		kind: enemyGearHopper, state: eStateTelegraph, active: true, facingLeft: true,
-		hp: 2, x: 132, y: 168, homeX: 132, homeY: 168, timer: 200,
+		hp: 2, x: ax + 80, y: ay + 8, homeX: ax + 80, homeY: ay + 8, timer: 200,
 	}
 	tenshiGame.enemies[2] = enemy{
 		kind: enemySnoozeTurret, state: eStatePatrol, active: true, facingLeft: true,
-		hp: 3, x: 264, y: 168, homeX: 264, homeY: 168, timer: 200,
+		hp: 3, x: ax + 224, y: ay + 8, homeX: ax + 224, homeY: ay + 8, timer: 200,
 	}
 	tenshiGame.visEnemyDirty = true
 	for i := range tenshiGame.projs {
 		tenshiGame.projs[i].active = false
 	}
-	tenshiGame.spawnProjectile(projDreamOrb, 224, 152, 0, 0, true)
-	s.placePlayer(52, 160, true)
+	// Place Dream-Orb beyond Twin-Spin Halo's 144px range + 12px hitbox (ax+166) so Seraph Crescent uniquely super-reflects it.
+	tenshiGame.spawnProjectile(projDreamOrb, ax+182, ay-14, 0, 0, true)
+	s.placePlayer(ax, ay, true)
 	s.step(input.BtnB)
 	if !tenshiGame.seraph.active || tenshiGame.seraph.vx != 14 {
 		t.Fatalf("expected Seraph Crescent launched with vx=14, got active=%v vx=%d",
@@ -256,13 +249,14 @@ func TestEnemyAIAndCombatEdgeCases(t *testing.T) {
 		for i := range tenshiGame.enemies {
 			tenshiGame.enemies[i].active = false
 		}
-		// Place hostile Dream-Orb close ahead so both Seraph and Halo pass through it;
-		// Seraph updates first and upgrades superReflected to true (3 DMG)!
-		p := tenshiGame.spawnProjectile(projDreamOrb, 148, 160, -2, 0, true)
+		// Place hostile Dream-Orb immediately ahead at throw height (spawnY-14) so Seraph
+		// (updated before Halo) reaches it first and upgrades superReflected to true (3 DMG)!
+		py := stage1Desc.spawnY
+		p := tenshiGame.spawnProjectile(projDreamOrb, 120, py-14, -2, 0, true)
 		if p == nil {
 			t.Fatal("spawnProjectile returned nil")
 		}
-		s.placePlayer(100, 168, true)
+		s.placePlayer(100, py, true)
 		s.press(input.BtnB)
 		s.run(0, 12)
 		if !p.reflected || !p.superReflected {

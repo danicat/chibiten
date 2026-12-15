@@ -177,21 +177,29 @@ func (g *chibiTenshiGame) recordStageClearSave() {
 	}
 	g.save.lastPlayedStage = nextStage
 
+	var milestoneMask uint8
 	switch g.stageIdx {
 	case 0:
-		g.save.upgrades |= upgStarClaws
+		milestoneMask = upgStarClaws
 	case 1:
-		g.save.upgrades |= upgTwinHalo
+		milestoneMask = upgTwinHalo
 	case 2:
-		g.save.upgrades |= upgPounceLunge
+		milestoneMask = upgPounceLunge
 	case 3:
-		g.save.upgrades |= upgSeraphWave
+		milestoneMask = upgSeraphWave
+	}
+	if milestoneMask != 0 && (g.save.upgrades&milestoneMask) == 0 {
+		g.save.upgrades |= milestoneMask
+		g.abilityBannerID = milestoneMask
+		g.abilityBannerTimer = 150
 	}
 
 	if g.stageIdx == numStages-1 {
 		g.save.flags |= saveFlagGameCleared
 	}
-	if g.npcSpoken[0] && g.npcSpoken[1] {
+	desc := getStageDesc(g.stageIdx)
+	bothPresent := desc != nil && desc.shoyuX >= 0 && desc.sophieX >= 0
+	if g.npcSpoken[0] && g.npcSpoken[1] && (g.stageIdx == numStages-1 || bothPresent) {
 		g.save.flags |= saveFlagAllReunited
 	}
 
@@ -206,6 +214,20 @@ func (g *chibiTenshiGame) grantUpgrade(mask uint8) bool {
 	}
 	g.save.upgrades |= added
 	g.flushSave()
+	return true
+}
+
+func (g *chibiTenshiGame) unlockAbility(mask uint8, fx, fy int16) bool {
+	if !g.grantUpgrade(mask) {
+		return false
+	}
+	g.abilityBannerID = mask & validUpgradeMask
+	g.abilityBannerTimer = 150
+	g.addScore(500)
+	playSFX(sfxAbilityUnlock)
+	g.spawnParticle(fx-8, fy-4, -1, -1, 24, partSparkle)
+	g.spawnParticle(fx+8, fy-4, 1, -1, 24, partSparkle)
+	g.spawnParticle(fx, fy-12, 0, -1, 30, partHeart)
 	return true
 }
 

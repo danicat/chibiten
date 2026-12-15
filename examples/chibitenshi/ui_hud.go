@@ -36,11 +36,41 @@ var stageSelectRows = [numStages]uint8{8, 10, 12, 14, 16}
 var stageBadgeX = [numStages]int16{76, 114, 152, 190, 228}
 
 //chibiten:rodata
-var bossHudNames = [4]string{
+var bossHudNames = [5]string{
 	bossNone:        "BOSS        ",
 	bossKingGrumble: "GRUMBLEPUFF ",
 	bossTicktock:    "CPT TICKTOCK",
 	bossCountNemu:   "COUNT NEMU  ",
+	bossHoneybell:   "Q HONEYBELL ",
+}
+
+var (
+	hudBannerShown bool
+	hudBannerUpg   uint8
+)
+
+// abilityBannerText returns the uppercase ASCII banner label for an unlocked ability.
+func abilityBannerText(upg uint8) string {
+	switch upg {
+	case upgStarClaws:
+		return "STAR CLAWS UNLOCKED!"
+	case upgTwinHalo:
+		return "TWIN HALO UNLOCKED!"
+	case upgPounceLunge:
+		return "POUNCE LUNGE UNLOCKED!"
+	case upgSeraphWave:
+		return "SERAPH WAVE UNLOCKED!"
+	default:
+		return "ABILITY UNLOCKED!"
+	}
+}
+
+// restorePauseHeader restores PlaneWindow Rows 3..4 for the Pause Menu header
+// after the Ability Unlock HUD Banner closes or is interrupted by Pause.
+func (g *chibiTenshiGame) restorePauseHeader(scr *chibiten.Screen) {
+	topCell := chibiten.MakeTileCell(tileHudBarTop, 3, false, false, true).Raw()
+	scr.MapFillRect(chibiten.PlaneWindow, topCell, 0, 3, 40, 2, 0)
+	g.centerHudText(scr, chibiten.PlaneWindow, 4, "PAUSED")
 }
 
 // drawHud2Digits renders val (0..99) as two zero-padded uppercase HUD digits without division.
@@ -96,6 +126,8 @@ func (g *chibiTenshiGame) setupPlayWindow(scr *chibiten.Screen) {
 	g.hudFont.DrawText(scr, chibiten.PlaneWindow, 13, 6, "  RESTART STAGE")
 	g.hudFont.DrawText(scr, chibiten.PlaneWindow, 13, 7, "  STAGE SELECT")
 	g.pauseShown = false
+	hudBannerShown = false
+	hudBannerUpg = 0
 	g.drawHUDStatic(scr)
 	scr.DockWindowTop(3)
 }
@@ -263,14 +295,38 @@ func (g *chibiTenshiGame) drawHUD(scr *chibiten.Screen) {
 		}
 	}
 
-	// Pause Menu window dock expansion, selection cursor, and upgrades strip.
+	// Pause Menu and Ability Unlock Banner window dock management.
+	// Pause Menu always takes precedence over the Ability Unlock Banner.
 	if g.paused != g.pauseShown {
 		g.pauseShown = g.paused
 		if g.paused {
+			if hudBannerShown {
+				hudBannerShown = false
+				hudBannerUpg = 0
+				g.restorePauseHeader(scr)
+			}
 			scr.DockWindowTop(11)
 			g.hudPauseCursor = 0xFF
 			g.hudUpgrades = 0xFF
-		} else {
+		} else if g.abilityBannerTimer == 0 {
+			scr.DockWindowTop(3)
+		}
+	}
+	if !g.paused {
+		wantBanner := g.abilityBannerTimer > 0
+		if wantBanner && (!hudBannerShown || hudBannerUpg != g.abilityBannerID) {
+			hudBannerShown = true
+			hudBannerUpg = g.abilityBannerID
+			topCell := chibiten.MakeTileCell(tileHudBarTop, 3, false, false, true).Raw()
+			botCell := chibiten.MakeTileCell(tileHudBarBot, 3, false, false, true).Raw()
+			scr.MapFillRect(chibiten.PlaneWindow, topCell, 0, 3, 40, 1, 0)
+			g.centerHudText(scr, chibiten.PlaneWindow, 3, abilityBannerText(g.abilityBannerID))
+			scr.MapFillRect(chibiten.PlaneWindow, botCell, 0, 4, 40, 1, 0)
+			scr.DockWindowTop(5)
+		} else if !wantBanner && hudBannerShown {
+			hudBannerShown = false
+			hudBannerUpg = 0
+			g.restorePauseHeader(scr)
 			scr.DockWindowTop(3)
 		}
 	}
