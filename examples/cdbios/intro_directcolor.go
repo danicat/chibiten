@@ -50,6 +50,8 @@ var introLabels = [3]uiLabel{
 
 var introRuleRows = [2]uint8{5, 22}
 
+func (g *cdBIOSGame) loadIntroTilesBulk(screen *chibiten.Screen) {}
+
 func (g *cdBIOSGame) introInit() {
 	g.intro.rendered = false
 	g.intro.mode1M = false

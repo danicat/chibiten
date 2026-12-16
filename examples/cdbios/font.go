@@ -35,6 +35,7 @@ const (
 
 	tileSHHighlight uint16 = 378 // 4 tiles (378..381): Palette 3 Highlight operator (index 14)
 	tileSHShadow    uint16 = 382 // 4 tiles (382..385): Palette 3 Shadow operator (index 15)
+	tileRainbowBase uint16 = 394 // 6 tiles (394..399): 6-color Nyan-Cat rainbow ribbon bands
 
 	fontGlyphCount = 48
 )
@@ -58,11 +59,11 @@ const (
 	uiColShadow    uint8 = 15
 )
 
-// Palette 3 RGB333 entries (48 B .rodata) for BIOS UI chrome, font, cursor, and bars.
+// Palette 3 RGB333 entries (48 B .rodata) for BIOS UI chrome, font, cursor, bars, and Nyan rainbow.
 var uiPalette3 = [16][3]uint8{
 	{0, 1, 3}, {0, 1, 2}, {2, 3, 5}, {7, 7, 7},
-	{7, 6, 1}, {2, 6, 7}, {5, 5, 7}, {1, 6, 3},
-	{7, 5, 1}, {7, 2, 2}, {3, 4, 6}, {6, 7, 7},
+	{7, 7, 1}, {1, 5, 7}, {4, 2, 7}, {1, 7, 2},
+	{7, 4, 0}, {7, 1, 1}, {3, 4, 6}, {6, 7, 7},
 	{1, 2, 4}, {1, 3, 5}, {4, 5, 6}, {0, 0, 1},
 }
 
@@ -225,7 +226,15 @@ func loadUIAndFontTiles(screen *chibiten.Screen) {
 			putTile(screen, tileSHHighlight+k*4+i, &tile)
 		}
 	}
+
+	// Load 6 solid Nyan-Cat rainbow ribbon tiles (Red, Orange, Yellow, Green, Cyan, Violet).
+	for i := uint16(0); i < 6; i++ {
+		fillTileSolid(&tile, rainbowCols[i])
+		putTile(screen, tileRainbowBase+i, &tile)
+	}
 }
+
+var rainbowCols = [6]uint8{uiColRed, uiColAmber, uiColGold, uiColGreen, uiColCyan, uiColLavender}
 
 func loadFontBank(screen *chibiten.Screen, baseTile uint16, fgCol uint8) {
 	for g := 0; g < fontGlyphCount; g++ {

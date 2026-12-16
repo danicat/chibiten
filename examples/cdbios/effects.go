@@ -41,12 +41,13 @@ func cosLookup(idx uint32) int16 {
 	return int16(biosSin64[(idx+16)&63])
 }
 
-var parallaxBounds = [5]uint8{0, 5, 12, 18, 28}
+var parallaxBounds = [5]uint8{0, 5, 15, 21, 28}
 
 // applyBackdropParallax drives multi-speed cell-row starfield parallax on Plane B.
-// Uses HScrollCell (8px strips) to stay locked at 60 FPS on 7.67 MHz 68000.
+// Rows 0..15 keep HScroll=0 so the Mega Drive YM7101 left-column 2-cell VScroll
+// hardware quirk never leaks the rainbow band into column 0 while Plane A glides.
 func applyBackdropParallax(screen *chibiten.Screen, frame uint32, scrollX int16) {
-	speeds := [4]int16{-int16(frame), scrollX, scrollX >> 1, scrollX >> 2}
+	speeds := [4]int16{0, 0, scrollX >> 1, scrollX >> 2}
 	for i := 0; i < 4; i++ {
 		screen.SetHScrollStripRange(chibiten.PlaneB, parallaxBounds[i], parallaxBounds[i+1], speeds[i])
 	}
@@ -76,12 +77,24 @@ func emitSHRowBar(screen *chibiten.Screen, x, y int16, widthTiles uint8, highlig
 	}
 }
 
+// applyRainbowWave drives hardware per-2-tile-column VScroll on Plane B so the
+// 6-color Nyan-Cat rainbow ribbon undulates smoothly across the starry sky at 60 FPS.
+//
+//go:noinline
+func applyRainbowWave(screen *chibiten.Screen, frame uint32) {
+	for c := uint8(0); c < chibiten.MaxScrollColumns; c++ {
+		wave := sinLookup(frame+uint32(c)*6) >> 3 // +/- 8 px smooth Nyan wave
+		screen.SetVScrollColumn(chibiten.PlaneB, c, wave)
+	}
+}
+
 //go:noinline
 func resetFlatScreenEffects(screen *chibiten.Screen, frame uint32, scrollX int16) {
 	applyBackdropParallax(screen, frame, scrollX)
 	screen.SetHScrollStripRange(chibiten.PlaneA, 0, 28, 0)
 	for c := uint8(0); c < chibiten.MaxScrollColumns; c++ {
 		screen.SetVScrollColumn(chibiten.PlaneA, c, 0)
+		screen.SetVScrollColumn(chibiten.PlaneB, c, 0)
 	}
 	screen.ClearSprites()
 	applyCRAMShimmer(screen, frame)
@@ -163,7 +176,9 @@ func applyHomeHardwareShowcase(screen *chibiten.Screen, homeFrame, frame uint32,
 		}
 	}
 
-	// 2. Per-2-tile-column VScroll on Plane A (cols 0..8 = mascot, cols 9..19 = wordmark).
+	// 2. Per-2-tile-column VScroll on Plane A (cols 0..8 = mascot, cols 9..19 = wordmark)
+	// and wavy Nyan-Cat rainbow ribbon on Plane B.
+	applyRainbowWave(screen, frame)
 	mascotBob := sinLookup(frame>>1) >> 4 // gentle +/- 4 px cloud float
 	for c := uint8(0); c < chibiten.MaxScrollColumns; c++ {
 		v := mascotBob

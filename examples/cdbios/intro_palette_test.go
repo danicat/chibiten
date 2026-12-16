@@ -65,52 +65,61 @@ func TestCDBIOSOption1PaletteIntroAndAutoTransition(t *testing.T) {
 		t.Fatalf("expected horizon aurora ignition (>= 5 shades at frame 40), got %d", act1Shades)
 	}
 
-	// 2. Act 2 (frame 150): Chibiten + "CHIBITEN" arrived, full Cyber-Pastel Aurora + twin-blade Highlight sweep.
-	for i := 40; i < 150; i++ {
+	// 2. Beat 3 (frame 250): Cat-Girl Paprika + "CHIBITEN" arrived, wavy rainbow + Highlight glint.
+	for i := 40; i < 250; i++ {
 		if err := host.Step(0, 0); err != nil {
-			t.Fatalf("Step act 2 %d: %v", i, err)
+			t.Fatalf("Step beat 3 %d: %v", i, err)
 		}
 	}
 	if g.activeScreen != screenIntro {
-		t.Fatalf("frame 150: activeScreen = %d, want screenIntro", g.activeScreen)
+		t.Fatalf("frame 250: activeScreen = %d, want screenIntro", g.activeScreen)
 	}
 	act2Shades := countSkyShades(host.VDP.FrameRGBA[:])
-	t.Logf("Act 2 (frame 150) full Cyber-Pastel Aurora backdrop shades: %d", act2Shades)
+	t.Logf("Beat 3 (frame 250) wavy rainbow + twilight backdrop shades: %d", act2Shades)
 	if act2Shades < 9 {
-		t.Fatalf("expected rich Cyber-Pastel Aurora gradient (>= 9 shades), got %d", act2Shades)
+		t.Fatalf("expected rich wavy rainbow + twilight gradient (>= 9 shades), got %d", act2Shades)
 	}
 
 	// Verify full-frame distinct color count exceeds single-frame 64-color limit thanks to
 	// HBlank multi-band palette swaps + Shadow/Highlight compositing.
-	frameColors := make(map[rgbKey]struct{})
-	for y := 0; y < chibiten.ScreenHeight; y++ {
-		for x := 0; x < chibiten.ScreenWidth; x++ {
-			off := (y*chibiten.ScreenWidth + x) * 4
-			frameColors[rgbKey{
-				host.VDP.FrameRGBA[off],
-				host.VDP.FrameRGBA[off+1],
-				host.VDP.FrameRGBA[off+2],
-			}] = struct{}{}
+	peakColors := 0
+	for i := 250; i < 268; i++ {
+		frameColors := make(map[rgbKey]struct{})
+		for y := 0; y < chibiten.ScreenHeight; y++ {
+			for x := 0; x < chibiten.ScreenWidth; x++ {
+				off := (y*chibiten.ScreenWidth + x) * 4
+				frameColors[rgbKey{
+					host.VDP.FrameRGBA[off],
+					host.VDP.FrameRGBA[off+1],
+					host.VDP.FrameRGBA[off+2],
+				}] = struct{}{}
+			}
+		}
+		if len(frameColors) > peakColors {
+			peakColors = len(frameColors)
+		}
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("Step beat 3 sweep %d: %v", i, err)
 		}
 	}
-	t.Logf("Act 2 (frame 150) distinct RGB colors: %d", len(frameColors))
-	if len(frameColors) <= 64 {
-		t.Fatalf("expected > 64 distinct colors from x/palette HBlank + Shadow/Highlight, got %d", len(frameColors))
+	t.Logf("Beat 3 (frames 250..267) peak single-frame distinct RGB colors: %d", peakColors)
+	if peakColors <= 64 {
+		t.Fatalf("expected > 64 distinct colors in a single frame from x/palette HBlank + Shadow/Highlight, got %d", peakColors)
 	}
 
-	// 3. Snapshot frame 150 and advance to frame 210 (Act 3): verify light-sweep, aurora calm-down,
+	// 3. Snapshot frame 268 and advance to frame 320 (Beat 4): verify aurora calm-down
 	// and Window menu glide-up actively animate across the 320x224 frame.
 	snap150 := host.VDP.FrameRGBA
-	for i := 150; i < 210; i++ {
+	for i := 268; i < 320; i++ {
 		if err := host.Step(0, 0); err != nil {
-			t.Fatalf("Step act 3 %d: %v", i, err)
+			t.Fatalf("Step beat 4 %d: %v", i, err)
 		}
 	}
 	if g.activeScreen != screenIntro {
-		t.Fatalf("frame 210: activeScreen = %d, want screenIntro", g.activeScreen)
+		t.Fatalf("frame 320: activeScreen = %d, want screenIntro", g.activeScreen)
 	}
 	if !g.intro.homeWinPopulated {
-		t.Fatal("expected PlaneWindow Home menu pre-populated by frame 210")
+		t.Fatal("expected PlaneWindow Home menu pre-populated by frame 320")
 	}
 	changed := 0
 	for i := 0; i < len(snap150); i += 4 {
@@ -120,14 +129,14 @@ func TestCDBIOSOption1PaletteIntroAndAutoTransition(t *testing.T) {
 			changed++
 		}
 	}
-	t.Logf("Option A intro changed pixels (frame 150 -> 210): %d", changed)
+	t.Logf("Option A intro changed pixels (frame 268 -> 320): %d", changed)
 	if changed < 5000 {
 		t.Fatalf("expected rich 60 FPS aurora + sweep + menu glide animation, got only %d changed pixels", changed)
 	}
 
-	// 4. Advance to frame 242 and verify seamless auto-transition into screenHome
+	// 4. Advance past Bar 4 downbeat (frame 327) and verify seamless auto-transition into screenHome
 	// without triggering a full screenDirty redraw.
-	for i := 210; i < int(introDurationFrames)+2; i++ {
+	for i := 320; i < int(introDurationFrames)+2; i++ {
 		if err := host.Step(0, 0); err != nil {
 			t.Fatalf("Step intro end %d: %v", i, err)
 		}

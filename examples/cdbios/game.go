@@ -53,7 +53,7 @@ const (
 	minAudioTrack uint16 = 2
 	maxAudioTrack uint16 = 99
 
-	introDurationFrames uint16 = 240 // 4.0 seconds at 60 FPS
+	introDurationFrames uint16 = 327 // 3 bars at 132 BPM (5.45 s at 60 FPS, Bar 4 downbeat)
 )
 
 // Static WRAM buffer for ZX0-unpacked Chibiten logo tiles (6,976 B).
@@ -137,15 +137,15 @@ func (g *cdBIOSGame) initIfNeeded() {
 	g.bgmPlaying = true
 }
 
-// 7 twilight-to-indigo RGB333 stops for menu screens (and intro Act 3 handoff).
+// 7 rich cosmic twilight RGB333 stops shared seamlessly by the intro and Home menu.
 var menuAuroraStops = [7][3]uint8{
-	{0, 0, 1}, // y = 0:   deep cosmic midnight
-	{1, 0, 3}, // y = 40:  twilight violet
-	{2, 1, 4}, // y = 80:  twilight indigo
-	{3, 1, 5}, // y = 120: cyber-pastel plum-violet
-	{2, 2, 4}, // y = 140: cyber-teal glow
-	{0, 1, 3}, // y = 180: deep ocean indigo
-	{0, 0, 2}, // y = 200: abyssal midnight
+	{0, 0, 1}, // y = 0:   deep space zenith
+	{2, 0, 4}, // y = 40:  cosmic indigo
+	{4, 1, 5}, // y = 80:  deep twilight violet
+	{3, 2, 6}, // y = 120: starry royal lavender
+	{0, 4, 5}, // y = 140: luminous aurora teal
+	{1, 2, 5}, // y = 180: midnight navy
+	{0, 0, 2}, // y = 200: deep ocean horizon
 }
 
 // 11 fixed scanlines (multiples of 20, 0..200 -> 10 HBlank ISRs/frame, 24 scanlines
@@ -191,9 +191,6 @@ func (g *cdBIOSGame) buildMenuRaster() {
 func (g *cdBIOSGame) leaveIntro() {
 	g.seamlessHome = false
 	g.introLeave()
-	if !isDesktopHost {
-		g.mem.load()
-	}
 	if g.seamlessHome {
 		g.activeScreen = screenHome
 		g.homeFrame = biosIntroFrames
@@ -208,11 +205,26 @@ func (g *cdBIOSGame) leaveIntro() {
 }
 
 func (g *cdBIOSGame) setMenuEffects(screen *chibiten.Screen, enabled bool) {
+	if enabled && g.seamlessHome {
+		// Intro already armed the identical menuAuroraStops raster, Shadow/Highlight,
+		// and 40-column Plane B rainbow; return directly for a 100% flicker-free handoff.
+		g.menuEffectsOn = true
+		return
+	}
 	g.introClearOverlay()
 	if enabled {
 		_ = palette.ApplyRasterTable(screen, &g.menuRaster)
 	} else {
 		palette.ClearRasterTable(screen)
+	}
+	for x := uint8(0); x < 40; x++ {
+		for i := uint8(0); i < 6; i++ {
+			var t uint16
+			if enabled {
+				t = tileRainbowBase + uint16(i)
+			}
+			setUITile(screen, chibiten.PlaneB, x, 7+i, t)
+		}
 	}
 	palette.SetShadowHighlight(screen, enabled)
 	g.menuEffectsOn = enabled
@@ -564,15 +576,15 @@ func (g *cdBIOSGame) initVDP(screen *chibiten.Screen) {
 	// Decompress ZX0 Chibiten logo tile bank and upload to VRAM.
 	compress.ZX0UnpackString(logoTilesZX0, logoTileBuf[:])
 	screen.LoadRawTiles(tileLogoBase, logoTileBuf[:], logoUniqueTiles)
+	g.loadIntroTilesBulk(screen)
 
-	// Populate Plane B with an animated starfield backdrop across all 28 rows.
-	// High priority (true) on every Plane B cell keeps the entire HBlank aurora gradient,
-	// stars, logo, and text at normal full brightness under Shadow/Highlight mode so only
-	// Palette 3 operator sprites modulate menu highlight/shadow depth.
-	for y := uint8(0); y < 28; y++ {
+	// Populate Plane B with pure starry space across all 32 wrap rows.
+	// The 6-color Nyan-Cat rainbow ribbon is painted progressively onto rows 7..12
+	// as Pure Cat Paprika flies across the sky (zero bottom-of-screen wrap leak!).
+	for y := uint8(0); y < 32; y++ {
 		for x := uint8(0); x < 64; x++ {
-			h := (uint16(x)*17 + uint16(y)*31) & 31
 			var tile uint16
+			h := (uint16(x)*17 + uint16(y)*31) & 31
 			if h == 0 {
 				tile = tileStarBright
 			} else if h == 7 || h == 19 {
@@ -598,6 +610,7 @@ func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
 	}
 	if g.seamlessHome && g.activeScreen == screenHome {
 		g.seamlessHome = false
+		g.homeFrame = biosIntroFrames
 		screen.DockWindowBottom(10)
 	}
 
