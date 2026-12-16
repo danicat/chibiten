@@ -1708,11 +1708,13 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 	)
 
 	captureOnce := func(key, filename string) {
-		if captureDir == "" || captured[key] {
+		if captured[key] {
 			return
 		}
 		captured[key] = true
-		saveVDPScreenshot2x(t, r.Host(), captureDir, filename)
+		if captureDir != "" {
+			saveVDPScreenshot2x(t, r.Host(), captureDir, filename)
+		}
 	}
 
 	px, py := int16(56), int16(104)

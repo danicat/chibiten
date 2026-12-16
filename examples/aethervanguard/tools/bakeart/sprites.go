@@ -296,8 +296,12 @@ func bakeHero3Frames() []byte {
 		c.rect(4, 12, 6, 8, 2)
 		c.rect(5, 13, 5, 6, 3)
 		c.line(5, 13, 9, 13, 5)
-		c.rect(3, 13, 2, 2, 11) // upper thruster nozzle glow
-		c.rect(3, 17, 2, 2, 11) // lower thruster nozzle glow
+		c.rect(3, 13, 2, 2, 8) // upper thruster nozzle glow (blue ion)
+		c.rect(3, 17, 2, 2, 8) // lower thruster nozzle glow (blue ion)
+		c.set(4, 13, 7)
+		c.set(4, 17, 7)
+		c.set(3, 14, 9)
+		c.set(3, 18, 9)
 		c.set(3, 15, 2)
 
 		// Sculpted jewel-like cyan cockpit canopy (shifts vertically with bank!)
@@ -897,13 +901,13 @@ func bakeFXSprites() []byte {
 		out = append(out, c.packColMajor()...)
 	}
 
-	// +40..43: 2-frame Hero Afterburner Thruster Flame (2 x 16x8)
+	// +40..43: 2-frame Hero Afterburner Thruster Flame (2 x 16x8, blue ion ramp)
 	for f := 0; f < 2; f++ {
 		c := newCanvas(16, 8)
 		tip := 1 + f*3
-		c.tri(tip, 4, 15, 1, 15, 7, 10)
-		c.tri(tip+3, 4, 15, 2, 15, 6, 11)
-		c.tri(tip+6, 4, 15, 3, 15, 5, 13)
+		c.tri(tip, 4, 15, 1, 15, 7, 5)
+		c.tri(tip+3, 4, 15, 2, 15, 6, 6)
+		c.tri(tip+6, 4, 15, 3, 15, 5, 7)
 		c.rect(12, 3, 4, 2, 8)
 		out = append(out, c.packColMajor()...)
 	}

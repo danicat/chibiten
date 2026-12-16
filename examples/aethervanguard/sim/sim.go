@@ -945,7 +945,7 @@ func (s *Sim) startNewGame() {
 	s.bossPhase = 0
 	s.bossDyingTimer = 0
 	s.totalKills = 0
-	s.spawnTimer = 42
+	s.spawnTimer = 66
 	s.siphonSteals = 0
 	s.bossDefeated = false
 	s.sramSaved = false
@@ -1203,7 +1203,7 @@ func (s *Sim) updateAct1(btns, pressed, released, prevBtns segacd.Button) {
 		s.scrollFGX -= 4
 	}
 
-	if s.actPhase == 2 && s.waveSpawned >= 12 && s.earthPackLoaded {
+	if s.actPhase == 2 && s.waveSpawned >= 10 && s.earthPackLoaded {
 		if !s.earthActive {
 			s.earthActive = true
 			s.earthScale = earthScaleFar
@@ -1297,7 +1297,7 @@ func (s *Sim) updateAct1Waves() {
 			s.phaseTimer = 0
 			s.waveSpawned = 0
 			s.actClearTimer = 0
-			s.spawnTimer = 36
+			s.spawnTimer = 66
 			s.flashTimer = 6
 			s.shakeTimer = 14
 			s.spawnStationExplosion(16, 56)
@@ -1322,7 +1322,7 @@ func (s *Sim) updateAct1Waves() {
 			s.phaseTimer = 0
 			s.waveSpawned = 0
 			s.actClearTimer = 0
-			s.spawnTimer = 34
+			s.spawnTimer = 64
 			s.showRadio(shared.RadioAsteroidBelt, 150)
 			s.sfx.Play(1, shared.PCMSFXSiphonLaunch, 0xC8, pcmPanCenter)
 		}
@@ -1966,7 +1966,7 @@ func (s *Sim) spawnEnemyWithFlags(kind EnemyKind, x, y int16, flags uint8) {
 				vx = -2
 				fireDelay = 54
 			case enemyShieldCarrier:
-				hp = 8
+				hp = 10
 				vx = -1
 			case enemyRailStriker:
 				hp = 5
@@ -2004,7 +2004,7 @@ func (s *Sim) spawnEnemyWithFlags(kind EnemyKind, x, y int16, flags uint8) {
 			case enemyStationTurret:
 				hp = 5
 				vx = -2
-				fireDelay = 34
+				fireDelay = 42
 			}
 			s.enemies[i] = Enemy{
 				x:         x,
@@ -2229,8 +2229,7 @@ func (s *Sim) fireEnemyWeapon(e *Enemy, pcx, pcy int16) {
 			vx = 1
 		}
 		s.spawnEnemyBullet(ecx-2, ecy-2, vx, vy)
-		s.spawnEnemyBullet(ecx-2, ecy-2, vx-1, vy)
-		e.fireTimer = 56
+		e.fireTimer = 68
 
 	default:
 		vy := int8(0)

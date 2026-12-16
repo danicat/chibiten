@@ -165,8 +165,8 @@ func bakeFontTiles() []byte {
 		c.set(6, 3, 6)        // nose tip
 		c.set(6, 4, 6)
 		c.set(4, 3, 8)  // cyan canopy glint
-		c.set(1, 3, 11) // thruster spark
-		c.set(1, 4, 11)
+		c.set(1, 3, 8) // blue thruster spark
+		c.set(1, 4, 7)
 		c.addOutline(1)
 		out = append(out, c.packRowMajor()...)
 	}

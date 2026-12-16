@@ -325,17 +325,23 @@ func (s *Sim) fireChargeBlast() {
 		}
 
 	case shared.WeaponOrbital:
+		oy := py
+		if oy < 44 {
+			oy = 44
+		} else if oy > 184 {
+			oy = 184
+		}
 		switch tier {
 		case 1:
-			s.spawnPlayerBulletEx(px, py-8, 4, 0, bulletChargedOrbital, 7, 76, 1, 0, true, true)
+			s.spawnPlayerBulletEx(px, oy-8, 4, 0, bulletChargedOrbital, 7, 76, 1, 0, true, true)
 		case 2:
-			s.spawnPlayerBulletEx(px, py-14, 4, 0, bulletChargedOrbital, 8, 84, 2, 0, true, true)
-			s.spawnPlayerBulletEx(px, py+2, 4, 0, bulletChargedOrbital, 8, 84, 2, 16, true, true)
+			s.spawnPlayerBulletEx(px, oy-14, 4, 0, bulletChargedOrbital, 8, 84, 2, 0, true, true)
+			s.spawnPlayerBulletEx(px, oy+2, 4, 0, bulletChargedOrbital, 8, 84, 2, 16, true, true)
 		default:
-			s.spawnPlayerBulletEx(px+4, py-12, 3, 0, bulletChargedOrbital, 9, 96, 3, 0, true, true)
-			s.spawnPlayerBulletEx(px-4, py-20, 3, 0, bulletChargedOrbital, 9, 96, 3, 8, true, true)
-			s.spawnPlayerBulletEx(px+4, py+4, 3, 0, bulletChargedOrbital, 9, 96, 3, 16, true, true)
-			s.spawnPlayerBulletEx(px-4, py-4, 3, 0, bulletChargedOrbital, 9, 96, 3, 24, true, true)
+			s.spawnPlayerBulletEx(px+4, oy-12, 3, 0, bulletChargedOrbital, 9, 96, 3, 0, true, true)
+			s.spawnPlayerBulletEx(px-4, oy-20, 3, 0, bulletChargedOrbital, 9, 96, 3, 8, true, true)
+			s.spawnPlayerBulletEx(px+4, oy+4, 3, 0, bulletChargedOrbital, 9, 96, 3, 16, true, true)
+			s.spawnPlayerBulletEx(px-4, oy-4, 3, 0, bulletChargedOrbital, 9, 96, 3, 24, true, true)
 			s.flashTimer = 4
 		}
 
