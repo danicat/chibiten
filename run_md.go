@@ -113,6 +113,10 @@ func commitHardwareFrameMD(prevHBlankMask uint8) uint8 {
 		mdScreen.prepareScrollTablesMD()
 	}
 	reg.WaitVBlank()
+	// Arm hardware H-Interrupt at the start of VBlank (scanline 224) BEFORE plane/cell
+	// flushes so the YM7101 VDP always latches Register 10 before scanline 261/0
+	// (preventing 1-frame HBlank dropouts when VBlank transfers finish near scanline 0).
+	nextMask := engine.FinishHBlankFrameMD(prevHBlankMask)
 	if engine.HBlankUsed() {
 		mdScreen.markHBlankRestoreMask(prevHBlankMask)
 	}
@@ -125,7 +129,6 @@ func commitHardwareFrameMD(prevHBlankMask uint8) uint8 {
 	if !mdScreen.displayBlanked && !md.VDPInVBlank() {
 		mdScreen.vblankSpillCount++
 	}
-	nextMask := engine.FinishHBlankFrameMD(prevHBlankMask)
 	if extVBlankUsed {
 		if mdScreen.extVBlankLines > 0 && !mdScreen.displayBlanked {
 			md.SetDisplayEnabled(true)
