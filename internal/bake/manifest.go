@@ -18,8 +18,12 @@
 package bake
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,41 +317,85 @@ func BakeFile(manifestPath string, opts Options) (*BakeResult, error) {
 		return nil, err
 	}
 	baseDir := filepath.Dir(manifestPath)
+
+	outGo, err := resolveOutputPath(baseDir, opts.OutputGo, m.OutputGo, "assets_gen.go")
+	if err != nil {
+		return nil, fmt.Errorf("bake: output_go: %w", err)
+	}
+	mcdOut, err := resolveOutputPath(baseDir, opts.MCDIndexOut, m.MCDIndexOut, "")
+	if err != nil {
+		return nil, fmt.Errorf("bake: mcd_index_out: %w", err)
+	}
+
 	res, err := Bake(m, baseDir, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	outGo := strings.TrimSpace(opts.OutputGo)
-	if outGo == "" {
-		outGo = strings.TrimSpace(m.OutputGo)
+	if err := outGo.write(baseDir, res.GoSource); err != nil {
+		return nil, fmt.Errorf("bake: write %q: %w", outGo.fullPath, err)
 	}
-	if outGo == "" {
-		outGo = "assets_gen.go"
-	}
-	if !filepath.IsAbs(outGo) {
-		outGo = filepath.Join(baseDir, outGo)
-	}
-	if err := writeFileAtomic(outGo, res.GoSource); err != nil {
-		return nil, fmt.Errorf("bake: write %q: %w", outGo, err)
-	}
-	res.OutputGoPath = outGo
+	res.OutputGoPath = outGo.fullPath
 
-	mcdOut := strings.TrimSpace(opts.MCDIndexOut)
-	if mcdOut == "" {
-		mcdOut = strings.TrimSpace(m.MCDIndexOut)
-	}
-	if mcdOut != "" {
-		if !filepath.IsAbs(mcdOut) {
-			mcdOut = filepath.Join(baseDir, mcdOut)
+	if mcdOut.fullPath != "" {
+		if err := mcdOut.write(baseDir, res.MCDIndexJSON); err != nil {
+			return nil, fmt.Errorf("bake: write MCD index %q: %w", mcdOut.fullPath, err)
 		}
-		if err := writeFileAtomic(mcdOut, res.MCDIndexJSON); err != nil {
-			return nil, fmt.Errorf("bake: write MCD index %q: %w", mcdOut, err)
-		}
-		res.MCDIndexOutPath = mcdOut
+		res.MCDIndexOutPath = mcdOut.fullPath
 	}
 
 	return res, nil
+}
+
+type outputTarget struct {
+	fullPath string
+	relPath  string
+	confined bool
+}
+
+func (t outputTarget) write(baseDir string, data []byte) error {
+	if t.confined {
+		return writeFileAtomicInRoot(baseDir, t.relPath, data)
+	}
+	return writeFileAtomic(t.fullPath, data)
+}
+
+func resolveOutputPath(baseDir, cliOverride, manifestVal, defaultRel string) (outputTarget, error) {
+	if strings.IndexByte(cliOverride, 0) >= 0 {
+		return outputTarget{}, fmt.Errorf("output path %q contains NUL byte", cliOverride)
+	}
+	if override := strings.TrimSpace(cliOverride); override != "" {
+		if !filepath.IsAbs(override) {
+			override = filepath.Join(baseDir, override)
+		}
+		return outputTarget{fullPath: override}, nil
+	}
+
+	if strings.IndexByte(manifestVal, 0) >= 0 {
+		return outputTarget{}, fmt.Errorf("output path %q contains NUL byte", manifestVal)
+	}
+	rel := strings.TrimSpace(manifestVal)
+	if rel == "" {
+		rel = defaultRel
+	}
+	if rel == "" {
+		return outputTarget{}, nil
+	}
+	if !filepath.IsLocal(rel) {
+		return outputTarget{}, fmt.Errorf("output path %q escapes manifest directory %q", rel, baseDir)
+	}
+	cleanRel := filepath.Clean(rel)
+	if cleanRel == "." {
+		return outputTarget{}, fmt.Errorf("output path %q escapes manifest directory %q", rel, baseDir)
+	}
+	if err := checkPathInRoot(baseDir, cleanRel); err != nil {
+		return outputTarget{}, fmt.Errorf("output path %q: %w", rel, err)
+	}
+	return outputTarget{
+		fullPath: filepath.Join(baseDir, cleanRel),
+		relPath:  cleanRel,
+		confined: true,
+	}, nil
 }
 
 // Bake compiles an in-memory Manifest relative to baseDir without writing files to disk.
@@ -904,6 +952,83 @@ func isValidGoIdent(s string) bool {
 	return true
 }
 
+func checkPathInRoot(baseDir, relPath string) error {
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	if _, err := root.Stat(relPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func writeFileAtomicInRoot(baseDir, relPath string, data []byte) error {
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	if _, err := root.Stat(relPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	dir := filepath.Dir(relPath)
+	if dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+
+	tmp, tmpRel, err := createTempInRoot(root, dir)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = root.Remove(tmpRel)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := root.Rename(tmpRel, relPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func createTempInRoot(root *os.Root, dir string) (*os.File, string, error) {
+	var buf [8]byte
+	for range 16 {
+		if _, err := rand.Read(buf[:]); err != nil {
+			return nil, "", err
+		}
+		name := ".chibiten-bake-" + hex.EncodeToString(buf[:]) + ".tmp"
+		tmpRel := name
+		if dir != "" && dir != "." {
+			tmpRel = filepath.Join(dir, name)
+		}
+		f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			return f, tmpRel, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, "", err
+		}
+	}
+	return nil, "", fmt.Errorf("failed to create unique temp file in %q", dir)
+}
+
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
@@ -911,5 +1036,32 @@ func writeFileAtomic(path string, data []byte) error {
 			return err
 		}
 	}
-	return os.WriteFile(path, data, 0o644)
+	tmp, err := os.CreateTemp(dir, ".chibiten-bake-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

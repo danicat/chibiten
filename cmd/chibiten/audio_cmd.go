@@ -169,10 +169,16 @@ func runAudioWAV(args []string, stdout, stderr io.Writer) int {
 	wavPath := *outWAV
 	if wavPath == "" {
 		base := strings.TrimSuffix(inPath, filepath.Ext(inPath))
-		if *sfxName != "" {
-			wavPath = base + "_" + *sfxName + ".wav"
-		} else if *songName != "" {
-			wavPath = base + "_" + *songName + ".wav"
+		suffixFlag, suffix := "-sfx", *sfxName
+		if suffix == "" {
+			suffixFlag, suffix = "-song", *songName
+		}
+		if suffix != "" {
+			if strings.ContainsAny(suffix, "/\\\x00") {
+				writef(stderr, "chibiten audio wav: unsafe %s name %q for default output filename (contains path separator or NUL); pass -o <path> explicitly\n", suffixFlag, suffix)
+				return 1
+			}
+			wavPath = base + "_" + suffix + ".wav"
 		} else {
 			wavPath = base + ".wav"
 		}

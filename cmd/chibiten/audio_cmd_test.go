@@ -85,3 +85,54 @@ func TestAudioCLISubcommands(t *testing.T) {
 		t.Fatalf("unexpected sfx WAV output: err=%v fi=%v", err, fi)
 	}
 }
+
+func TestAudioWAVRejectsUnsafeDerivedNames(t *testing.T) {
+	demoPath := filepath.Join("..", "..", "examples", "music", "stage1_rooftop.cmml")
+	demoBytes, err := os.ReadFile(demoPath)
+	if err != nil {
+		t.Fatalf("read demo cmml: %v", err)
+	}
+	tmpDir := t.TempDir()
+	localCMML := filepath.Join(tmpDir, "stage1.cmml")
+	extraSFX := "\nsfx \"foo..bar\" {\n  prio = 5\n  psg laser_psg: 180Hz->640Hz:130ms @curve=exp @ff\n}\n"
+	if err := os.WriteFile(localCMML, append(demoBytes, []byte(extraSFX)...), 0o644); err != nil {
+		t.Fatalf("write temp cmml: %v", err)
+	}
+
+	unsafeCases := []struct {
+		flagName string
+		value    string
+	}{
+		{flagName: "-sfx", value: "../escape"},
+		{flagName: "-sfx", value: "sub/dir"},
+		{flagName: "-sfx", value: `sub\dir`},
+		{flagName: "-sfx", value: "bad\x00name"},
+		{flagName: "-song", value: "../escape"},
+		{flagName: "-song", value: "dir/song"},
+		{flagName: "-song", value: `dir\song`},
+		{flagName: "-song", value: "song\x00name"},
+	}
+
+	for _, tc := range unsafeCases {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"audio", "wav", tc.flagName, tc.value, localCMML}, &out, &errBuf)
+		if code == 0 {
+			t.Errorf("expected audio wav %s %q without -o to fail fast", tc.flagName, tc.value)
+		}
+		if !strings.Contains(errBuf.String(), "-o <path>") {
+			t.Errorf("expected stderr to recommend -o <path> for %s %q, got: %q", tc.flagName, tc.value, errBuf.String())
+		}
+	}
+
+	// Harmless cue names containing ".." (without path separators or NUL) are allowed.
+	for _, safeName := range []string{"slash", "foo..bar"} {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"audio", "wav", "-sfx", safeName, localCMML}, &out, &errBuf); code != 0 {
+			t.Fatalf("expected safe derived -sfx name %q to succeed (%d): %s", safeName, code, errBuf.String())
+		}
+		derivedPath := filepath.Join(tmpDir, "stage1_"+safeName+".wav")
+		if fi, err := os.Stat(derivedPath); err != nil || fi.Size() < 4000 {
+			t.Fatalf("expected derived WAV %s, got err=%v fi=%v", derivedPath, err, fi)
+		}
+	}
+}

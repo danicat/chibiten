@@ -15,12 +15,14 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os/exec"
 	"runtime"
 	"strings"
 
 	"github.com/danicat/chibiten/internal/compiler"
+	"github.com/danicat/chibiten/internal/mdtest/libretro"
 )
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
@@ -34,6 +36,14 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		writeln(stdout, "  Emulator     : not found (install blastem or ares for Mega Drive / Sega CD testing)")
 		writeln(stdout, "  Sega CD      : ready (pure-Go ISO-9660/CUE builder; install blastem or ares for emulator boot)")
 	}
+
+	writef(stdout, "  Verify core  : %s\n", formatVerifyCoreStatus(
+		libretro.Supported(),
+		libretro.DefaultCorePath(),
+		libretro.DefaultSystemDir(),
+		runtime.GOOS,
+		runtime.GOARCH,
+	))
 
 	for _, tool := range []string{"golangci-lint", "godoctor"} {
 		if p, err := exec.LookPath(tool); err == nil {
@@ -54,4 +64,17 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			strings.Join(args, " "), p.StaticDataBytes, p.StaticBSSBytes, p.EstStackBytes, len(p.SpillWarnings))
 	}
 	return 0
+}
+
+func formatVerifyCoreStatus(supported bool, corePath, systemDir, goos, goarch string) string {
+	if !supported {
+		return fmt.Sprintf("unavailable (chibiten verify requires cgo on macOS/Linux; current %s/%s — rebuild with CGO_ENABLED=1 on darwin/linux)", goos, goarch)
+	}
+	if corePath == "" {
+		return "not found (chibiten verify requires Genesis Plus GX libretro core; install RetroArch core or pass -core <path> and -system-dir <dir>)"
+	}
+	if systemDir == "" {
+		return fmt.Sprintf("ready for Mega Drive (%s; system dir not found — pass -system-dir <dir> with bios_CD_{U,E,J}.bin for Sega CD)", corePath)
+	}
+	return fmt.Sprintf("ready (%s; system dir %s)", corePath, systemDir)
 }

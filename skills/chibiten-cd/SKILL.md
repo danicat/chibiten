@@ -12,7 +12,7 @@ metadata:
   category: game-dev
   tags: "chibiten, segacd, megacd, megadrive, genesis, go, retro, 68000, rf5c164, asic"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Chibiten: Programming Sega CD (Mega-CD) in Strict Hardware Go
@@ -176,9 +176,9 @@ Never copy whole tile banks, maps, or sprite sheets into Main WRAM (`64 KB`). St
 
 ### Reference Sega CD examples
 
-- [`examples/aethervanguard`](../../../../examples/aethervanguard): Native Dual-CPU 1M/1M space shooter (`segacd.SubApp`/`MainApp`, `disc.Cache`, `audio/pcm`, `asic.Viewport`, Z80 `.csb` music, `_BURAM`).
-- [`examples/cddemo`](../../../../examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
-- [`examples/cdbios`](../../../../examples/cdbios): Clean-room Universal Sega CD BIOS UI in Strict Hardware Go (`x/palette`, `x/directcolor`, `audio/z80sram`).
+- [`examples/aethervanguard`](https://github.com/danicat/chibiten/tree/main/examples/aethervanguard): Native Dual-CPU 1M/1M space shooter (`segacd.SubApp`/`MainApp`, `disc.Cache`, `audio/pcm`, `asic.Viewport`, Z80 `.csb` music, `_BURAM`).
+- [`examples/cddemo`](https://github.com/danicat/chibiten/tree/main/examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
+- [`examples/cdbios`](https://github.com/danicat/chibiten/tree/main/examples/cdbios): Clean-room Universal Sega CD BIOS UI in Strict Hardware Go (`x/palette`, `x/directcolor`, `audio/z80sram`).
 
 ---
 

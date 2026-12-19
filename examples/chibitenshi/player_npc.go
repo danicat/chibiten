@@ -19,42 +19,6 @@ import (
 	"github.com/danicat/chibiten/input"
 )
 
-// placeCompanionsForArena moves present companions onto the boss-arena sidelines.
-func (g *chibiTenshiGame) placeCompanionsForArena(arenaLeft int16) {
-	desc := g.activeStageDesc()
-	if desc != nil && desc.shoyuX >= 0 {
-		g.shoyu.x = arenaLeft + 24
-		g.shoyu.y = arenaFloorY
-		g.shoyu.left = false
-	} else {
-		g.shoyu.x = -100
-		g.shoyu.y = -100
-	}
-	if desc != nil && desc.sophieX >= 0 {
-		g.sophie.x = arenaLeft + 296
-		g.sophie.y = arenaFloorY
-		g.sophie.left = true
-	} else {
-		g.sophie.x = -100
-		g.sophie.y = -100
-	}
-	g.nearNpc = 0
-}
-
-// cheerCompanions triggers a synchronized sideline cheer hop and hearts from present companions.
-func (g *chibiTenshiGame) cheerCompanions() {
-	if g.shoyu.x >= 0 {
-		g.shoyu.cheerTick = 24
-		g.shoyu.heartTick = 32
-		g.spawnParticle(g.shoyu.x, g.shoyu.y-28, 0, -1, 20, partHeart)
-	}
-	if g.sophie.x >= 0 {
-		g.sophie.cheerTick = 24
-		g.sophie.heartTick = 32
-		g.spawnParticle(g.sophie.x, g.sophie.y-28, 0, -1, 20, partHeart)
-	}
-}
-
 // spawnNpcPaperBall drops a fresh Paper Ball from an NPC gift, reusing a consumed slot,
 // allocating up to maxBalls, or recycling the farthest off-screen uncarried ball.
 func (g *chibiTenshiGame) spawnNpcPaperBall(x, y int16, playSound bool) {

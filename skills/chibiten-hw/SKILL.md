@@ -1,6 +1,15 @@
 ---
 name: chibiten-hw
-description: Opt-in Tier-2 Sega Mega Drive hardware escape hatches using github.com/danicat/chibiten/hw/md (VDP, DMA, HBlank, YM2612/DAC, PSG, Z80 bus, SRAM, SSF2) and github.com/danicat/chibiten/hw/z80 (custom Z80 drivers).
+description: >
+  Opt-in Tier-2 Sega Mega Drive hardware escape hatches using
+  github.com/danicat/chibiten/hw/md (VDP, DMA, HBlank, YM2612/DAC, PSG, Z80 bus,
+  SRAM, SSF2) and github.com/danicat/chibiten/hw/z80 (custom Z80 drivers).
+license: Apache-2.0
+metadata:
+  category: game-dev
+  tags: "chibiten, megadrive, genesis, hw, vdp, dma, hblank, ym2612, psg, z80, sram, ssf2"
+  author: Daniela Petruzalek (daniela@danicat.dev)
+  version: "0.2.0"
 ---
 
 # Chibiten Tier-2 Hardware Escape Hatch

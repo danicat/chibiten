@@ -1,7 +1,7 @@
 {
   "name": "chibiten",
   "displayName": "Chibiten",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Build 2D retro games in pure Go that run natively on desktop via Ebitengine and compile to bare-metal Sega Mega Drive / Genesis ROMs (MC68000 + Z80) and bootable Sega CD / Mega-CD .iso/.cue discs (Dual MC68000 + Z80).",
   "logo": "assets/logo.svg",
   "author": "Daniela Petruzalek",
@@ -9,7 +9,6 @@
   "suggestedPrompts": [
     "Scaffold a new Chibiten Mega Drive game with chibiten init and verify it compiles to a .md ROM",
     "Build a Native Dual-CPU Sega CD game with segacd, chibiten.toml, disc streaming, and chibiten verify",
-    "Bake 4bpp sprites, RGB333 palettes, tilemaps, and CSB audio into a Chibiten game manifest",
     "Audit my Chibiten game for Strict Hardware Go compliance, WRAM/PRG-RAM budgets, and top 68000 hotspots"
   ]
 }

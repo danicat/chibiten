@@ -10,7 +10,7 @@ metadata:
   category: game-dev
   tags: "chibiten, megadrive, genesis, go, retro, 68000, vdp, ebitengine"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.1.2"
+  version: "0.2.0"
 ---
 
 # Chibiten: Programming Strict Hardware Go for Desktop and Sega Mega Drive
@@ -38,8 +38,8 @@ Chibiten compiles a single Go codebase two ways:
 # Scaffold a new Strict Hardware Go project
 chibiten init mygame && cd mygame
 
-# Bake assets from manifest.json (if using baked manifests)
-chibiten bake
+# Bake assets from a manifest JSON (optional -o FILE and -pkg PKG)
+chibiten bake -o art_gen.go -pkg main manifest.json
 
 # Verify Strict Hardware Go rules, WRAM/VRAM budgets, and top 68000 hotspots
 chibiten check -profile -top 10 .
@@ -166,11 +166,11 @@ Verify every game on both desktop and real emulated Mega Drive hardware:
 
 ## 6. Reference examples in this repository
 
-- [`examples/aethervanguard`](../../../../examples/aethervanguard): Native Dual-CPU 1M/1M Sega CD space shooter (`segacd.SubApp`/`MainApp`, `Mode1M`, `MirroredCSBBytes`, `disc.Cache`, `audio/pcm` RF5C164 SFX, `asic.Viewport`, Z80 `.csb`, `_BURAM`).
-- [`examples/cddemo`](../../../../examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
-- [`examples/cdbios`](../../../../examples/cdbios): Clean-room Universal Sega CD BIOS UI (`x/palette`, `x/directcolor`, `audio/z80sram`, `<= 63.5 KB` Main-CPU ROM).
-- [`examples/chibitenshi`](../../../../examples/chibitenshi): Showcase 5-stage platformer with 3 bosses, 4 upgrades, `64x64` / `56x48` 6-to-8 frame `QueueTileDMA` streaming, ROM-backed `tilemap.Map` + `Scroller`, animated water, per-row parallax, 3-row Window HUD / 11-row Pause Menu, `scene.Director` CRAM fades, self-healing `sram.SlotStore`, and a multi-track 10-channel Z80 `.cmml`/`.csb` soundtrack.
-- [`examples/starblade`](../../../../examples/starblade): Horizontal arcade shoot-'em-up (3-layer parallax, `actor.Pool`, `fixed`, `audio`, `sram`).
-- [`examples/relicrun`](../../../../examples/relicrun): Side-scrolling action-platformer (`tilemap`, `physics` slopes & one-way platforms, `ui`, `sprite`, `scene`).
-- [`examples/ebiten_starter`](../../../../examples/ebiten_starter): Standard `github.com/hajimehoshi/ebiten/v2` compatibility starter that compiles to a Mega Drive ROM.
-- [`examples/recipes/`](../../../../examples/recipes): Minimal single-feature recipes (`parallax`, `sprite_hud`, `sram_save`, `audio_sfx`).
+- [`examples/aethervanguard`](https://github.com/danicat/chibiten/tree/main/examples/aethervanguard): Native Dual-CPU 1M/1M Sega CD space shooter (`segacd.SubApp`/`MainApp`, `Mode1M`, `MirroredCSBBytes`, `disc.Cache`, `audio/pcm` RF5C164 SFX, `asic.Viewport`, Z80 `.csb`, `_BURAM`).
+- [`examples/cddemo`](https://github.com/danicat/chibiten/tree/main/examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
+- [`examples/cdbios`](https://github.com/danicat/chibiten/tree/main/examples/cdbios): Clean-room Universal Sega CD BIOS UI (`x/palette`, `x/directcolor`, `audio/z80sram`, `<= 63.5 KB` Main-CPU ROM).
+- [`examples/chibitenshi`](https://github.com/danicat/chibiten/tree/main/examples/chibitenshi): Showcase 5-stage platformer with 3 bosses, 4 upgrades, `64x64` / `56x48` 6-to-8 frame `QueueTileDMA` streaming, ROM-backed `tilemap.Map` + `Scroller`, animated water, per-row parallax, 3-row Window HUD / 11-row Pause Menu, `scene.Director` CRAM fades, self-healing `sram.SlotStore`, and a multi-track 10-channel Z80 `.cmml`/`.csb` soundtrack.
+- [`examples/starblade`](https://github.com/danicat/chibiten/tree/main/examples/starblade): Horizontal arcade shoot-'em-up (3-layer parallax, `actor.Pool`, `fixed`, `audio`, `sram`).
+- [`examples/relicrun`](https://github.com/danicat/chibiten/tree/main/examples/relicrun): Side-scrolling action-platformer (`tilemap`, `physics` slopes & one-way platforms, `ui`, `sprite`, `scene`).
+- [`examples/ebiten_starter`](https://github.com/danicat/chibiten/tree/main/examples/ebiten_starter): Standard `github.com/hajimehoshi/ebiten/v2` compatibility starter that compiles to a Mega Drive ROM.
+- [`examples/recipes/`](https://github.com/danicat/chibiten/tree/main/examples/recipes): Minimal single-feature recipes (`parallax`, `sprite_hud`, `sram_save`, `audio_sfx`).

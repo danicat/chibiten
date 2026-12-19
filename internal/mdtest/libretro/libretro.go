@@ -347,6 +347,13 @@ func Run(cfg Config) (*Report, error) {
 		if err != nil {
 			return nil, fmt.Errorf("libretro: resolve system dir %q: %w", cfg.SystemDir, err)
 		}
+		info, err := os.Stat(absSys)
+		if err != nil {
+			return nil, fmt.Errorf("libretro: system dir %q not found: %w (pass an existing directory via -system-dir)", absSys, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("libretro: system dir %q is not a directory (pass a directory containing BIOS files via -system-dir)", absSys)
+		}
 		cfg.SystemDir = absSys
 	}
 

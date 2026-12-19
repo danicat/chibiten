@@ -15,12 +15,16 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 func runInit(args []string, stdout, stderr io.Writer) int {
@@ -36,19 +40,15 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		writeln(stderr, "chibiten init: expected project name (usage: chibiten init [-dir DIR] [-chibiten-path PATH] <name>)")
 		return 1
 	}
-	name := strings.TrimSpace(rest[0])
-	if name == "" || strings.ContainsAny(name, `/\ `) {
-		writef(stderr, "chibiten init: invalid project name %q\n", name)
+	name := rest[0]
+	if err := validateProjectName(name); err != nil {
+		writef(stderr, "chibiten init: invalid project name %q: %v\n", name, err)
 		return 1
 	}
 
 	targetDir := strings.TrimSpace(*outDir)
 	if targetDir == "" {
 		targetDir = name
-	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		writef(stderr, "chibiten init: create directory: %v\n", err)
-		return 1
 	}
 
 	replacePath := strings.TrimSpace(*chibitenPath)
@@ -65,36 +65,106 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		title = title[:48]
 	}
 
-	var goMod strings.Builder
-	fmt.Fprintf(&goMod, "module %s\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n", name)
-	if replacePath != "" {
-		abs, err := filepath.Abs(replacePath)
-		if err == nil {
-			replacePath = abs
+	var modVersion string
+	if replacePath == "" {
+		if bi, ok := debug.ReadBuildInfo(); ok {
+			modVersion = resolveChibitenModuleVersion(bi)
 		}
-		fmt.Fprintf(&goMod, "\nreplace github.com/danicat/chibiten => %s\n", filepath.ToSlash(replacePath))
+	}
+	goModContent := formatInitGoMod(name, replacePath, modVersion)
+
+	files := []struct {
+		rel     string
+		content string
+	}{
+		{rel: "go.mod", content: goModContent},
+		{rel: "main.go", content: starterMainGo(title)},
+		{rel: "tiles.go", content: starterTilesGo},
 	}
 
-	files := map[string]string{
-		"go.mod":   goMod.String(),
-		"main.go":  starterMainGo(title),
-		"tiles.go": starterTilesGo,
-	}
-	for rel, content := range files {
-		p := filepath.Join(targetDir, rel)
+	for _, f := range files {
+		p := filepath.Join(targetDir, f.rel)
 		if _, err := os.Stat(p); err == nil {
 			writef(stderr, "chibiten init: refusing to overwrite existing file %s\n", p)
 			return 1
+		} else if !errors.Is(err, os.ErrNotExist) {
+			writef(stderr, "chibiten init: check %s: %v\n", p, err)
+			return 1
 		}
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+	}
+
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		writef(stderr, "chibiten init: create directory: %v\n", err)
+		return 1
+	}
+
+	for _, f := range files {
+		p := filepath.Join(targetDir, f.rel)
+		if err := os.WriteFile(p, []byte(f.content), 0o644); err != nil {
 			writef(stderr, "chibiten init: write %s: %v\n", p, err)
 			return 1
 		}
 	}
 
 	writef(stdout, "Initialized Chibiten project %q in %s\n", name, targetDir)
-	writef(stdout, "Next steps:\n  cd %s\n  chibiten check -profile .\n  chibiten build -o %s.md .\n", targetDir, name)
+	writef(stdout, "%s", formatInitNextSteps(targetDir, name, replacePath, modVersion))
 	return 0
+}
+
+func validateProjectName(name string) error {
+	if len(name) == 0 || name[0] == '.' || name[0] == '-' || name[len(name)-1] == '.' || name[len(name)-1] == '-' {
+		return errors.New("must be non-empty and not start or end with '.' or '-'")
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return fmt.Errorf("disallowed character %q (allowed: [A-Za-z0-9._-])", c)
+		}
+	}
+	return nil
+}
+
+func resolveChibitenModuleVersion(bi *debug.BuildInfo) string {
+	if bi == nil {
+		return ""
+	}
+	v := strings.TrimSpace(bi.Main.Version)
+	if v == "" || v == "(devel)" || strings.Contains(v, "+dirty") || !semver.IsValid(v) || semver.Canonical(v) == "v0.0.0" {
+		return ""
+	}
+	return v
+}
+
+func formatInitGoMod(name, replacePath, modVersion string) string {
+	var goMod strings.Builder
+	if replacePath != "" {
+		if abs, err := filepath.Abs(replacePath); err == nil {
+			replacePath = abs
+		}
+		fmt.Fprintf(&goMod, "module %s\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n", name)
+		fmt.Fprintf(&goMod, "\nreplace github.com/danicat/chibiten => %s\n", filepath.ToSlash(replacePath))
+		return goMod.String()
+	}
+	if modVersion != "" {
+		fmt.Fprintf(&goMod, "module %s\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten %s\n", name, modVersion)
+		return goMod.String()
+	}
+	fmt.Fprintf(&goMod, "module %s\n\ngo 1.26.0\n", name)
+	return goMod.String()
+}
+
+func formatInitNextSteps(targetDir, name, replacePath, modVersion string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Next steps:\n  cd %s\n", targetDir)
+	if replacePath == "" {
+		if modVersion != "" {
+			b.WriteString("  go mod tidy\n")
+		} else {
+			b.WriteString("  go get github.com/danicat/chibiten@latest && go mod tidy\n")
+		}
+	}
+	fmt.Fprintf(&b, "  chibiten check -profile .\n  chibiten build -o %s.md .\n", name)
+	return b.String()
 }
 
 func starterMainGo(title string) string {

@@ -174,12 +174,16 @@ func findRepoRoot() (string, error) {
 	}
 }
 
-func loadPNGNRGBA(path string) (*image.NRGBA, error) {
+func loadPNGNRGBA(path string) (img *image.NRGBA, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("close %s: %w", path, cerr)
+		}
+	}()
 
 	src, _, err := image.Decode(f)
 	if err != nil {

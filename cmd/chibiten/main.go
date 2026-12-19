@@ -84,9 +84,9 @@ func printUsage(w io.Writer) {
 	writeln(w, "  chibiten doctor [pkg]")
 	writeln(w, "  chibiten check [-target megadrive|z80|segacd] [-profile] [-top N] [segacd dual-cpu flags] <pkg...>")
 	writeln(w, "  chibiten build [-target megadrive|z80|segacd] [-o out.md|out.iso] [-title TITLE] [-sram] [segacd flags] <pkg...>")
-	writeln(w, "  chibiten bake [-o assets_gen.go] [-pkg PKG] <manifest.json>")
+	writeln(w, "  chibiten bake [-o FILE] [-pkg PKG] <manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
-	writeln(w, "  chibiten bios [-o chibiten_cd_bios.bin] [-minimal]")
+	writeln(w, "  chibiten bios [build] [-o FILE] [-minimal] [-directcolor]")
 	writeln(w, "  chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot FRAMES] [-out DIR] [-input SPEC] [-json] <rom-or-cue>")
 }
 
@@ -550,7 +550,7 @@ func runBake(args []string, stdout, stderr io.Writer) int {
 	}
 	rest := fs.Args()
 	if len(rest) != 1 {
-		writeln(stderr, "chibiten bake: expected single <manifest.json> path (usage: chibiten bake [-o assets_gen.go] [-pkg PKG] <manifest.json>)")
+		writeln(stderr, "chibiten bake: expected single <manifest.json> path (usage: chibiten bake [-o FILE] [-pkg PKG] <manifest.json>)")
 		return 1
 	}
 

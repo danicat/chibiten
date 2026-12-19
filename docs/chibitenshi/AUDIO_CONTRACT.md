@@ -1,7 +1,7 @@
 # Chibi Tenshi — Audio Production Contract
 
 **Owner:** Lead Audio Director  
-**References:** `docs/chibitenshi/ARCHITECTURE.md` (Section 3.3), `docs/chibitenshi/gdd/04_art_and_audio_direction.md` (Sections 5 & 6), `plugin/chibiten/skills/chibiten-sound/SKILL.md`
+**References:** `docs/chibitenshi/ARCHITECTURE.md` (Section 3.3), `docs/chibitenshi/gdd/04_art_and_audio_direction.md` (Sections 5 & 6), `skills/chibiten-sound/SKILL.md`
 
 ---
 

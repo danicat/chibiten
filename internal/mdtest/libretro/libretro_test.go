@@ -18,6 +18,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,6 +89,48 @@ func TestRunValidationErrors(t *testing.T) {
 	if _, err := Run(Config{ContentPath: "/nonexistent/rom.md"}); err == nil {
 		t.Fatal("expected error when ContentPath does not exist")
 	}
+}
+
+func TestRunExplicitSystemDirValidation(t *testing.T) {
+	dir := t.TempDir()
+	romPath := filepath.Join(dir, "game.md")
+	corePath := filepath.Join(dir, "dummy_core.dylib")
+	notADirPath := filepath.Join(dir, "bios_file.bin")
+
+	for _, p := range []string{romPath, corePath, notADirPath} {
+		if err := os.WriteFile(p, []byte("placeholder"), 0o644); err != nil {
+			t.Fatalf("write %q: %v", p, err)
+		}
+	}
+
+	t.Run("nonexistent system dir", func(t *testing.T) {
+		missingDir := filepath.Join(dir, "no_such_system_dir")
+		_, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   missingDir,
+		})
+		if err == nil {
+			t.Fatal("expected error for non-existent explicit SystemDir, got nil")
+		}
+		if !strings.Contains(err.Error(), "system dir") || !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("unexpected error for non-existent SystemDir: %v", err)
+		}
+	})
+
+	t.Run("file instead of directory", func(t *testing.T) {
+		_, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   notADirPath,
+		})
+		if err == nil {
+			t.Fatal("expected error when explicit SystemDir is a regular file, got nil")
+		}
+		if !strings.Contains(err.Error(), "system dir") || !strings.Contains(err.Error(), "not a directory") {
+			t.Fatalf("unexpected error when SystemDir is a regular file: %v", err)
+		}
+	})
 }
 
 func TestRunSegaCDBIOSLive(t *testing.T) {

@@ -497,8 +497,6 @@ type chibiTenshiGame struct {
 	bossGateClosed       bool
 	bossIntroTimer       uint8
 	shrineCollected      bool
-	portraitSpeaker      uint8
-	portraitFrame        uint8
 	abilityBannerTimer   uint8
 	abilityBannerID      uint8
 	climaxBellsRung      uint8

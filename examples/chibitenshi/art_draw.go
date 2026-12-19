@@ -531,11 +531,6 @@ const (
 	sprAttrPal1Prio uint16 = 0xA000
 )
 
-// resetPortraitDMA invalidates the cached portrait DMA key on dialogue or scene reset.
-func resetPortraitDMA() {
-	lastPortraitKey = 0xFF
-}
-
 // drawDialoguePortrait streams speakerID's 48x64 (6x8 tile = 48 tiles) anime bust portrait into
 // tileSlotPortrait only when speaker or talk-frame changes, then emits 4 priority-high HW SAT
 // sprites (4x4, 2x4, 4x4, 2x4) at (x, y). speakerID 0 (Narrator) or unknown IDs draw nothing.

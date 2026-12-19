@@ -108,8 +108,8 @@ func TestDeterministicOutputMCDIndexCheckerAndMDROMCompile(t *testing.T) {
 
 	manifestJSON := `{
   "package": "assets",
-  "output_go": "../assets/assets_gen.go",
-  "mcd_index_out": "../assets/mcd_index.json",
+  "output_go": "assets/assets_gen.go",
+  "mcd_index_out": "assets/mcd_index.json",
   "palettes": [
     {"name": "hero_pal", "slot": 0, "colors": ["#E04060", "#E0E0E0"]},
     {"name": "stage_pal", "slot": 1}
@@ -118,24 +118,24 @@ func TestDeterministicOutputMCDIndexCheckerAndMDROMCompile(t *testing.T) {
     {
       "name": "stage1",
       "tilesets": [
-        {"name": "stage_tiles", "path": "stage.png", "palette": "stage_pal"}
+        {"name": "stage_tiles", "path": "art/stage.png", "palette": "stage_pal"}
       ],
       "sprites": [
-        {"name": "hero_sheet", "path": "hero.png", "palette": "hero_pal", "frame_w": 16, "frame_h": 16}
+        {"name": "hero_sheet", "path": "art/hero.png", "palette": "hero_pal", "frame_w": 16, "frame_h": 16}
       ],
       "cutscenes": [
-        {"name": "intro_panel", "path": "stage.png", "palette": "stage_pal", "priority": true}
+        {"name": "intro_panel", "path": "art/stage.png", "palette": "stage_pal", "priority": true}
       ],
       "tilemaps": [
-        {"name": "stage1_map", "path": "room1.json"}
+        {"name": "stage1_map", "path": "art/room1.json"}
       ]
     }
   ],
   "audio": [
-    {"name": "chime_sfx", "path": "chime.json"}
+    {"name": "chime_sfx", "path": "art/chime.json"}
   ]
 }`
-	manifestPath := filepath.Join(artDir, "manifest.json")
+	manifestPath := filepath.Join(modDir, "manifest.json")
 	if err := os.WriteFile(manifestPath, []byte(manifestJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
