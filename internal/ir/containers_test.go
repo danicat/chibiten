@@ -249,6 +249,9 @@ func runBlastEmROM(t *testing.T, src string, memAddr uint32, memBytes int) (wram
 		t.Fatalf("compiler.Build failed: %v", err)
 	}
 
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)

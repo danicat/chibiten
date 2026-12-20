@@ -154,6 +154,9 @@ func main() {
 	}
 
 	// Verify the compiled sample ROM boots cleanly in headless BlastEm and ticks vblank_count.
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)
@@ -535,6 +538,9 @@ func main() {
 		t.Fatalf("RodataAlign = %d, want 256", res.CompiledUnit.RodataAlign)
 	}
 
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)
@@ -909,6 +915,9 @@ func main() {
 		t.Fatalf("ROM contains raw WAV payload")
 	}
 
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)

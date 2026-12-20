@@ -24,6 +24,9 @@ import (
 // TestChibiTenshiAllStagesBossesAndEnding plays through all 5 stages, all 3 bosses,
 // both Bell Climax arenas, Grand Ending, Credits Roll, and the 100% Secret Card.
 func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow Chibi Tenshi test in -short mode")
+	}
 	s := newShowcase(t)
 	s.waitSceneReady(modeTitle, 60)
 

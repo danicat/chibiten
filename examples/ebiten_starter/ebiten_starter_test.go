@@ -189,7 +189,7 @@ func TestEbitenDemoUpdateGemsShotsAndWaveLUT(t *testing.T) {
 }
 
 func TestEbitenDemoStockDesktopBuild(t *testing.T) {
-	cmd := exec.Command("go", "build", "-o", "/dev/null", ".")
+	cmd := exec.Command("go", "build", "-o", filepath.Join(t.TempDir(), "ebiten_starter_test"), ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("stock go build ./examples/ebiten_starter failed: %v\n%s", err, string(out))
 	}
@@ -220,6 +220,9 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 		t.Fatalf("checksum mismatch: header=0x%04X computed=0x%04X", hdrSum, calcSum)
 	}
 
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)

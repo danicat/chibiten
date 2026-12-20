@@ -164,6 +164,9 @@ func TestRelicRunCheckAndBuildMegaDriveROM(t *testing.T) {
 	if !ok {
 		t.Fatal("missing relicRunGame.Update symbol")
 	}
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	perf, err := mdtest.VerifyBlastEm60FPS(romPath, codeBase+updateSym, 15, 65)
 	if err != nil {
 		t.Fatalf("BlastEm 60 FPS check failed: %v", err)

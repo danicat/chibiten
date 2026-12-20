@@ -66,6 +66,9 @@ func TestChibiTenshiCheckAndBuild(t *testing.T) {
 // Title/Menu, Stage 1 Active Gameplay (Halo Boomerang, Transform, Claw Scratch,
 // Jump/Flutter + Z80 music), and Active Boss Arena DMA Stress in BlastEm.
 func TestChibiTenshiBlastEm60FPS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow Chibi Tenshi test in -short mode")
+	}
 	res, romPath := buildChibiTenshiROM(t)
 
 	codeBase, err := res.CodeBase()

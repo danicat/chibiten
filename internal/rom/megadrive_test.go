@@ -207,6 +207,9 @@ func TestBuildMegaDriveROMLinkedRelocationsAndPadding(t *testing.T) {
 }
 
 func TestMegaDriveBootInBlastEmHeadless(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH for Wave 1 ROM verification: %v", err)
@@ -389,6 +392,9 @@ func TestMegaDriveErrorsAndExpansionStubs(t *testing.T) {
 }
 
 func TestCompiledIRUnitBootsInBlastEm(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)
@@ -534,6 +540,9 @@ func TestCompiledIRUnitBootsInBlastEm(t *testing.T) {
 }
 
 func TestMegaDriveZ80YM2612AndDMAInBlastEm(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem binary not found on PATH: %v", err)
@@ -837,6 +846,9 @@ func TestBuildMegaDriveROMSSF2(t *testing.T) {
 }
 
 func TestMegaDriveHBlankSplitInBlastEm(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping BlastEm emulator verification in -short mode")
+	}
 	blastemPath, err := exec.LookPath("blastem")
 	if err != nil {
 		t.Fatalf("blastem is required on PATH: %v", err)

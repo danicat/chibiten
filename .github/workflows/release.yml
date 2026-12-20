@@ -29,6 +29,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify plugin.json metadata and tag parity
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          with open("plugin.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          missing = [
+              k for k in ("name", "version", "repository")
+              if not isinstance(data.get(k), str) or not data[k].strip()
+          ]
+          if missing:
+              sys.exit(f"plugin.json missing required non-empty fields: {', '.join(missing)}")
+
+          expected = f"v{data['version'].strip()}"
+          if os.environ["REF_TYPE"] == "tag":
+              actual = os.environ["REF_NAME"]
+              if actual != expected:
+                  sys.exit(f"git tag {actual!r} does not match plugin.json version {expected!r}")
+              print(f"Verified plugin.json ({data['name']} {expected}) matches tag {actual}")
+          else:
+              print(f"Verified plugin.json ({data['name']} {expected}) for non-tag dry run")
+          PY
+
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
@@ -44,10 +72,12 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/chibiten-windows-amd64.exe ./cmd/chibiten
 
       - name: Generate SHA-256 checksums
+        env:
+          LC_ALL: C
         run: (cd dist && sha256sum chibiten-* > checksums.txt)
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*

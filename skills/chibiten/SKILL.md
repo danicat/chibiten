@@ -10,7 +10,7 @@ metadata:
   category: game-dev
   tags: "chibiten, megadrive, genesis, go, retro, 68000, vdp, ebitengine"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # Chibiten: Programming Strict Hardware Go for Desktop and Sega Mega Drive

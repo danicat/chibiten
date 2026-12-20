@@ -11,7 +11,7 @@ metadata:
   category: game-dev
   tags: "chibiten, audio, music, cmml, csb, z80, ym2612, psg, sn76489, fm-synthesis, sfx"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # Chibiten Sound: Authentic 16-Bit Mega Drive Composition with `.cmml` and `audio/csb`

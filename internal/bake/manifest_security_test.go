@@ -20,6 +20,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -56,20 +57,33 @@ func TestBakeFileManifestOutputConfinement(t *testing.T) {
 	if err := os.WriteFile(victim, []byte("original"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{
-		"abs_link": outsideDir, "rel_link": "../outside", "victim_link.go": victim,
+	symlinksOK := true
+	for _, spec := range []struct {
+		link, target string
+	}{
+		{"abs_link", outsideDir},
+		{"rel_link", "../outside"},
+		{"victim_link.go", victim},
 	} {
-		if err := os.Symlink(target, filepath.Join(baseDir, link)); err != nil {
-			t.Fatalf("symlink %s: %v", link, err)
+		if err := os.Symlink(spec.target, filepath.Join(baseDir, spec.link)); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Logf("skipping symlink escape vectors on windows: symlink %s: %v", spec.link, err)
+				symlinksOK = false
+				break
+			}
+			t.Fatalf("symlink %s: %v", spec.link, err)
 		}
 	}
 
 	tiles := []ImageSpec{{Name: "t", Path: "tile.png"}}
-	for _, p := range []string{
+	vectors := []string{
 		".", "../outside/escaped.go", "sub/../../outside/escaped.go",
 		filepath.Join(outsideDir, "escaped.go"), "assets\x00gen.go",
-		"abs_link/escaped.go", "rel_link/newdir/escaped.go", "victim_link.go",
-	} {
+	}
+	if symlinksOK {
+		vectors = append(vectors, "abs_link/escaped.go", "rel_link/newdir/escaped.go", "victim_link.go")
+	}
+	for _, p := range vectors {
 		if _, err := BakeFile(writeManifest(Manifest{Package: "assets", OutputGo: p, Tilesets: tiles}), Options{}); err == nil {
 			t.Fatalf("BakeFile accepted escaping output_go %q", p)
 		}
