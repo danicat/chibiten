@@ -15,17 +15,11 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
-	"io"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -39,6 +33,7 @@ import (
 	"github.com/danicat/chibiten/internal/hal/md"
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
 	"github.com/danicat/chibiten/internal/ir"
+	"github.com/danicat/chibiten/internal/mdtest"
 	"github.com/danicat/chibiten/internal/rom"
 )
 
@@ -196,7 +191,7 @@ func TestEbitenDemoStockDesktopBuild(t *testing.T) {
 }
 
 func TestEbitenDemoBlastEm60FPS(t *testing.T) {
-	romOutPath := filepath.Join("..", "..", "build", "ebiten_starter.md")
+	romOutPath := filepath.Join(t.TempDir(), "ebiten_starter.md")
 	res, err := compiler.BuildToFile(compiler.BuildConfig{
 		Target: compiler.TargetMegaDrive,
 		Title:  "EBITEN DEMO",
@@ -222,10 +217,6 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 
 	if testing.Short() {
 		t.Skip("skipping BlastEm emulator verification in -short mode")
-	}
-	blastemPath, err := exec.LookPath("blastem")
-	if err != nil {
-		t.Fatalf("blastem is required on PATH: %v", err)
 	}
 
 	haltSeq := []byte{0x46, 0xFC, 0x27, 0x00, 0x4E, 0x72, 0x27, 0x00}
@@ -289,32 +280,15 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 	screenType := findGlobal("github.com/danicat/chibiten.mdScreen").Type
 	planeAType := findGlobal("github.com/danicat/chibiten/internal/ebitenrt.rtPlaneA").Type
 
-	cmd := exec.Command(blastemPath, "-b", "400", "-D", romOutPath)
-	stdin, err := cmd.StdinPipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	sess, err := mdtest.StartBlastEm(ctx, romOutPath, 400)
 	if err != nil {
-		t.Fatalf("StdinPipe: %v", err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("StdoutPipe: %v", err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start blastem: %v", err)
-	}
-	rd := bufio.NewReader(stdout)
-	send := func(pkt string) string {
-		t.Helper()
-		if _, err := io.WriteString(stdin, rspPacket(pkt)); err != nil {
-			t.Fatalf("write RSP %q: %v", pkt, err)
-		}
-		rep, err := readRSPPacket(rd, 8*time.Second)
-		if err != nil {
-			t.Fatalf("read RSP %q: %v (stderr: %s)", pkt, err, stderr.String())
-		}
-		return rep
-	}
+	defer func() { _ = sess.Close() }()
+
 	readMem := func(addr, size uint32) []byte {
 		t.Helper()
 		var out []byte
@@ -323,10 +297,9 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 			if chunk > 128 {
 				chunk = 128
 			}
-			hexStr := send(fmt.Sprintf("m%x,%x", addr+off, chunk))
-			b, err := hex.DecodeString(hexStr)
-			if err != nil || uint32(len(b)) != chunk {
-				t.Fatalf("readMem(0x%x, %d) got %q (len=%d, err=%v)", addr+off, chunk, hexStr, len(b), err)
+			b, err := sess.ReadBytes(addr+off, int(chunk))
+			if err != nil {
+				t.Fatalf("ReadBytes(0x%x, %d): %v", addr+off, chunk, err)
 			}
 			out = append(out, b...)
 			off += chunk
@@ -334,8 +307,8 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 		return out
 	}
 
-	if rep := send(fmt.Sprintf("Z0,%x,2", updatePC)); rep != "OK" {
-		t.Fatalf("Z0 update reply = %q", rep)
+	if err := sess.SetBreakpoint(updatePC); err != nil {
+		t.Fatalf("SetBreakpoint(update): %v", err)
 	}
 
 	// Step 112 frames with startup settle, moving right, jumping onto platform + collecting gem, and shooting!
@@ -343,7 +316,10 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 	var prevVbl uint32
 	steadyCount := 0
 	for frame := 0; frame < totalFrames; frame++ {
-		rep := send("c")
+		rep, err := sess.Continue()
+		if err != nil {
+			t.Fatalf("continue frame %d: %v", frame, err)
+		}
 		if !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
 			t.Fatalf("continue frame %d reply = %q", frame, rep)
 		}
@@ -362,21 +338,23 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 		case frame > 76 && frame < 103:
 			pad = uint16(input.BtnRight)
 		case frame == 104:
-			pad = uint16(input.BtnA) // Fire bolt 1 visible in capture!
+			pad = uint16(input.BtnA) // Fire bolt 1
 		case frame == 107:
-			pad = uint16(input.BtnA) // Fire bolt 2 visible in capture!
+			pad = uint16(input.BtnA) // Fire bolt 2
 		case frame == 110:
-			pad = uint16(input.BtnA) // Fire bolt 3 visible in capture!
+			pad = uint16(input.BtnA) // Fire bolt 3
 		}
-		if rep := send(fmt.Sprintf("M%x,2:%04x", padAddr, pad)); rep != "OK" {
-			t.Fatalf("M padCurr frame %d reply = %q", frame, rep)
+		if err := sess.WriteU16(padAddr, pad); err != nil {
+			t.Fatalf("WriteU16 padCurr frame %d: %v", frame, err)
 		}
 
-		vblBytes := readMem(0x00FF0000, 4)
-		curVbl := binary.BigEndian.Uint32(vblBytes)
+		curVbl, err := sess.ReadU32(0x00FF0000)
+		if err != nil {
+			t.Fatalf("ReadU32 VBlank frame %d: %v", frame, err)
+		}
 		if frame >= 16 {
 			if curVbl-prevVbl != 1 {
-				hv := binary.BigEndian.Uint16(readMem(0x00C00008, 2))
+				hv, _ := sess.ReadU16(0x00C00008)
 				t.Fatalf("frame %d took %d VBlanks (expected 1 = 60.0 FPS) at V=%d H=%d", frame, curVbl-prevVbl, hv>>8, hv&0xFF)
 			}
 			steadyCount++
@@ -385,24 +363,21 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 	}
 
 	// Continue to FlushAudioMD on frame 112 (right after flushScreen builds SAT links & flushes VDP).
-	if rep := send(fmt.Sprintf("z0,%x,2", updatePC)); rep != "OK" {
-		t.Fatalf("z0 update reply = %q", rep)
+	if rep, err := sess.Send(fmt.Sprintf("z0,%x,2", updatePC)); err != nil || rep != "OK" {
+		t.Fatalf("z0 update reply = %q err = %v", rep, err)
 	}
-	if rep := send(fmt.Sprintf("Z0,%x,2", afterFlushPC)); rep != "OK" {
-		t.Fatalf("Z0 FlushAudioMD reply = %q", rep)
+	if err := sess.SetBreakpoint(afterFlushPC); err != nil {
+		t.Fatalf("SetBreakpoint(FlushAudioMD): %v", err)
 	}
-	if rep := send("c"); !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
-		t.Fatalf("continue to FlushAudioMD reply = %q", rep)
+	if rep, err := sess.Continue(); err != nil || (!strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T")) {
+		t.Fatalf("continue to FlushAudioMD reply = %q err = %v", rep, err)
 	}
 
 	// Read demoGame, rtPlaneA, and mdScreen directly from BlastEm's live 68000 WRAM!
 	gameMem := readMem(gameAddr, gameType.Size)
 	planeAMem := readMem(planeAAddr, planeAType.Size)
 	scrMem := readMem(screenAddr, screenType.Size)
-
-	_, _ = io.WriteString(stdin, rspPacket("k"))
-	_ = stdin.Close()
-	_ = cmd.Wait()
+	_ = sess.Close()
 
 	if steadyCount < 90 {
 		t.Fatalf("expected >= 90 steady 60 FPS frames, checked %d", steadyCount)
@@ -459,7 +434,7 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 		t.Fatalf("expected top Window HUD (winDown=false winYCells=3), got winDown=%v winYCells=%d", winDown, winYCells)
 	}
 
-	// Render the live BlastEm VDP state via VDPRenderer to capture the real BlastEm frame PNG.
+	// Render the live BlastEm VDP state via VDPRenderer to verify zero scanline sprite overflows.
 	bakeSet := res.CheckResult.DirectiveBake
 	vdp := ebitenhost.NewVDPRenderer()
 	tileCount := len(bakeSet.TileBytes) / int(md.TileBytes)
@@ -551,94 +526,7 @@ func TestEbitenDemoBlastEm60FPS(t *testing.T) {
 	if vdp.ScanlineOverflowCount != 0 {
 		t.Fatalf("unexpected VDP scanline sprite overflow: %d", vdp.ScanlineOverflowCount)
 	}
-	if err := writeScaledPNG(filepath.Join(t.TempDir(), "ebiten_starter_blastem.png"), vdp.FrameRGBA[:], ebitenhost.ScreenWidth, ebitenhost.ScreenHeight, 2); err != nil {
-		t.Fatalf("write BlastEm screenshot failed: %v", err)
-	}
 
 	t.Logf("BlastEm 60.0 FPS verified (%d steady frames): playerX=%d camX=%d prevCol=%d score=%d satCount=%d strips=[%d,%d,%d,%d]",
 		steadyCount, gotPlayerX, gotCamX, prevCol, gotScore, satCount, stripBytes[0], stripBytes[4], stripBytes[10], stripBytes[20])
-}
-
-func writeScaledPNG(path string, rgba []byte, width, height, scale int) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	img := image.NewNRGBA(image.Rect(0, 0, width*scale, height*scale))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			off := (y*width + x) * 4
-			c := color.NRGBA{
-				R: rgba[off],
-				G: rgba[off+1],
-				B: rgba[off+2],
-				A: rgba[off+3],
-			}
-			for dy := 0; dy < scale; dy++ {
-				for dx := 0; dx < scale; dx++ {
-					img.SetNRGBA(x*scale+dx, y*scale+dy, c)
-				}
-			}
-		}
-	}
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	return png.Encode(f, img)
-}
-
-func readRSPPacket(r *bufio.Reader, timeout time.Duration) (string, error) {
-	type res struct {
-		pkt string
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
-		for {
-			b, err := r.ReadByte()
-			if err != nil {
-				ch <- res{"", err}
-				return
-			}
-			if b == '+' || b == '-' {
-				continue
-			}
-			if b == '$' {
-				body, err := r.ReadString('#')
-				if err != nil {
-					ch <- res{"", err}
-					return
-				}
-				var csum [2]byte
-				if _, err := io.ReadFull(r, csum[:]); err != nil {
-					ch <- res{"", err}
-					return
-				}
-				ch <- res{strings.TrimSuffix(body, "#"), nil}
-				return
-			}
-		}
-	}()
-	select {
-	case out := <-ch:
-		return out.pkt, out.err
-	case <-time.After(timeout):
-		return "", fmt.Errorf("timeout waiting for BlastEm RSP packet")
-	}
-}
-
-func rspPacket(payload string) string {
-	var sum byte
-	for i := 0; i < len(payload); i++ {
-		sum += payload[i]
-	}
-	return "$" + payload + "#" + string([]byte{hexChar(sum >> 4), hexChar(sum & 0xF)})
-}
-
-func hexChar(b byte) byte {
-	if b < 10 {
-		return '0' + b
-	}
-	return 'a' + (b - 10)
 }

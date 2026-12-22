@@ -19,8 +19,6 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"image"
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,51 +118,6 @@ func countFramePixels(rgba []byte) (nonBlack int, distinctFromBackdrop int) {
 		}
 	}
 	return nonBlack, distinctFromBackdrop
-}
-
-func saveVDPScreenshot2x(t *testing.T, host *chibiten.HeadlessHost, dir, filename string) {
-	t.Helper()
-	if dir == "" {
-		return
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatalf("MkdirAll(%q): %v", dir, err)
-	}
-	const (
-		w     = chibiten.ScreenWidth
-		h     = chibiten.ScreenHeight
-		scale = 2
-	)
-	img := image.NewNRGBA(image.Rect(0, 0, w*scale, h*scale))
-	host.VDP.RenderFrame()
-	src := host.VDP.FrameRGBA[:]
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			si := (y*w + x) * 4
-			r, g, b := src[si], src[si+1], src[si+2]
-			for dy := 0; dy < scale; dy++ {
-				for dx := 0; dx < scale; dx++ {
-					di := ((y*scale+dy)*(w*scale) + (x*scale + dx)) * 4
-					img.Pix[di+0] = r
-					img.Pix[di+1] = g
-					img.Pix[di+2] = b
-					img.Pix[di+3] = 255
-				}
-			}
-		}
-	}
-	outPath := filepath.Join(dir, filename)
-	f, err := os.Create(outPath)
-	if err != nil {
-		t.Fatalf("Create(%q): %v", outPath, err)
-	}
-	if err := png.Encode(f, img); err != nil {
-		_ = f.Close()
-		t.Fatalf("png.Encode(%q): %v", outPath, err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatalf("Close(%q): %v", outPath, err)
-	}
 }
 
 // --- Black-Box Sprite-Guided Scene Scanner & Arcade Pilot ---
@@ -1584,11 +1537,10 @@ func TestMultiActMirroredCSBBanksAnd16SlotPCMSFX(t *testing.T) {
 	}
 }
 
-// --- 8. Full 3-Stage Dual-CPU 1M/1M Campaign, Dynamic 1M->2M->1M ASIC Earth & 7 Screenshots ---
+// --- 8. Full 3-Stage Dual-CPU 1M/1M Campaign & Dynamic 1M->2M->1M ASIC Earth ---
 
 func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 	_, v, r := setupDualRunner(t)
-	captureDir := os.Getenv("AETHER_CAPTURE_DIR")
 
 	// Preload expected .CSB banks from disk to assert exact MirroredCSB() byte parity per Act!
 	readBank := func(name string) string {
@@ -1664,7 +1616,7 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 		t.Fatalf("Z80BusPauseCount during 1M/1M Stage 1A = %d, want 0", pauses)
 	}
 
-	// Campaign milestone & screenshot tracking.
+	// Campaign milestone tracking.
 	var (
 		sawS1Station       bool
 		sawS1Turret        bool
@@ -1702,20 +1654,10 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 		sawMusicS3Void     bool
 		sawMusicS3Boss     bool
 		s1cChargeMode      bool
+		s1cChargeDone      bool
 		bossChargeMode     bool
 		bossShotReleased   bool
-		captured           = map[string]bool{}
 	)
-
-	captureOnce := func(key, filename string) {
-		if captured[key] {
-			return
-		}
-		captured[key] = true
-		if captureDir != "" {
-			saveVDPScreenshot2x(t, r.Host(), captureDir, filename)
-		}
-	}
 
 	px, py := int16(56), int16(104)
 	const maxCampaignFrames = 22000
@@ -1748,20 +1690,20 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			}
 		}
 
-		// Stage 1C: hold BtnB to charge up a visible multi-tier charge HUD + nose vortex for screenshot #2!
-		if fr.State == shared.StateAct1 && fr.ActPhase == 2 && fr.PhaseTimer > 150 && !captured["02_stage1c"] {
+		// Stage 1C: exercise a multi-tier charged shot in the asteroid belt.
+		if fr.State == shared.StateAct1 && fr.ActPhase == 2 && fr.PhaseTimer > 150 && !s1cChargeDone {
 			s1cChargeMode = true
 		}
 
 		// Boss fight: wait for Boss entry glide (bossX <= 246), then charge & unleash multi-tier ult!
-		if fr.State == shared.StateBoss && fr.BossActive && fr.BossHP > 0 && !captured["07_boss"] && !bossShotReleased {
+		if fr.State == shared.StateBoss && fr.BossActive && fr.BossHP > 0 && !bossShotReleased {
 			if sc.hasBoss && sc.bossX <= 246 {
 				bossChargeMode = true
 			}
 		}
 
 		switch {
-		case s1cChargeMode && !captured["02_stage1c"] && fr.State == shared.StateAct1 && fr.ActPhase == 2:
+		case s1cChargeMode && !s1cChargeDone && fr.State == shared.StateAct1 && fr.ActPhase == 2:
 			wantTier := fr.WeaponLevels[fr.Weapon]
 			if wantTier < 1 {
 				wantTier = 1
@@ -1773,7 +1715,7 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			}
 		case fr.State == shared.StateBoss && (!sc.hasBoss || sc.bossX > 246):
 			// Hold fire while Dreadnought Boss completes its dramatic entry glide into the arena!
-		case bossChargeMode && !captured["07_boss"] && fr.State == shared.StateBoss && fr.BossHP > 0:
+		case bossChargeMode && fr.State == shared.StateBoss && fr.BossHP > 0:
 			// Switch to MegaBeam if owned and not currently active!
 			if (fr.WeaponMask&(1<<shared.WeaponMegaBeam)) != 0 && fr.Weapon != shared.WeaponMegaBeam && fr.ChargeTimer == 0 {
 				btn |= segacd.BtnX
@@ -1835,15 +1777,10 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			}
 		}
 
-		// Track live enemy & projectile sightings from FramePacket sprites.
+		// Track live enemy sightings from FramePacket sprites.
 		scNow := scanScene(fr)
-		visibleEnemies := 0
 		hasLargeAsteroid := false
-		hasVisibleSat := false
 		for _, e := range scNow.enemies {
-			if e.cx > 40 && e.cx < 304 {
-				visibleEnemies++
-			}
 			switch e.kind {
 			case ekStationTurret:
 				sawS1Turret = true
@@ -1856,12 +1793,8 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 				sawAsteroidKind = true
 			case ekLaserSat, ekPodSat:
 				sawSatelliteKind = true
-				if e.cx > 60 && e.cx < 296 {
-					hasVisibleSat = true
-				}
 			}
 		}
-		hasAnyCharged := scNow.chgSprites[0]+scNow.chgSprites[1]+scNow.chgSprites[2]+scNow.chgSprites[3]+scNow.chgSprites[4] > 0
 
 		// Verify dynamic 1M -> 2M Mode + live ASIC Planet Earth pixels!
 		if fr.EarthActive && r.MainContext().Mode() == segacd.Mode2M && v.EarthBound() {
@@ -1879,17 +1812,12 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			switch fr.ActPhase {
 			case 0:
 				sawS1Station = true
-				if scNow.explosions >= 1 && fr.AlarmPulse >= 160 && visibleEnemies >= 1 && fr.PhaseTimer > 120 {
-					captureOnce("01_stage1a", "01_dual_stage1a_fg_hud.png")
-				}
 			case 1:
 				sawS1Armada = true
 			default:
 				sawS1Asteroids = true
-				if hasLargeAsteroid && fr.ChargeTier >= 1 && fr.PhaseTimer > 160 {
-					captureOnce("02_stage1c", "02_dual_stage1c_asteroids.png")
-				} else if fr.PhaseTimer > 350 && fr.ChargeTier >= 1 {
-					captureOnce("02_stage1c", "02_dual_stage1c_asteroids.png")
+				if (hasLargeAsteroid && fr.ChargeTier >= 1 && fr.PhaseTimer > 160) || (fr.PhaseTimer > 350 && fr.ChargeTier >= 1) {
+					s1cChargeDone = true
 				}
 			}
 
@@ -1932,7 +1860,6 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 						blueGreenCenter, ex0, ey0)
 				}
 				sawLiveEarthPixels = true
-				captureOnce("03_trans1to2", "03_dual_trans1to2_asic_earth.png")
 			}
 
 		case shared.StateAct2:
@@ -1941,9 +1868,6 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			}
 			if fr.ActPhase == 0 {
 				sawS2Satellites = true
-				if hasVisibleSat && visibleEnemies >= 2 && fr.PhaseTimer > 180 {
-					captureOnce("04_stage2a", "04_dual_stage2a_earth_orbit.png")
-				}
 			} else {
 				sawS2Reentry = true
 				if fr.ScrollFGX < 0 && fr.ScrollFGY > 0 && fr.ScrollDiagY > 0 {
@@ -1951,9 +1875,6 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 				}
 				if fr.ReentryHeat > maxReentryHeat {
 					maxReentryHeat = fr.ReentryHeat
-				}
-				if fr.ReentryHeat >= 230 && visibleEnemies >= 1 && fr.PhaseTimer > 380 {
-					captureOnce("05_stage2b", "05_dual_stage2b_diagonal_reentry.png")
 				}
 			}
 
@@ -1988,11 +1909,6 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			}
 			if fr.LightningTimer > 0 && fr.LightningTimer <= 12 {
 				sawLightningStrike = true
-				if fr.GravityPulse >= 140 && visibleEnemies >= 1 {
-					captureOnce("06_stage3", "06_dual_stage3_singularity.png")
-				} else if fr.PhaseTimer > 200 {
-					captureOnce("06_stage3", "06_dual_stage3_singularity.png")
-				}
 			}
 			sawBHAnimMask |= 1 << (fr.BHAnimFrame & 3)
 
@@ -2003,8 +1919,6 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 			}
 			if fr.BossHP == 0 {
 				bossDyingFrames++
-			} else if fr.BossActive && hasAnyCharged && scNow.hasBoss && scNow.bossX <= 248 {
-				captureOnce("07_boss", "07_dual_boss_ult.png")
 			}
 		}
 	}
@@ -2068,15 +1982,6 @@ func TestAetherVanguardDualCPUFullCampaignAndScreenshots(t *testing.T) {
 	fr = stepFrame(t, r, 0)
 	if fr.State != shared.StateTitle {
 		t.Fatalf("state after Ending Start = %d, want StateTitle", fr.State)
-	}
-
-	if captureDir != "" {
-		wantKeys := []string{"01_stage1a", "02_stage1c", "03_trans1to2", "04_stage2a", "05_stage2b", "06_stage3", "07_boss"}
-		for _, k := range wantKeys {
-			if !captured[k] {
-				t.Errorf("screenshot key %q was NOT captured during campaign", k)
-			}
-		}
 	}
 
 	// Verify _BURAM high score persists into a fresh Dual-CPU runner instance!

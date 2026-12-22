@@ -15,8 +15,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/danicat/chibiten"
@@ -114,26 +112,6 @@ func (s *showcase) waitSceneReady(mode uint8, limit int) {
 	}
 	s.t.Fatalf("scene did not settle into mode %d (active=%d draw=%d trans=%v fade=%v)",
 		mode, director.ActiveMode, tenshiGame.drawMode, director.Transitioning(), director.Fader.Busy())
-}
-
-// qaShot writes a 2x nearest-neighbor PNG to CHIBITEN_QA_SCREEN_DIR when set.
-// It fails fast if called while a scene transition or palette fade is still active.
-func (s *showcase) qaShot(name string) {
-	s.t.Helper()
-	if director.Transitioning() || director.Fader.Busy() {
-		s.t.Fatalf("qaShot(%s) called while transition/fade active (trans=%v fade=%v)",
-			name, director.Transitioning(), director.Fader.Busy())
-	}
-	dir := os.Getenv("CHIBITEN_QA_SCREEN_DIR")
-	if dir == "" {
-		return
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		s.t.Fatalf("MkdirAll %s: %v", dir, err)
-	}
-	if err := mdtest.WriteScaledPNG(filepath.Join(dir, name), s.host.VDP.FrameRGBA[:], 320, 224, 2); err != nil {
-		s.t.Fatalf("WriteScaledPNG %s: %v", name, err)
-	}
 }
 
 func (s *showcase) placePlayer(x, y int16, grounded bool) {

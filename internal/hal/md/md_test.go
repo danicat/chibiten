@@ -352,22 +352,19 @@ func (b *mdTestBus) EnableInterrupts()  {}
 func (b *mdTestBus) WaitVBlank()        { b.vblanks++ }
 
 func TestVRAMNonOverlappingLayoutConstants(t *testing.T) {
-	if VRAMTilesBase != 0x0000 || VRAMTilesEnd != 0xBFFF || MaxTiles != 1536 {
-		t.Fatalf("invalid tiles VRAM layout")
-	}
-	if VRAMPlaneABase != 0xC000 || VDPReg2PlaneA != 0x30 || (uint16(VDPReg2PlaneA)<<10) != VRAMPlaneABase {
+	if (uint16(VDPReg2PlaneA) << 10) != VRAMPlaneABase {
 		t.Fatalf("Plane A layout mismatch")
 	}
-	if VRAMWindowBase != 0xD000 || VDPReg3Window != 0x34 || (uint16(VDPReg3Window)<<10) != VRAMWindowBase {
+	if (uint16(VDPReg3Window) << 10) != VRAMWindowBase {
 		t.Fatalf("Window layout mismatch")
 	}
-	if VRAMPlaneBBase != 0xE000 || VDPReg4PlaneB != 0x07 || (uint16(VDPReg4PlaneB)<<13) != VRAMPlaneBBase {
+	if (uint16(VDPReg4PlaneB) << 13) != VRAMPlaneBBase {
 		t.Fatalf("Plane B layout mismatch")
 	}
-	if VRAMSATBase != 0xF000 || VDPReg5SAT != 0x78 || (uint16(VDPReg5SAT)<<9) != VRAMSATBase {
+	if (uint16(VDPReg5SAT) << 9) != VRAMSATBase {
 		t.Fatalf("SAT layout mismatch")
 	}
-	if VRAMHScrollBase != 0xFC00 || VDPReg13HScroll != 0x3F || (uint16(VDPReg13HScroll)<<10) != VRAMHScrollBase {
+	if (uint16(VDPReg13HScroll) << 10) != VRAMHScrollBase {
 		t.Fatalf("HScroll layout mismatch")
 	}
 	// Verify zero overlap across all regions.

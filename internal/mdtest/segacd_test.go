@@ -18,7 +18,6 @@ package mdtest
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,25 +97,4 @@ func main() {
 	if !strings.Contains(string(cueBytes), "TRACK 01 MODE1/2048") {
 		t.Fatalf("CUE missing Track 01 declaration:\n%s", string(cueBytes))
 	}
-}
-
-func TestBlastEmSegaCDDemo(t *testing.T) {
-	if os.Getenv("CHIBITEN_BLASTEM_SEGACD") == "" {
-		t.Skip("set CHIBITEN_BLASTEM_SEGACD=1 to run live BlastEm Sega CD test (BlastEm 1.0.0 macOS arm64 currently segfaults in -b headless mode and hangs at PC=$200 on Sega CD)")
-	}
-	if _, err := exec.LookPath("blastem"); err != nil {
-		t.Skip("blastem not found on PATH; skipping live Sega CD hardware test")
-	}
-
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	repoRoot := filepath.Dir(filepath.Dir(wd))
-	demoDir := filepath.Join(repoRoot, "examples", "cddemo")
-	dataDir := filepath.Join(demoDir, "data")
-
-	buildRes := BuildSegaCD(t, demoDir, dataDir)
-	perf := VerifyBlastEmSegaCD(t, buildRes.CUEPath, 8)
-	t.Logf("BlastEm Sega CD live boot OK: MAIN.BIN reached at 0x%08X, VBlanks=%d", perf.MainBinPC, perf.VBlanks)
 }

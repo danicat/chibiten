@@ -196,13 +196,15 @@ func stepShot(p *actor.Pool, idx uint8) {
 
 var handlers = [2]actor.HandlerFunc{stepPatrol, stepShot}
 
-var spawns = [1]actor.SpawnPoint{
+var spawns = [2]actor.SpawnPoint{
 	{WorldX: 64, WorldY: 120, TypeID: 0, Flags: actor.FlagPersistent, User: [4]int16{32, 160}},
+	{WorldX: 80, WorldY: 320, TypeID: 0, Flags: actor.FlagPersistent},
 }
 
 type game struct {
-	pool   actor.Pool
-	inited bool
+	pool      actor.Pool
+	collected actor.CollectedMask
+	inited    bool
 }
 
 var g game
@@ -211,8 +213,14 @@ func (g *game) Update() error {
 	if !g.inited {
 		g.inited = true
 		g.pool.Init(64)
+		g.collected.ResetCollected()
+		g.collected.MarkCollected(0)
 	}
 	g.pool.SyncSpawns(spawns[:], 0, 256, 32)
+	if g.collected.IsCollected(0) {
+		g.pool.SyncSpawns2D(spawns[:], 0, 200, 320, 224, 32)
+	}
+	g.pool.SyncSpawns2DWithMask(spawns[:], &g.collected, 0, 0, 320, 224, 32)
 	g.pool.Update(handlers[:], 0, 0, 256, 224)
 	return nil
 }
@@ -227,6 +235,9 @@ func main() {
 `
 	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
+		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
 	}
 	if _, err := compiler.Build(compiler.BuildConfig{
 		Target: compiler.TargetMegaDrive,

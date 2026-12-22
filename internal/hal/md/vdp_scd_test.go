@@ -113,6 +113,27 @@ func readVRAMWord(bus *mdTestBus, addr uint16) uint16 {
 	return (uint16(bus.vram[addr]) << 8) | uint16(bus.vram[addr+1])
 }
 
+func runSCDVRAMDMASplit(srcAddr uint32, dstVRAM uint16, wordCount uint16) {
+	remaining := wordCount
+	curSrc := srcAddr
+	curDst := dstVRAM
+	for remaining > 0 {
+		bytesToBoundary := dmaBankSize - (curSrc & dmaBankMask)
+		wordsToBoundary := bytesToBoundary >> 1
+		chunk := uint32(remaining)
+		if chunk > wordsToBoundary {
+			chunk = wordsToBoundary
+		}
+		if curSrc >= scdWordRAMStart && curSrc < scdWordRAMEnd && chunk == wordsToBoundary && chunk > 1 {
+			chunk--
+		}
+		dmaCopySingleBankSCD(CDDMAVRAM, curSrc, curDst, uint16(chunk))
+		curSrc += chunk << 1
+		curDst += uint16(chunk) * 2
+		remaining -= uint16(chunk)
+	}
+}
+
 func TestSCDWordRAMDMAPipelineShiftFixup(t *testing.T) {
 	bus := newSCDPipelineTestBus()
 	prev := reg.SetTestBus(bus)
@@ -159,21 +180,7 @@ func TestSCDWordRAMDMASingleWordAndBankSplit(t *testing.T) {
 	seedWords(bus.mdTestBus, srcAddr, words)
 
 	// Run the same bank-splitting loop as dmaCopySplitStride using dmaCopySingleBankSCD.
-	remaining := uint16(len(words))
-	curSrc := srcAddr
-	curDst := dstVRAM
-	for remaining > 0 {
-		bytesToBoundary := dmaBankSize - (curSrc & dmaBankMask)
-		wordsToBoundary := bytesToBoundary >> 1
-		chunk := uint32(remaining)
-		if chunk > wordsToBoundary {
-			chunk = wordsToBoundary
-		}
-		dmaCopySingleBankSCD(CDDMAVRAM, curSrc, curDst, uint16(chunk))
-		curSrc += chunk << 1
-		curDst += uint16(chunk) * 2
-		remaining -= uint16(chunk)
-	}
+	runSCDVRAMDMASplit(srcAddr, dstVRAM, uint16(len(words)))
 
 	// Bank 0 had chunk == 1, so it should skip DMA and write manually; bank 1 had chunk == 3.
 	if len(bus.dmaOps) != 1 {
@@ -255,24 +262,7 @@ func TestSCDWordRAMDMABankBoundaryNeverWraps(t *testing.T) {
 	crossDst := uint16(0x0C00)
 	seedWords(bus.mdTestBus, crossSrc, crossWords)
 
-	remaining := uint16(len(crossWords))
-	curSrc := crossSrc
-	curDst := crossDst
-	for remaining > 0 {
-		bytesToBoundary := dmaBankSize - (curSrc & dmaBankMask)
-		wordsToBoundary := bytesToBoundary >> 1
-		chunk := uint32(remaining)
-		if chunk > wordsToBoundary {
-			chunk = wordsToBoundary
-		}
-		if curSrc >= scdWordRAMStart && curSrc < scdWordRAMEnd && chunk == wordsToBoundary && chunk > 1 {
-			chunk--
-		}
-		dmaCopySingleBankSCD(CDDMAVRAM, curSrc, curDst, uint16(chunk))
-		curSrc += chunk << 1
-		curDst += uint16(chunk) * 2
-		remaining -= uint16(chunk)
-	}
+	runSCDVRAMDMASplit(crossSrc, crossDst, uint16(len(crossWords)))
 
 	for i, op := range bus.dmaOps {
 		bankOff := op.srcAddr & dmaBankMask

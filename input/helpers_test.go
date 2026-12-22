@@ -16,7 +16,11 @@
 
 package input
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/danicat/chibiten/internal/engine"
+)
 
 func TestRepeaterBufferCoyoteAndBindings(t *testing.T) {
 	var rep Repeater
@@ -55,9 +59,32 @@ func TestRepeaterBufferCoyoteAndBindings(t *testing.T) {
 		t.Fatal("Coyote should be inactive after Consume")
 	}
 
+	engine.ResetPadsState()
+	defer engine.ResetPadsState()
+
 	var binds Bindings
 	binds.Bind(0, BtnA|BtnC)
-	if binds.Map[0] != (BtnA | BtnC) {
-		t.Fatalf("Bindings.Map[0] = 0x%X, want 0x%X", binds.Map[0], BtnA|BtnC)
+	binds.Bind(1, BtnB)
+	binds.Bind(MaxActions, BtnStart) // out-of-range actionID must be ignored safely
+
+	// Frame 1: press BtnA (matches multi-button action 0) and BtnB (action 1).
+	engine.UpdatePadFrame(0, uint16(BtnA|BtnB), true, false)
+	if !binds.Held(0, 0) || !binds.Held(0, 1) || binds.Held(0, 2) || binds.Held(0, MaxActions) {
+		t.Fatal("Bindings.Held frame 1 mismatch")
+	}
+	if !binds.JustPressed(0, 1) || binds.JustPressed(0, 2) || binds.JustPressed(0, MaxActions) {
+		t.Fatal("Bindings.JustPressed frame 1 mismatch")
+	}
+	if binds.JustReleased(0, 1) {
+		t.Fatal("Bindings.JustReleased should be false on initial press")
+	}
+
+	// Frame 2: hold BtnA, release BtnB.
+	engine.UpdatePadFrame(0, uint16(BtnA), true, false)
+	if !binds.Held(0, 0) || binds.Held(0, 1) {
+		t.Fatal("Bindings.Held frame 2 mismatch")
+	}
+	if binds.JustPressed(0, 1) || !binds.JustReleased(0, 1) || binds.JustReleased(0, 0) {
+		t.Fatal("Bindings.JustReleased frame 2 mismatch")
 	}
 }

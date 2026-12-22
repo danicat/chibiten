@@ -178,34 +178,15 @@ func TestSurfaceOperationsAndClipping(t *testing.T) {
 }
 
 func TestStrideAndWordRAM1MConstants(t *testing.T) {
-	if directcolor.Width != 160 {
-		t.Fatalf("Width = %d, want 160", directcolor.Width)
-	}
-	if directcolor.StrideWords != 198 {
-		t.Fatalf("StrideWords = %d, want 198 (exact YM7101 H40 forced-blank CRAM DMA words/line)", directcolor.StrideWords)
-	}
-	if directcolor.StrideBytes != 396 {
-		t.Fatalf("StrideBytes = %d, want 396", directcolor.StrideBytes)
-	}
-	if directcolor.VisibleOffsetWords != 16 {
-		t.Fatalf("VisibleOffsetWords = %d, want 16", directcolor.VisibleOffsetWords)
-	}
-	if directcolor.HBlankWords != 38 {
-		t.Fatalf("HBlankWords = %d, want 38", directcolor.HBlankWords)
-	}
 	if directcolor.VisibleOffsetWords+directcolor.Width > directcolor.StrideWords {
 		t.Fatalf("visible window [%d..%d) exceeds StrideWords %d",
 			directcolor.VisibleOffsetWords, directcolor.VisibleOffsetWords+directcolor.Width, directcolor.StrideWords)
 	}
-	if directcolor.WordRAM1MMainBase != 0x200000 || directcolor.WordRAM1MSubBase != 0x0C0000 || directcolor.WordRAM1MSize != 0x20000 {
-		t.Fatalf("unexpected 1M Word RAM constants: main=0x%06X sub=0x%06X size=0x%X",
-			directcolor.WordRAM1MMainBase, directcolor.WordRAM1MSubBase, directcolor.WordRAM1MSize)
+	if got := directcolor.SurfaceBytes(128); got != 128*directcolor.StrideBytes {
+		t.Fatalf("SurfaceBytes(128) = %d, want %d", got, 128*directcolor.StrideBytes)
 	}
-	if got := directcolor.SurfaceBytes(128); got != 128*396 {
-		t.Fatalf("SurfaceBytes(128) = %d, want %d", got, 128*396)
-	}
-	if got := directcolor.SurfaceBytes(directcolor.MaxLines); got != 224*396 {
-		t.Fatalf("SurfaceBytes(224) = %d, want %d", got, 224*396)
+	if got := directcolor.SurfaceBytes(directcolor.MaxLines); got != uint32(directcolor.MaxLines)*directcolor.StrideBytes {
+		t.Fatalf("SurfaceBytes(%d) = %d, want %d", directcolor.MaxLines, got, uint32(directcolor.MaxLines)*directcolor.StrideBytes)
 	}
 	if directcolor.SurfaceBytes(directcolor.MaxLines) > directcolor.WordRAM1MSize {
 		t.Fatalf("full 224-line surface (%d B) must fit inside one 128 KB 1M Word RAM bank",

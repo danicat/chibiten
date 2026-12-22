@@ -17,13 +17,9 @@
 package scene
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/internal/checker"
-	"github.com/danicat/chibiten/internal/compiler"
 )
 
 func TestWipeLifecycleAndDirections(t *testing.T) {
@@ -80,67 +76,5 @@ func TestWipeLifecycleAndDirections(t *testing.T) {
 	w.Draw(&scr)
 	if scr.SpriteCount() != 0 {
 		t.Fatalf("window-only wipe emitted %d sprites, want 0", scr.SpriteCount())
-	}
-}
-
-func TestStrictHardwareGoCheckAndBuildWipe(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Dir(wd)
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: root}, "./scene"); err != nil {
-		t.Fatalf("chibiten check ./scene failed:\n%v", err)
-	}
-
-	modDir := t.TempDir()
-	goMod := "module wipecheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mainSrc := `package main
-
-import (
-	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/scene"
-)
-
-type game struct {
-	wipe scene.Wipe
-	init bool
-}
-
-var g game
-
-func (g *game) Step(scr *chibiten.Screen) error {
-	if !g.init {
-		g.init = true
-		g.wipe.StartIn(scene.WipeRight, scene.WipeConfig{Tile0: 1, Tile1: 17, Tile2: 33, HighPrio: true})
-	}
-	scr.ClearSprites()
-	g.wipe.Draw(scr)
-	g.wipe.Step()
-	scr.Commit()
-	return nil
-}
-
-func (g *game) Layout(w, h int) (int, int) { return 320, 224 }
-
-func main() {
-	_ = chibiten.RunFrame(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
-	}
-	if _, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "WIPE TEST",
-	}, "."); err != nil {
-		t.Fatalf("compiler.Build failed:\n%v", err)
 	}
 }

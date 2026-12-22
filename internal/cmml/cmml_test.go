@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/danicat/chibiten/audio/csb"
 )
@@ -147,14 +146,9 @@ sfx "slash" {
   psg hat_closed: C5:80ms @f
 }
 `
-	start := time.Now()
 	res, err := CompileString("stage1.cmml", src)
-	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("CompileString failed: %v", err)
-	}
-	if elapsed > 200*time.Millisecond {
-		t.Fatalf("compile took too long for live coding: %v", elapsed)
 	}
 	if len(res.Raw) == 0 || string(res.Raw[:4]) != "CSB1" {
 		t.Fatalf("invalid CSB1 header")

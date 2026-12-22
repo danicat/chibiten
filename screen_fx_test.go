@@ -17,11 +17,8 @@
 package chibiten
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/danicat/chibiten/internal/compiler"
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
 )
 
@@ -313,69 +310,5 @@ func TestFadeAndLerpPaletteRGB333ZeroDiv(t *testing.T) {
 	s.FadePaletteRGB333(2, &hotFrom, &hotFrom, 128)
 	if got, want := s.PaletteColor(2, 0), RGB3(7, 0, 7); got != want {
 		t.Fatalf("FadePaletteRGB333 from==to mismatch: got 0x%04X, want 0x%04X", got.Raw(), want.Raw())
-	}
-}
-
-func TestMegaDriveCompileScreenFXAPIs(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	modDir := t.TempDir()
-	goMod := "module screenfxcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + wd + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mainSrc := `package main
-
-import "github.com/danicat/chibiten"
-
-type G struct {
-	bands chibiten.ParallaxBands
-	pFrom [48]byte
-	pTo   [48]byte
-	pTmp  [48]byte
-	camX  int32
-	alpha uint8
-}
-
-func (g *G) Layout(w, h int) (int, int) { return chibiten.ScreenWidth, chibiten.ScreenHeight }
-func (g *G) Update() error {
-	g.camX += 2
-	g.alpha++
-	return nil
-}
-func (g *G) Draw(s *chibiten.Screen) {
-	s.SetHUDWindow(2)
-	s.SetDualScroll(int16(-g.camX), int16(g.camX>>1), int16(-(g.camX>>1)), int16(g.camX>>2))
-	g.bands.Reset()
-	g.bands.AddScaled(2, 14, g.camX, 2)
-	g.bands.AddScaled(14, 28, g.camX, 1)
-	g.bands.Apply(s, chibiten.PlaneB)
-	chibiten.LerpPaletteRGB333(&g.pTmp, &g.pFrom, &g.pTo, g.alpha)
-	s.FadePaletteRGB333(0, &g.pFrom, &g.pTo, g.alpha)
-	s.LoadPaletteRGB333(1, &g.pTmp)
-	s.ClearHScrollLines(chibiten.PlaneA)
-	s.Commit()
-}
-
-var g G
-
-func main() {
-	_ = chibiten.Run(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res, err := compiler.Build(compiler.BuildConfig{
-		Dir:    modDir,
-		Target: compiler.TargetMegaDrive,
-	}, ".")
-	if err != nil {
-		t.Fatalf("compiler.Build(MegaDrive) failed for screen_fx APIs: %v", err)
-	}
-	if len(res.ROM) == 0 {
-		t.Fatalf("expected non-empty compiled Mega Drive ROM")
 	}
 }

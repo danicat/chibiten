@@ -232,6 +232,7 @@ type game struct {
 	fader  scene.Fader
 	dir    scene.Director
 	st     scene.State
+	wipe   scene.Wipe
 	frame  uint16
 	inited bool
 }
@@ -255,10 +256,15 @@ func (g *game) Draw(scr *chibiten.Screen) {
 		g.fader.Apply(scr)
 		g.fader.StartTransition(scr, &pal, &alt, 2)
 		g.fader.StartIn(scr, &pal, 2)
+		g.wipe.StartIn(scene.WipeRight, scene.WipeConfig{Tile0: 1, Tile1: 17, Tile2: 33, HighPrio: true})
 	}
+	scr.ClearSprites()
+	g.wipe.Draw(scr)
+	g.wipe.Step()
 	_ = g.dir.Advance(scr, false)
 	_ = g.dir.FlushImmediate()
 	_ = g.fader.Step(scr, false)
+	scr.Commit()
 }
 
 func (g *game) Layout(w, h int) (int, int) { return 256, 224 }
@@ -269,6 +275,9 @@ func main() {
 `
 	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
+		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
 	}
 	if _, err := compiler.Build(compiler.BuildConfig{
 		Target: compiler.TargetMegaDrive,

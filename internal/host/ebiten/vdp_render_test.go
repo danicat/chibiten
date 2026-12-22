@@ -182,35 +182,6 @@ func TestLayerPrioritiesAnd20SpritesPerScanlineCutoff(t *testing.T) {
 	}
 }
 
-func TestPSGSynthHeadless(t *testing.T) {
-	p := NewPSGSynth(44100)
-	var buf [256]int16
-
-	// Silenced output must be all zeros.
-	p.RenderPCM16(buf[:])
-	for i, s := range buf {
-		if s != 0 {
-			t.Fatalf("silenced sample[%d] = %d, want 0", i, s)
-		}
-	}
-
-	// Unmute tone channel 0 and confirm non-zero square wave transitions.
-	p.SetTone(0, 100, 0)
-	p.RenderPCM16(buf[:])
-	hasPos := false
-	hasNeg := false
-	for _, s := range buf {
-		if s > 0 {
-			hasPos = true
-		} else if s < 0 {
-			hasNeg = true
-		}
-	}
-	if !hasPos || !hasNeg {
-		t.Fatalf("expected oscillating tone PCM samples, got pos=%v neg=%v", hasPos, hasNeg)
-	}
-}
-
 func TestCellRowHScrollAndModeSwitching(t *testing.T) {
 	v := NewVDPRenderer()
 	v.SetPaletteColor(0, 1, 7, 0, 0) // Red

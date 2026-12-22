@@ -15,20 +15,17 @@
 package ir_test
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/danicat/chibiten/internal/compiler"
 	"github.com/danicat/chibiten/internal/ir"
+	"github.com/danicat/chibiten/internal/mdtest"
 )
 
 func irTestRepoRoot(t *testing.T) string {
@@ -172,61 +169,6 @@ func main() {
 	}
 }
 
-func rspPkt(payload string) string {
-	var sum byte
-	for i := 0; i < len(payload); i++ {
-		sum += payload[i]
-	}
-	return "$" + payload + "#" + string([]byte{hexDigit(sum >> 4), hexDigit(sum & 0xF)})
-}
-
-func hexDigit(b byte) byte {
-	if b < 10 {
-		return '0' + b
-	}
-	return 'a' + (b - 10)
-}
-
-func readBlastEmRSP(r *bufio.Reader, timeout time.Duration) (string, error) {
-	type res struct {
-		pkt string
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
-		for {
-			b, err := r.ReadByte()
-			if err != nil {
-				ch <- res{"", err}
-				return
-			}
-			if b == '+' || b == '-' {
-				continue
-			}
-			if b == '$' {
-				body, err := r.ReadString('#')
-				if err != nil {
-					ch <- res{"", err}
-					return
-				}
-				var csum [2]byte
-				if _, err := io.ReadFull(r, csum[:]); err != nil {
-					ch <- res{"", err}
-					return
-				}
-				ch <- res{strings.TrimSuffix(body, "#"), nil}
-				return
-			}
-		}
-	}()
-	select {
-	case out := <-ch:
-		return out.pkt, out.err
-	case <-time.After(timeout):
-		return "", fmt.Errorf("timeout waiting for BlastEm RSP packet")
-	}
-}
-
 func runBlastEmROM(t *testing.T, src string, memAddr uint32, memBytes int) (wram []byte, trapped bool) {
 	t.Helper()
 	root := irTestRepoRoot(t)
@@ -252,10 +194,6 @@ func runBlastEmROM(t *testing.T, src string, memAddr uint32, memBytes int) (wram
 	if testing.Short() {
 		t.Skip("skipping BlastEm emulator verification in -short mode")
 	}
-	blastemPath, err := exec.LookPath("blastem")
-	if err != nil {
-		t.Fatalf("blastem is required on PATH: %v", err)
-	}
 	romPath := filepath.Join(t.TempDir(), "test.md")
 	if err := os.WriteFile(romPath, res.ROM, 0o644); err != nil {
 		t.Fatalf("write ROM: %v", err)
@@ -277,41 +215,29 @@ func runBlastEmROM(t *testing.T, src string, memAddr uint32, memBytes int) (wram
 	}
 	trapPC := codeBase + trapSym.Offset
 
-	cmd := exec.Command(blastemPath, "-b", "10", "-D", romPath)
-	stdin, err := cmd.StdinPipe()
+	sess, err := mdtest.StartBlastEm(t.Context(), romPath, 10)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	rd := bufio.NewReader(stdout)
-	send := func(pkt string) string {
-		t.Helper()
-		if _, err := io.WriteString(stdin, rspPkt(pkt)); err != nil {
-			t.Fatal(err)
-		}
-		rep, err := readBlastEmRSP(rd, 5*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rep
-	}
+	defer func() { _ = sess.Close() }()
 
-	if rep := send(fmt.Sprintf("Z0,%x,2", haltPC)); rep != "OK" {
-		t.Fatalf("Z0 haltPC reply = %q", rep)
+	if err := sess.SetBreakpoint(haltPC); err != nil {
+		t.Fatalf("set haltPC breakpoint: %v", err)
 	}
-	if rep := send(fmt.Sprintf("Z0,%x,2", trapPC)); rep != "OK" {
-		t.Fatalf("Z0 trapPC reply = %q", rep)
+	if err := sess.SetBreakpoint(trapPC); err != nil {
+		t.Fatalf("set trapPC breakpoint: %v", err)
 	}
-	if rep := send("c"); !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
+	rep, err := sess.Continue()
+	if err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	if !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
 		t.Fatalf("continue reply = %q", rep)
 	}
-	regsHex := send("g")
+	regsHex, err := sess.Send("g")
+	if err != nil {
+		t.Fatalf("read regs: %v", err)
+	}
 	var pc uint32
 	if len(regsHex) >= 18*8 {
 		_, _ = fmt.Sscanf(regsHex[17*8:18*8], "%x", &pc)
@@ -319,18 +245,11 @@ func runBlastEmROM(t *testing.T, src string, memAddr uint32, memBytes int) (wram
 	if pc == trapPC {
 		trapped = true
 	} else if memBytes > 0 {
-		memHex := send(fmt.Sprintf("m%x,%x", memAddr, memBytes))
-		wram = make([]byte, memBytes)
-		for i := 0; i < memBytes; i++ {
-			var b byte
-			_, _ = fmt.Sscanf(memHex[i*2:i*2+2], "%02x", &b)
-			wram[i] = b
+		wram, err = sess.ReadBytes(memAddr, memBytes)
+		if err != nil {
+			t.Fatalf("ReadBytes(0x%x, %d): %v", memAddr, memBytes, err)
 		}
 	}
-
-	_, _ = io.WriteString(stdin, rspPkt("k"))
-	_ = stdin.Close()
-	_ = cmd.Wait()
 	return wram, trapped
 }
 

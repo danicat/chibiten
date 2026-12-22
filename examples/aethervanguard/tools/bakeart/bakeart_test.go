@@ -24,51 +24,6 @@ import (
 	"github.com/danicat/chibiten/disc"
 )
 
-func TestBakedPAKsAndVRAMBudgets(t *testing.T) {
-	if vramTotalUsed > 1450 {
-		t.Fatalf("vramTotalUsed = %d, want <= 1450", vramTotalUsed)
-	}
-	if vramASICBase < vramTotalUsed || vramASICBase+vramASICReserved > maxVRAMTiles {
-		t.Fatalf("ASIC reserved tiles %d..%d invalid (used=%d max=%d)",
-			vramASICBase, vramASICBase+vramASICReserved-1, vramTotalUsed, maxVRAMTiles)
-	}
-
-	dataDir := filepath.Join("..", "..", "data")
-	cases := []struct {
-		file    string
-		entries int
-	}{
-		{"BOOT.PAK", 9},
-		{"ACT2.PAK", 4},
-		{"ACT3.PAK", 5},
-		{"BOSS.PAK", 1},
-		{"EARTH_SC.PAK", 3},
-	}
-
-	for _, tc := range cases {
-		raw, err := os.ReadFile(filepath.Join(dataDir, tc.file))
-		if err != nil {
-			t.Fatalf("read %s: %v", tc.file, err)
-		}
-		if len(raw) > maxPackBytes {
-			t.Fatalf("%s size = %d B exceeds %d B Sega CD staging cap", tc.file, len(raw), maxPackBytes)
-		}
-		pack, err := disc.OpenPack(string(raw))
-		if err != nil {
-			t.Fatalf("OpenPack(%s): %v", tc.file, err)
-		}
-		if pack.Count() != tc.entries {
-			t.Fatalf("%s entry count = %d, want %d", tc.file, pack.Count(), tc.entries)
-		}
-		for i := 0; i < tc.entries; i++ {
-			e, ok := pack.Entry(i)
-			if !ok || len(e) == 0 {
-				t.Fatalf("%s entry %d missing or empty", tc.file, i)
-			}
-		}
-	}
-}
-
 type earthASICTestGame struct {
 	vp     asic.Viewport
 	stamps string

@@ -456,47 +456,51 @@ func TestScreenVBlankGatingAndBulkDMAParity(t *testing.T) {
 	checkPx(16, 0, 255, 0, 0)
 }
 
-func TestMegaDriveCompileNewDMAAudioAndVBlankAPIs(t *testing.T) {
+func TestMegaDriveCompileRootAPIs(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := wd
-	modDir, err := os.MkdirTemp(root, ".testpkg-*")
-	if err != nil {
+	modDir := t.TempDir()
+	goMod := "module rootmdcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + wd + "\n"
+	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = os.RemoveAll(modDir)
-	})
 
 	mainSrc := `package main
 
 import (
 	"github.com/danicat/chibiten"
 	"github.com/danicat/chibiten/audio"
-	"github.com/danicat/chibiten/internal/hal/md"
-	"github.com/danicat/chibiten/internal/hal/reg"
+	"github.com/danicat/chibiten/compress"
+	hwmd "github.com/danicat/chibiten/hw/md"
 )
 
 const testTileStr = "\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11"
 const testPlaneStr = "\x00\x01\x00\x01"
-const testAudioStr = "\x07\x00\x2C\xC0" +
-	"\x11\x18\x5E\x0A\x02\x47\x00" +
-	"\x01\x06\x5F\x08\x01\x28\x00" +
-	"\x22\x1A\x5C\x0C\x02\x57\x00" +
-	"\x01\x04\x5F\x06\x01\x18\x00" +
-	"\x08\x00\x22\x84\x78" +
-	"\x03\x00\x00\x7F\x04" +
-	"\x02\x04" +
-	"\x0A\x00\x80" +
-	"\x09\x00" +
-	"\x0B" +
-	"\x01\x00\x00"
 
 type G struct {
-	inited bool
-	strips [28]int16
+	inited   bool
+	tick     uint16
+	camX     int32
+	alpha    uint8
+	strips   [28]int16
+	lines    [chibiten.MaxScanlines]int16
+	cols     [chibiten.MaxScrollColumns]int16
+	bands    chibiten.ParallaxBands
+	sched    chibiten.DMAScheduler
+	rawTiles [64]byte
+	tileBuf  [32]byte
+	mapCells [4]uint16
+	srcPal   [chibiten.PaletteColors]chibiten.Color
+	dstPal   [chibiten.PaletteColors]chibiten.Color
+	pFrom    [48]byte
+	pTo      [48]byte
+	pTmp     [48]byte
+	inVBlank bool
+	scanline uint16
+	hit      bool
+	ovf      bool
 }
 
 func (g *G) Layout(w, h int) (int, int) { return chibiten.ScreenWidth, chibiten.ScreenHeight }
@@ -505,25 +509,114 @@ func (g *G) Update() error {
 	if !g.inited {
 		g.inited = true
 		audio.FMNoteOn(0, 4, 644, 0)
-		_ = reg.StringDataAddr(testTileStr)
-		md.DMAFillVRAM(0xC000, 0x00, 64)
-		md.DMACopyCRAM(reg.StringDataAddr(testPlaneStr), 0, 2)
-		var hs [md.ScreenCellRows][2]int16
+		hwmd.DMAFillVRAM(0xC000, 0x00, 64)
+		hwmd.DMACopyCRAM(hwmd.PhysAddr(&g.rawTiles[0]), 0, 2)
+		var hs [hwmd.ScreenCellRows][2]int16
 		hs[0][0] = 4
-		md.WriteHScrollCells(&hs)
+		hwmd.WriteHScrollCells(&hs)
+		compress.UFTCUnpackString("\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00", g.rawTiles[:], 0, 0)
+		_ = compress.ZX0UnpackString("\x00\x41\xFF", g.rawTiles[:])
+		g.dstPal[1] = chibiten.RGB3(7, 3, 1)
+		g.lines[0] = -4
+		g.cols[0] = 2
+		g.sched.Init(0)
 	}
+	g.tick++
+	g.camX += 2
+	g.alpha++
 	audio.SetPSGTone(0, 200, 12)
 	return nil
 }
 
 func (g *G) Draw(s *chibiten.Screen) {
+	// Ergonomic bulk load, mode/window docking, region & palette helpers.
+	s.BeginBulkLoad()
+	s.ConfigureMode(chibiten.Mode256x224, chibiten.PlaneSize64x32)
+	s.ClearPlane(chibiten.PlaneA)
+	s.ClearPlane(chibiten.PlaneB)
+	s.ClearTiles(1, 16)
+	s.DockWindowTop(4)
+	if chibiten.ConsoleRegion() == chibiten.RegionEurope || chibiten.IsPAL() || chibiten.FrameRate() == 50 {
+		s.SetPaletteEntry(0, 1, chibiten.RGB(40, 120, 240))
+	} else {
+		s.SetPaletteEntry(0, 1, chibiten.RGB(240, 80, 40))
+	}
+	s.SetPaletteEntry(0, 2, chibiten.RGB(200, 200, 60))
+	s.SetPaletteEntry(0, 3, chibiten.RGB(60, 220, 120))
+	s.EndBulkLoad()
+	if (g.tick & 7) == 0 {
+		s.CyclePalette(0, 1, 3, 1)
+		_ = s.PaletteColor(0, 1)
+	}
+	if g.tick == 120 {
+		s.DockWindowBottom(3)
+	} else if g.tick == 240 {
+		s.HideWindow()
+	}
+
+	// Bulk DMA, VRAM copy, DMA scheduler, layout, plane size, display modes & VDP status.
 	s.SetDisplayEnabled(false)
+	s.SetVRAMLayout(0x8000, 0xA000, 0xC000, 0xD000, 0xD400)
+	s.SetPlaneSize(chibiten.PlaneSize64x64)
+	s.SetDisplayMode(false, false)
+	s.SetExtendedVBlank(16)
+	for i := uint8(0); i < 16; i++ {
+		s.SetPaletteColor(0, i, 7, 3, 1)
+	}
 	s.LoadTilesBulk(1, testTileStr)
 	s.LoadPlaneDMA(chibiten.PlaneA, testPlaneStr)
-	s.Commit()
-	s.SetDisplayEnabled(true)
+	s.CopyTilesVRAM(1, 2, 1)
+	s.CopyVRAMToVRAM(0x0020, 0x0060, 32)
+	s.QueueTileDMA(1700, testTileStr, 0, 1)
+	s.QueueTileBytesDMA(1701, g.rawTiles[:32])
+	s.LoadRawTiles(1702, g.rawTiles[:], 2)
+	s.FlushDMA()
+	g.sched.EnqueueTiles(1, g.tileBuf[:], 4, true)
+	_, _ = g.sched.DrainToScreen(s)
+
+	// Cells, map line/rect helpers, sprites (Z-sort, flicker, mask).
+	cell := s.MakeCell(1700, 0, false, false, true)
+	g.mapCells[0] = cell.Raw()
+	s.SetTile(chibiten.PlaneA, 0, 40, 2, 0, false, false, false)
+	s.SetTileCell(chibiten.PlaneA, 0, 1, cell)
+	s.SetSpriteCell(0, 16, 16, 2, 2, cell)
+	s.MapHLine(chibiten.PlaneA, g.mapCells[:1], 0, 0, 1)
+	s.MapVLine(chibiten.PlaneB, g.mapCells[:1], 1, 0, 1)
+	s.MapFillRect(chibiten.PlaneWindow, g.mapCells[0], 0, 0, 2, 2, 1)
+	s.SetSpritePrioritySort(true)
+	s.SetSpriteFlickerRotation(true)
+	s.SetSprite(0, 16, 16, 1, 1, 1, 0, false, false, true)
+	s.SetSpriteZ(0, 10)
+	s.SetSpriteMask(1, 40, 1)
+
+	// Scroll modes, strips/lines/columns, screen FX parallax bands & RGB333 fades.
+	s.SetScrollMode(chibiten.HScrollLine, chibiten.VScroll2Tile)
+	s.SetHScrollLine(chibiten.PlaneA, 0, -4)
+	s.SetVScrollColumn(chibiten.PlaneB, 0, 4)
+	s.SetHScrollLines(chibiten.PlaneA, g.lines)
+	s.SetVScrollColumns(chibiten.PlaneB, g.cols)
+	s.ClearHScrollLines(chibiten.PlaneA)
 	g.strips[0] = -2
 	s.SetHScrollStrips(chibiten.PlaneB, g.strips)
+	s.SetHUDWindow(2)
+	s.SetDualScroll(int16(-g.camX), int16(g.camX>>1), int16(-(g.camX>>1)), int16(g.camX>>2))
+	g.bands.Reset()
+	g.bands.AddScaled(2, 14, g.camX, 2)
+	g.bands.AddScaled(14, 28, g.camX, 1)
+	g.bands.Apply(s, chibiten.PlaneB)
+	s.SetHighlightShadow(true)
+	s.FadeStart(&g.srcPal, &g.dstPal, 1)
+	_ = s.FadeStep()
+	chibiten.LerpPaletteRGB333(&g.pTmp, &g.pFrom, &g.pTo, g.alpha)
+	s.FadePaletteRGB333(0, &g.pFrom, &g.pTo, g.alpha)
+	s.LoadPaletteRGB333(1, &g.pTmp)
+
+	s.Commit()
+	s.SetDisplayEnabled(true)
+	g.inVBlank = s.InVBlank()
+	g.hit = s.SpriteCollision()
+	g.ovf = s.SpriteOverflow()
+	g.scanline = s.Scanline()
 	s.Commit()
 }
 
@@ -538,15 +631,15 @@ func main() {
 	}
 
 	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed on HAL/Engine APIs:\n%v", err)
+		t.Fatalf("Strict Hardware Go checker failed on root APIs:\n%v", err)
 	}
 	res, err := compiler.Build(compiler.BuildConfig{
 		Target: compiler.TargetMegaDrive,
 		Dir:    modDir,
-		Title:  "WAVE1 HAL CHECK",
+		Title:  "ROOT MD API CHECK",
 	}, ".")
 	if err != nil {
-		t.Fatalf("compiler.Build failed on HAL/Engine APIs:\n%v", err)
+		t.Fatalf("compiler.Build failed on root APIs:\n%v", err)
 	}
 	if len(res.ROM) < 65536 {
 		t.Fatalf("unexpected short ROM len %d", len(res.ROM))
@@ -638,97 +731,6 @@ func TestScreenExtendedLayoutDMAQueueMapScrollHighlightAndFade(t *testing.T) {
 	}
 	if s.PaletteColor(0, 1) != dstPal[1] {
 		t.Fatalf("Screen fade final PaletteColor(0,1) = 0x%04X, want 0x%04X", s.PaletteColor(0, 1).Raw(), dstPal[1].Raw())
-	}
-}
-
-func TestMegaDriveCompileWave11VDPAndCompAPIs(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := wd
-	modDir := t.TempDir()
-	goMod := "module wave11vdpcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	mainSrc := `package main
-
-import (
-	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/compress"
-)
-
-const romTiles = "\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11"
-
-type G struct {
-	inited   bool
-	rawTiles [64]byte
-	mapCells [4]uint16
-	srcPal   [chibiten.PaletteColors]chibiten.Color
-	dstPal   [chibiten.PaletteColors]chibiten.Color
-}
-
-func (g *G) Layout(w, h int) (int, int) { return chibiten.ScreenWidth, chibiten.ScreenHeight }
-
-func (g *G) Update() error {
-	if !g.inited {
-		g.inited = true
-		compress.UFTCUnpackString("\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00", g.rawTiles[:], 0, 0)
-		_ = compress.ZX0UnpackString("\x00\x41\xFF", g.rawTiles[:])
-		g.dstPal[1] = chibiten.RGB3(7, 3, 1)
-	}
-	return nil
-}
-
-func (g *G) Draw(s *chibiten.Screen) {
-	s.SetVRAMLayout(0xC000, 0xE000, 0xB000, 0xF800, 0xFC00)
-	s.QueueTileDMA(1700, romTiles, 0, 1)
-	s.QueueTileBytesDMA(1701, g.rawTiles[:32])
-	s.LoadRawTiles(1702, g.rawTiles[:], 2)
-	s.FlushDMA()
-
-	cell := s.MakeCell(1700, 0, false, false, true)
-	g.mapCells[0] = cell.Raw()
-	s.SetTileCell(chibiten.PlaneA, 0, 1, cell)
-	s.SetSpriteCell(0, 16, 16, 2, 2, cell)
-	s.MapHLine(chibiten.PlaneA, g.mapCells[:1], 0, 0, 1)
-	s.MapVLine(chibiten.PlaneB, g.mapCells[:1], 1, 0, 1)
-	s.MapFillRect(chibiten.PlaneWindow, g.mapCells[0], 0, 0, 2, 2, 1)
-
-	s.SetScrollMode(chibiten.HScrollLine, chibiten.VScroll2Tile)
-	s.SetHScrollLine(chibiten.PlaneA, 0, -4)
-	s.SetVScrollColumn(chibiten.PlaneB, 0, 4)
-	s.SetHighlightShadow(true)
-	s.FadeStart(&g.srcPal, &g.dstPal, 1)
-	_ = s.FadeStep()
-	s.Commit()
-}
-
-var g G
-
-func main() {
-	_ = chibiten.Run(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed on VDP/compress APIs:\n%v", err)
-	}
-	res, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "WAVE11 VDP COMP",
-	}, ".")
-	if err != nil {
-		t.Fatalf("compiler.Build failed on VDP/compress APIs:\n%v", err)
-	}
-	if len(res.ROM) < 65536 {
-		t.Fatalf("unexpected short ROM len %d", len(res.ROM))
 	}
 }
 
@@ -1371,79 +1373,5 @@ func TestConsoleRegionAndPaletteHelpers(t *testing.T) {
 		if got := s.PaletteColor(2, i); got != RGB3(i, 0, 0) {
 			t.Fatalf("CyclePalette(-1) slot %d = 0x%04X, want 0x%04X", i, got.Raw(), RGB3(i, 0, 0).Raw())
 		}
-	}
-}
-
-func TestMegaDriveCompileErgonomicAPIs(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	modDir := t.TempDir()
-	goMod := "module ergocheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + wd + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mainSrc := `package main
-
-import "github.com/danicat/chibiten"
-
-type G struct {
-	inited bool
-	tick   uint16
-}
-
-var g G
-
-func (g *G) Layout(w, h int) (int, int) { return 320, 224 }
-
-func (g *G) Step(scr *chibiten.Screen) error {
-	if !g.inited {
-		g.inited = true
-		scr.BeginBulkLoad()
-		scr.ConfigureMode(chibiten.Mode256x224, chibiten.PlaneSize64x32)
-		scr.ClearPlane(chibiten.PlaneA)
-		scr.ClearPlane(chibiten.PlaneB)
-		scr.ClearTiles(1, 16)
-		scr.DockWindowTop(4)
-		if chibiten.ConsoleRegion() == chibiten.RegionEurope || chibiten.IsPAL() || chibiten.FrameRate() == 50 {
-			scr.SetPaletteEntry(0, 1, chibiten.RGB(40, 120, 240))
-		} else {
-			scr.SetPaletteEntry(0, 1, chibiten.RGB(240, 80, 40))
-		}
-		scr.SetPaletteEntry(0, 2, chibiten.RGB(200, 200, 60))
-		scr.SetPaletteEntry(0, 3, chibiten.RGB(60, 220, 120))
-		scr.EndBulkLoad()
-	}
-	g.tick++
-	if (g.tick & 7) == 0 {
-		scr.CyclePalette(0, 1, 3, 1)
-		_ = scr.PaletteColor(0, 1)
-	}
-	if g.tick == 120 {
-		scr.DockWindowBottom(3)
-	} else if g.tick == 240 {
-		scr.HideWindow()
-	}
-	scr.Commit()
-	return nil
-}
-
-func main() {
-	_ = chibiten.RunFrame(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("checker.LoadAndCheck failed:\n%v", err)
-	}
-	if _, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "ERGO API CHECK",
-	}, "."); err != nil {
-		t.Fatalf("compiler.Build Mega Drive failed:\n%v", err)
 	}
 }

@@ -17,11 +17,8 @@
 package chibiten
 
 import (
-	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"unsafe"
 
@@ -431,106 +428,6 @@ func TestScreenSpriteMaskAndZSortAndFlickerRotation(t *testing.T) {
 	}
 }
 
-func TestMegaDriveCompileWaveBVDPAndDMAFlushes(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	modDir := t.TempDir()
-	goMod := "module wavebvdpcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + wd + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	mainSrc := `package main
-
-import (
-	"github.com/danicat/chibiten"
-)
-
-const testTileStr = "\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11"
-
-type G struct {
-	inited   bool
-	lines    [chibiten.MaxScanlines]int16
-	cols     [chibiten.MaxScrollColumns]int16
-	sched    chibiten.DMAScheduler
-	tileBuf  [32]byte
-	inVBlank bool
-	scanline uint16
-	hit      bool
-	ovf      bool
-}
-
-func (g *G) Layout(w, h int) (int, int) { return chibiten.ScreenWidth, chibiten.ScreenHeight }
-
-func (g *G) Update() error {
-	if !g.inited {
-		g.inited = true
-		g.lines[0] = -4
-		g.cols[0] = 2
-		g.sched.Init(0)
-	}
-	return nil
-}
-
-func (g *G) Draw(s *chibiten.Screen) {
-	s.SetDisplayEnabled(false)
-	s.SetVRAMLayout(0x8000, 0xA000, 0xC000, 0xD000, 0xD400)
-	s.SetPlaneSize(chibiten.PlaneSize64x64)
-	s.SetDisplayMode(false, false)
-	s.SetExtendedVBlank(16)
-	for i := uint8(0); i < 16; i++ {
-		s.SetPaletteColor(0, i, 7, 3, 1)
-	}
-	s.LoadTilesBulk(1, testTileStr)
-	s.CopyTilesVRAM(1, 2, 1)
-	s.CopyVRAMToVRAM(0x0020, 0x0060, 32)
-	g.sched.EnqueueTiles(1, g.tileBuf[:], 4, true)
-	_, _ = g.sched.DrainToScreen(s)
-	s.SetTile(chibiten.PlaneA, 0, 40, 2, 0, false, false, false)
-	s.SetHScrollLines(chibiten.PlaneA, g.lines)
-	s.SetVScrollColumns(chibiten.PlaneB, g.cols)
-	s.SetSpritePrioritySort(true)
-	s.SetSpriteFlickerRotation(true)
-	s.SetSprite(0, 16, 16, 1, 1, 1, 0, false, false, true)
-	s.SetSpriteZ(0, 10)
-	s.SetSpriteMask(1, 40, 1)
-	s.Commit()
-	s.SetDisplayEnabled(true)
-	g.inVBlank = s.InVBlank()
-	g.hit = s.SpriteCollision()
-	g.ovf = s.SpriteOverflow()
-	g.scanline = s.Scanline()
-	s.Commit()
-}
-
-var g G
-
-func main() {
-	_ = chibiten.Run(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
-	}
-	res, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "WAVE B VDP CHECK",
-	}, ".")
-	if err != nil {
-		t.Fatalf("compiler.Build failed:\n%v", err)
-	}
-	if len(res.ROM) < 65536 {
-		t.Fatalf("unexpected short ROM len %d", len(res.ROM))
-	}
-}
-
 func TestScreenSATCursorAndAddSprite(t *testing.T) {
 	var s Screen
 	s.resetAll()
@@ -835,41 +732,6 @@ func main() {
 	for name := range noMulFuncs {
 		if !seenFuncs[name] {
 			t.Errorf("expected compiled hot function %s to be present in IR", name)
-		}
-	}
-
-	if dumpPath := os.Getenv("CHIBITEN_DUMP_68K"); dumpPath != "" {
-		syms := make(map[string]uint32)
-		for name, def := range res.CompiledUnit.Symbols {
-			if def.Section == m68k.SecCode {
-				syms[name] = def.Offset
-			}
-		}
-		relocs := make(map[string]string)
-		for _, r := range res.CompiledUnit.Relocs {
-			if r.Section == m68k.SecCode {
-				relocs[strconv.FormatUint(uint64(r.Offset), 10)] = r.Target
-			}
-		}
-		payload := struct {
-			CodeHex string            `json:"code_hex"`
-			Symbols map[string]uint32 `json:"symbols"`
-			Relocs  map[string]string `json:"relocs"`
-			Rodata  int               `json:"rodata_bytes"`
-			BSS     uint32            `json:"bss_bytes"`
-		}{
-			CodeHex: hex.EncodeToString(res.CompiledUnit.Code),
-			Symbols: syms,
-			Relocs:  relocs,
-			Rodata:  len(res.CompiledUnit.Rodata),
-			BSS:     res.CompiledUnit.BSSSize,
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(dumpPath, raw, 0o644); err != nil {
-			t.Fatal(err)
 		}
 	}
 }

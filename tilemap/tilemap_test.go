@@ -391,26 +391,48 @@ import (
 )
 
 type game struct {
-	m  tilemap.Map
-	sc tilemap.Scroller
-	sq tilemap.StreamQueue
-	mq tilemap.MapQueue
+	m    tilemap.Map
+	sc   tilemap.Scroller
+	sq   tilemap.StreamQueue
+	mq   tilemap.MapQueue
+	sc2d tilemap.Scroller2D
+	cam  tilemap.Camera2D
+	mm   tilemap.MetatileMap
+	bb   [256]uint16
 }
 
 var g game
+var mapData = [64]byte{1, 1, 1, 1}
 
 func (g *game) Update() error {
 	col := g.sq.AllocCol(1)
 	col[0] = tilemap.PackCell(1, 0, false, false, true)
 	g.mq.QueueBox9(1, 1, 4, 4, 10, 0, true, false)
+	g.cam.SubShift = 9
+	g.cam.Approach(64<<9, 64<<9, 4)
 	return nil
 }
 
 func (g *game) Draw(scr *chibiten.Screen) {
+	if !g.sc2d.Inited {
+		g.mm = tilemap.MetatileMap{
+			WidthBlocks:  8,
+			HeightBlocks: 8,
+			Data:         mapData[:],
+			BlockBase:    g.bb[:],
+		}
+		g.sc2d.Reset(chibiten.PlaneA, 30, 15)
+		g.sc2d.FillFull(scr, &g.mm, 4, 4)
+	}
+	tx, ty := g.cam.CenterTile()
+	_, _ = g.sc2d.SyncCenter(scr, &g.mm, tx, ty)
+	sx, sy := g.cam.TopLeftPx()
+	scr.SetScroll(chibiten.PlaneA, -sx, sy)
 	g.sc.Sync(scr, &g.m, 0)
 	g.sq.Flush(scr, chibiten.PlaneA)
 	g.mq.Flush(scr, chibiten.PlaneWindow)
 	tilemap.DrawBox9(scr, chibiten.PlaneWindow, 10, 1, 4, 4, 10, 0, true, true)
+	scr.Commit()
 }
 
 func (g *game) Layout(w, h int) (int, int) {
@@ -424,6 +446,9 @@ func main() {
 `
 	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
+		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
 	}
 	if _, err := compiler.Build(compiler.BuildConfig{
 		Target: compiler.TargetMegaDrive,

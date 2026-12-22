@@ -16,14 +16,7 @@
 
 package actor
 
-import (
-	"os"
-	"path/filepath"
-	"testing"
-
-	"github.com/danicat/chibiten/internal/checker"
-	"github.com/danicat/chibiten/internal/compiler"
-)
+import "testing"
 
 func TestPoolSyncSpawns2DVerticalAndHorizontalCulling(t *testing.T) {
 	spawns := []SpawnPoint{
@@ -129,71 +122,5 @@ func TestCollectedMaskAll256FlagsAndSyncWithMask(t *testing.T) {
 	p.SyncSpawns2DWithMask(spawns, &mask, 0, 0, 320, 224, 16)
 	if p.ActiveCount != 2 {
 		t.Fatalf("expected both spawns after ResetCollected, got %d", p.ActiveCount)
-	}
-}
-
-func TestStrictHardwareGoCheckAndBuildSpawns2D(t *testing.T) {
-	root := repoRoot(t)
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: root}, "./actor"); err != nil {
-		t.Fatalf("chibiten check ./actor failed:\n%v", err)
-	}
-
-	modDir := t.TempDir()
-	goMod := "module spawns2dcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mainSrc := `package main
-
-import (
-	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/actor"
-)
-
-var towerSpawns = [2]actor.SpawnPoint{
-	{WorldX: 80, WorldY: 64, TypeID: 0, Flags: actor.FlagPersistent},
-	{WorldX: 80, WorldY: 320, TypeID: 0, Flags: actor.FlagPersistent},
-}
-
-type game struct {
-	pool      actor.Pool
-	collected actor.CollectedMask
-	inited    bool
-}
-
-var g game
-
-func (g *game) Step(scr *chibiten.Screen) error {
-	if !g.inited {
-		g.inited = true
-		g.pool.Init(64)
-		g.collected.ResetCollected()
-		g.collected.MarkCollected(0)
-	}
-	if g.collected.IsCollected(0) {
-		g.pool.SyncSpawns2D(towerSpawns[:], 0, 200, 320, 224, 32)
-	}
-	g.pool.SyncSpawns2DWithMask(towerSpawns[:], &g.collected, 0, 0, 320, 224, 32)
-	return nil
-}
-
-func (g *game) Layout(w, h int) (int, int) { return 320, 224 }
-
-func main() {
-	_ = chibiten.RunFrame(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
-	}
-	if _, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "SPAWNS2D TEST",
-	}, "."); err != nil {
-		t.Fatalf("compiler.Build Mega Drive failed:\n%v", err)
 	}
 }

@@ -16,13 +16,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/danicat/chibiten/internal/mdtest/libretro"
 )
 
 func TestRunVerifyCmdUsageErrors(t *testing.T) {
@@ -47,95 +42,5 @@ func TestRunVerifyCmdUsageErrors(t *testing.T) {
 	stderr.Reset()
 	if code := runVerifyCmd([]string{"-input", "10:bogus", "dummy.md"}, &stdout, &stderr); code == 0 {
 		t.Fatalf("expected non-zero exit for invalid -input")
-	}
-}
-
-func TestRunVerifyCmdLiveJSON(t *testing.T) {
-	if !libretro.Supported() {
-		t.Skip("libretro runner requires cgo on darwin or linux; skipping live verify CLI test")
-	}
-	if libretro.DefaultCorePath() == "" {
-		t.Skip("genesis_plus_gx_libretro core not installed; skipping live verify CLI test")
-	}
-	sysDir := libretro.DefaultSystemDir()
-	if sysDir == "" {
-		t.Skip("RetroArch system directory not found; skipping live verify CLI test")
-	}
-	if _, err := os.Stat(filepath.Join(sysDir, "bios_CD_U.bin")); err != nil {
-		t.Skip("bios_CD_U.bin not found; skipping live verify CLI test")
-	}
-	cuePath := os.Getenv("CHIBITEN_VERIFY_CUE")
-	if cuePath == "" {
-		t.Skip("CHIBITEN_VERIFY_CUE not set; skipping live verify CLI test")
-	}
-	if _, err := os.Stat(cuePath); err != nil {
-		t.Skip("playtest CUE not present; skipping live verify CLI test")
-	}
-
-	outDir := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	code := runVerifyCmd([]string{
-		"-frames", "120",
-		"-shot", "90",
-		"-out", outDir,
-		"-json",
-		cuePath,
-	}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("runVerifyCmd returned %d, stderr: %s", code, stderr.String())
-	}
-
-	var rep libretro.Report
-	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-		t.Fatalf("unmarshal JSON output: %v\nraw:\n%s", err, stdout.String())
-	}
-	if rep.FramesRun != 120 || rep.NonBlackFrames == 0 || len(rep.Screenshots) != 1 {
-		t.Fatalf("unexpected report: %+v", rep)
-	}
-}
-
-func TestRunVerifyCmdLiveText(t *testing.T) {
-	if !libretro.Supported() {
-		t.Skip("libretro runner requires cgo on darwin or linux; skipping live verify CLI test")
-	}
-	if libretro.DefaultCorePath() == "" {
-		t.Skip("genesis_plus_gx_libretro core not installed; skipping live verify CLI test")
-	}
-	sysDir := libretro.DefaultSystemDir()
-	if sysDir == "" {
-		t.Skip("RetroArch system directory not found; skipping live verify CLI test")
-	}
-	if _, err := os.Stat(filepath.Join(sysDir, "bios_CD_U.bin")); err != nil {
-		t.Skip("bios_CD_U.bin not found; skipping live verify CLI test")
-	}
-	cuePath := os.Getenv("CHIBITEN_VERIFY_CUE")
-	if cuePath == "" {
-		t.Skip("CHIBITEN_VERIFY_CUE not set; skipping live verify CLI test")
-	}
-	if _, err := os.Stat(cuePath); err != nil {
-		t.Skip("playtest CUE not present; skipping live verify CLI test")
-	}
-
-	outDir := os.Getenv("CHIBITEN_VERIFY_OUT_DIR")
-	if outDir == "" {
-		outDir = t.TempDir()
-	}
-	var stdout, stderr bytes.Buffer
-	code := runVerifyCmd([]string{
-		"-frames", "300",
-		"-shot", "150,300",
-		"-out", outDir,
-		"-input", "290:down",
-		cuePath,
-	}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("runVerifyCmd returned %d, stderr: %s", code, stderr.String())
-	}
-	out := stdout.String()
-	t.Logf("\n%s", out)
-	for _, want := range []string{"Verify OK:", "Frames:      300", "Audio RMS:", "Screenshots:"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected %q in output:\n%s", want, out)
-		}
 	}
 }

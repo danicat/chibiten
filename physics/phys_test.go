@@ -97,28 +97,43 @@ import (
 )
 
 type game struct {
-	b physics.Body
-	m tilemap.Map
+	b     physics.Body
+	m     tilemap.Map
+	cm    tilemap.ChunkMap
+	flags physics.ContactFlags
 }
 
 var g game
+var rawMap [tilemap.ChunkGridBytes + tilemap.ChunkStride]byte
+
+func lookupAttr(tx, ty int) uint8 {
+	return g.cm.AttrAt(tx, ty)
+}
 
 func (g *game) Step(scr *chibiten.Screen) error {
 	g.b.ApplyGravity(0x20, 0x5FF)
 	g.b.ClampSpeed(0x300, 0x5FF)
 	_, _ = g.b.MoveAndCollide(&g.m, 9, true)
+	g.flags = physics.ResolveChunkBody(&g.b, lookupAttr, physics.SubShift9, true)
+	g.flags |= physics.ResolveChunkMapBody(&g.b, &g.cm, physics.SubShift9, true)
+	g.flags |= physics.ResolveMapBody(&g.b, &g.m, physics.SubShift9, true)
 	return nil
 }
 
 func (g *game) Layout(w, h int) (int, int) { return 320, 224 }
 
 func main() {
+	rawMap[0] = 1
+	g.cm.Init(rawMap[:])
 	g.b.HitBox = physics.Box{Left: 6, Right: 6, Top: 8, Bottom: 8}
 	_ = chibiten.RunFrame(&g)
 }
 `
 	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
+		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
 	}
 	if _, err := compiler.Build(compiler.BuildConfig{
 		Target: compiler.TargetMegaDrive,

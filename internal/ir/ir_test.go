@@ -101,7 +101,7 @@ func countOp(fn *Func, op OpKind) int {
 	return n
 }
 
-func TestLayout2ByteAlignmentM68kVsSH2(t *testing.T) {
+func TestLayout2ByteAlignmentM68k(t *testing.T) {
 	packed := StructType("PackedMix", []Field{
 		{Name: "a", Type: U8Type},
 		{Name: "b", Type: U16Type},
@@ -138,21 +138,6 @@ func TestLayout2ByteAlignmentM68kVsSH2(t *testing.T) {
 	tile := ArrayType(U8Type, 32)
 	if tile.Size != 32 || tile.Align != 1 {
 		t.Fatalf("expected [32]byte size=32 align=1, got size=%d align=%d", tile.Size, tile.Align)
-	}
-
-	// On SH-2: 32-bit fields require 4-byte alignment.
-	LayoutType(ArchSH2Master, packed)
-	if packed.Align != 4 {
-		t.Fatalf("expected SH2 Align=4, got %d", packed.Align)
-	}
-	wantSH2Offsets := []uint32{0, 2, 4, 8, 12, 16}
-	for i, want := range wantSH2Offsets {
-		if packed.Fields[i].Offset != want {
-			t.Fatalf("SH2 field %s offset = %d, want %d", packed.Fields[i].Name, packed.Fields[i].Offset, want)
-		}
-	}
-	if packed.Size != 20 {
-		t.Fatalf("SH2 struct size = %d, want 20", packed.Size)
 	}
 
 	// LayoutUnit rejects forced odd multi-byte field offset on M68k.

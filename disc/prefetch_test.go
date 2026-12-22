@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"testing"
 	"testing/fstest"
+
+	halmcd "github.com/danicat/chibiten/internal/hal/mcd"
 )
 
 func TestPrefetcherQueueAndOpenPack(t *testing.T) {
@@ -63,17 +65,17 @@ func TestPrefetcherQueueAndOpenPack(t *testing.T) {
 }
 
 func TestPrefetcherEightSlotsResidentAndTakeAtBounds(t *testing.T) {
-	if MaxPrefetchSlots != 8 {
-		t.Fatalf("MaxPrefetchSlots = %d, want 8", MaxPrefetchSlots)
+	// Verify disjoint 2M Word RAM windows with zero overlap into _BURAM staging.
+	buramLimit := halmcd.WordRAM2MSize - halmcd.BackupRAMSize
+	arenaEnd := DefaultStageArenaOffset + DefaultStageArenaCapacity
+	stageEnd := PrefetchStageOffset + PrefetchStageCapacity
+	resEnd := PrefetchResidentOffset + PrefetchResidentCapacity
+	if DefaultStageArenaCapacity == 0 || PrefetchStageCapacity == 0 || PrefetchResidentCapacity == 0 {
+		t.Fatal("Word RAM staging capacities must be non-zero")
 	}
-	// Verify disjoint 2M Word RAM layout invariants.
-	if DefaultStageArenaOffset != 0x20000 || DefaultStageArenaCapacity != 0x08000 {
-		t.Fatalf("unexpected DefaultStageArena: off=0x%X cap=0x%X", DefaultStageArenaOffset, DefaultStageArenaCapacity)
-	}
-	if PrefetchStageOffset != 0x30000 || PrefetchStageCapacity != 0x08000 ||
-		PrefetchResidentOffset != 0x38000 || PrefetchResidentCapacity != 0x06000 {
-		t.Fatalf("unexpected Prefetcher windows: stage=0x%X+0x%X res=0x%X+0x%X",
-			PrefetchStageOffset, PrefetchStageCapacity, PrefetchResidentOffset, PrefetchResidentCapacity)
+	if arenaEnd > PrefetchStageOffset || stageEnd > PrefetchResidentOffset || resEnd > buramLimit {
+		t.Fatalf("Word RAM windows overlap or intrude into _BURAM (limit=0x%X): arena=[0x%X..0x%X) stage=[0x%X..0x%X) res=[0x%X..0x%X)",
+			buramLimit, DefaultStageArenaOffset, arenaEnd, PrefetchStageOffset, stageEnd, PrefetchResidentOffset, resEnd)
 	}
 
 	pakBytes, err := BuildPack([]PackInput{

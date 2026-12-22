@@ -15,12 +15,10 @@
 package libretro
 
 import (
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestParseShotFrames(t *testing.T) {
@@ -131,79 +129,4 @@ func TestRunExplicitSystemDirValidation(t *testing.T) {
 			t.Fatalf("unexpected error when SystemDir is a regular file: %v", err)
 		}
 	})
-}
-
-func TestRunSegaCDBIOSLive(t *testing.T) {
-	if !Supported() {
-		t.Skip("libretro runner requires cgo on darwin or linux; skipping live Sega CD BIOS test")
-	}
-	corePath := DefaultCorePath()
-	if corePath == "" {
-		t.Skip("genesis_plus_gx_libretro core not installed; skipping live headless test")
-	}
-	sysDir := DefaultSystemDir()
-	if sysDir == "" {
-		t.Skip("RetroArch system directory not found; skipping live Sega CD BIOS test")
-	}
-	if _, err := os.Stat(filepath.Join(sysDir, "bios_CD_U.bin")); err != nil {
-		t.Skipf("bios_CD_U.bin not found in %s; skipping live Sega CD BIOS test", sysDir)
-	}
-
-	cuePath := os.Getenv("CHIBITEN_VERIFY_CUE")
-	if cuePath == "" {
-		t.Skip("CHIBITEN_VERIFY_CUE not set; skipping live Sega CD BIOS test")
-	}
-	if _, err := os.Stat(cuePath); err != nil {
-		t.Skipf("playtest CUE %q not present; skipping live Sega CD BIOS test", cuePath)
-	}
-
-	outDir := t.TempDir()
-	rep, err := Run(Config{
-		CorePath:    corePath,
-		SystemDir:   sysDir,
-		ContentPath: cuePath,
-		Frames:      180,
-		ShotFrames:  []int{90, 180},
-		OutDir:      outDir,
-	})
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-
-	t.Logf("Headless Sega CD run: frames=%d res=%dx%d non_black=%d unique_colors_peak=%d audio_rms=%.5f elapsed=%v shots=%v",
-		rep.FramesRun, rep.Width, rep.Height, rep.NonBlackFrames, rep.UniqueColorsPeak, rep.AudioRMS, rep.Elapsed, rep.Screenshots)
-
-	if rep.FramesRun != 180 {
-		t.Fatalf("FramesRun = %d, want 180", rep.FramesRun)
-	}
-	if rep.Width < 256 || rep.Height < 224 {
-		t.Fatalf("unexpected resolution %dx%d", rep.Width, rep.Height)
-	}
-	if rep.NonBlackFrames == 0 {
-		t.Fatalf("expected non-black frames > 0, got 0")
-	}
-	if rep.UniqueColorsPeak < 8 {
-		t.Fatalf("expected UniqueColorsPeak >= 8, got %d", rep.UniqueColorsPeak)
-	}
-	if rep.Elapsed > 5*time.Second {
-		t.Fatalf("expected fast headless execution (< 5s), took %v", rep.Elapsed)
-	}
-	if len(rep.Screenshots) != 2 {
-		t.Fatalf("expected 2 screenshots, got %d (%v)", len(rep.Screenshots), rep.Screenshots)
-	}
-	for _, shot := range rep.Screenshots {
-		f, err := os.Open(shot)
-		if err != nil {
-			t.Fatalf("open screenshot %q: %v", shot, err)
-		}
-		img, err := png.Decode(f)
-		_ = f.Close()
-		if err != nil {
-			t.Fatalf("decode PNG %q: %v", shot, err)
-		}
-		b := img.Bounds()
-		if b.Dx() != rep.Width || b.Dy() != rep.Height {
-			t.Fatalf("screenshot %q bounds %dx%d != report %dx%d", shot, b.Dx(), b.Dy(), rep.Width, rep.Height)
-		}
-	}
 }

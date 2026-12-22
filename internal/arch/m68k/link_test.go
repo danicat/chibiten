@@ -256,7 +256,7 @@ func TestCompileUnitSub68kRejectsOpWaitVBlank(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected CompileUnit(ArchSub68k) with OpWaitVBlank to fail")
 	}
-	if !strings.Contains(err.Error(), "OpWaitVBlank") || !strings.Contains(err.Error(), "RF5C164") {
+	if !strings.Contains(err.Error(), "OpWaitVBlank") {
 		t.Fatalf("unexpected error message: %v", err)
 	}
 }

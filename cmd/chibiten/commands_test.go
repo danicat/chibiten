@@ -69,21 +69,6 @@ func TestDoctorCommand(t *testing.T) {
 	}
 }
 
-func TestDoctorVerifyCoreStatus(t *testing.T) {
-	if got := formatVerifyCoreStatus(false, "", "", "windows", "amd64"); !strings.Contains(got, "unavailable") || !strings.Contains(got, "cgo") {
-		t.Fatalf("unexpected unsupported verify status: %q", got)
-	}
-	if got := formatVerifyCoreStatus(true, "", "", "darwin", "arm64"); !strings.Contains(got, "not found") || !strings.Contains(got, "-core") || !strings.Contains(got, "-system-dir") {
-		t.Fatalf("unexpected missing core verify status: %q", got)
-	}
-	if got := formatVerifyCoreStatus(true, "/cores/gpgx.dylib", "", "darwin", "arm64"); !strings.Contains(got, "ready for Mega Drive") || !strings.Contains(got, "-system-dir") {
-		t.Fatalf("unexpected missing systemDir verify status: %q", got)
-	}
-	if got := formatVerifyCoreStatus(true, "/cores/gpgx.dylib", "/retroarch/system", "darwin", "arm64"); !strings.Contains(got, "ready (/cores/gpgx.dylib; system dir /retroarch/system)") {
-		t.Fatalf("unexpected ready verify status: %q", got)
-	}
-}
-
 func TestInitRejectsInvalidNamesBeforeMkdir(t *testing.T) {
 	badNames := []string{
 		"",
@@ -156,17 +141,13 @@ func TestInitPreChecksAllFilesBeforeWritingAny(t *testing.T) {
 }
 
 func TestInitGoModVersionResolution(t *testing.T) {
-	// 1. Local replace path preserves v0.0.0 + replace directive and omits go mod tidy.
+	// 1. Local replace path preserves v0.0.0 + replace directive.
 	modReplace := formatInitGoMod("starship", "/tmp/chibiten", "")
 	if !strings.Contains(modReplace, "require github.com/danicat/chibiten v0.0.0\n") || !strings.Contains(modReplace, "replace github.com/danicat/chibiten => ") {
 		t.Fatalf("unexpected go.mod with replace:\n%s", modReplace)
 	}
-	nextReplace := formatInitNextSteps("starship", "starship", "/tmp/chibiten", "")
-	if strings.Contains(nextReplace, "go mod tidy") || strings.Contains(nextReplace, "go get") {
-		t.Fatalf("expected replace Next steps to skip go get/tidy, got:\n%s", nextReplace)
-	}
 
-	// 2. Released build version stamps exact semver without replace and runs go mod tidy before check.
+	// 2. Released build version stamps exact semver without replace.
 	if got := resolveChibitenModuleVersion(&debug.BuildInfo{Main: debug.Module{Version: "v0.3.1"}}); got != "v0.3.1" {
 		t.Fatalf("resolveChibitenModuleVersion(v0.3.1) = %q, want v0.3.1", got)
 	}
@@ -174,14 +155,8 @@ func TestInitGoModVersionResolution(t *testing.T) {
 	if !strings.Contains(modTagged, "require github.com/danicat/chibiten v0.3.1\n") || strings.Contains(modTagged, "replace ") {
 		t.Fatalf("unexpected tagged go.mod:\n%s", modTagged)
 	}
-	nextTagged := formatInitNextSteps("starship", "starship", "", "v0.3.1")
-	tidyIdx := strings.Index(nextTagged, "  go mod tidy\n")
-	checkIdx := strings.Index(nextTagged, "  chibiten check -profile .\n")
-	if tidyIdx < 0 || checkIdx < 0 || tidyIdx > checkIdx || strings.Contains(nextTagged, "go get") {
-		t.Fatalf("expected tagged non-replace Next steps to include 'go mod tidy' before check, got:\n%s", nextTagged)
-	}
 
-	// 3. Unresolvable/dev versions omit fake v0.0.0 and emit go get && go mod tidy guidance.
+	// 3. Unresolvable/dev versions omit fake v0.0.0.
 	for _, badVer := range []string{"", "(devel)", "v0.0.0", "v0.0.0+dirty", "v0.2.0+dirty", "not-a-version"} {
 		if got := resolveChibitenModuleVersion(&debug.BuildInfo{Main: debug.Module{Version: badVer}}); got != "" {
 			t.Errorf("resolveChibitenModuleVersion(%q) = %q, want empty", badVer, got)
@@ -190,12 +165,6 @@ func TestInitGoModVersionResolution(t *testing.T) {
 	modDev := formatInitGoMod("starship", "", "")
 	if strings.Contains(modDev, "v0.0.0") || strings.Contains(modDev, "require ") {
 		t.Fatalf("unexpected require/v0.0.0 in dev go.mod:\n%s", modDev)
-	}
-	nextDev := formatInitNextSteps("starship", "starship", "", "")
-	getIdx := strings.Index(nextDev, "  go get github.com/danicat/chibiten@latest && go mod tidy\n")
-	checkIdx = strings.Index(nextDev, "  chibiten check -profile .\n")
-	if getIdx < 0 || checkIdx < 0 || getIdx > checkIdx {
-		t.Fatalf("expected devel non-replace Next steps to include go get && go mod tidy before check, got:\n%s", nextDev)
 	}
 
 	// 4. End-to-end init outside chibiten repo (where test binary BuildInfo is (devel)).
@@ -212,9 +181,6 @@ func TestInitGoModVersionResolution(t *testing.T) {
 	}
 	if strings.Contains(string(goModBytes), "v0.0.0") || strings.Contains(string(goModBytes), "replace ") {
 		t.Fatalf("expected clean go.mod without fake v0.0.0 outside repo, got:\n%s", string(goModBytes))
-	}
-	if !strings.Contains(out.String(), "go get github.com/danicat/chibiten@latest && go mod tidy") {
-		t.Fatalf("expected go get guidance in Next steps, got:\n%s", out.String())
 	}
 }
 
@@ -312,16 +278,5 @@ func TestCheckProfileTopNegativeFailsFast(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "-top must be >= 0") {
 		t.Fatalf("unexpected stderr for -top -1: %s", errBuf.String())
-	}
-}
-
-func TestVerifyCommandDispatch(t *testing.T) {
-	var out, errBuf bytes.Buffer
-	code := run([]string{"verify"}, &out, &errBuf)
-	if code == 0 {
-		t.Fatalf("expected non-zero exit code for chibiten verify with no ROM path")
-	}
-	if !strings.Contains(errBuf.String(), "chibiten verify") {
-		t.Fatalf("expected verify command error message, got stderr=%q", errBuf.String())
 	}
 }

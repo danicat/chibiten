@@ -17,13 +17,9 @@
 package tilemap
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/internal/checker"
-	"github.com/danicat/chibiten/internal/compiler"
 )
 
 func TestMetatileMapBlockBaseAndQuads(t *testing.T) {
@@ -130,79 +126,5 @@ func TestScroller2DAndCamera2D(t *testing.T) {
 	dC, dR = sc.SyncCenter(nil, nil, tx+2, ty-1)
 	if dC != 2 || dR != -1 {
 		t.Fatalf("SyncCenter delta got (%d,%d), want (2,-1)", dC, dR)
-	}
-}
-
-func TestStrictHardwareGoCheckAndBuildScroller2D(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Dir(wd)
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: root}, "./tilemap"); err != nil {
-		t.Fatalf("chibiten check ./tilemap failed:\n%v", err)
-	}
-
-	modDir := t.TempDir()
-	goMod := "module scroller2dcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mainSrc := `package main
-
-import (
-	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/tilemap"
-)
-
-type game struct {
-	sc  tilemap.Scroller2D
-	cam tilemap.Camera2D
-	m   tilemap.MetatileMap
-	bb  [256]uint16
-}
-
-var g game
-var mapData = [64]byte{1, 1, 1, 1}
-
-func (g *game) Step(scr *chibiten.Screen) error {
-	if !g.sc.Inited {
-		g.m = tilemap.MetatileMap{
-			WidthBlocks:  8,
-			HeightBlocks: 8,
-			Data:         mapData[:],
-			BlockBase:    g.bb[:],
-		}
-		g.sc.Reset(chibiten.PlaneA, 30, 15)
-		g.sc.FillFull(scr, &g.m, 4, 4)
-	}
-	g.cam.SubShift = 9
-	g.cam.Approach(64<<9, 64<<9, 4)
-	tx, ty := g.cam.CenterTile()
-	_, _ = g.sc.SyncCenter(scr, &g.m, tx, ty)
-	sx, sy := g.cam.TopLeftPx()
-	scr.SetScroll(chibiten.PlaneA, -sx, sy)
-	scr.Commit()
-	return nil
-}
-
-func (g *game) Layout(w, h int) (int, int) { return 320, 224 }
-
-func main() {
-	_ = chibiten.RunFrame(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
-	}
-	if _, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "SCROLLER2D TEST",
-	}, "."); err != nil {
-		t.Fatalf("compiler.Build failed:\n%v", err)
 	}
 }

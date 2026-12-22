@@ -37,7 +37,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	if n := s.nonBlack(); n < 20000 {
 		t.Fatalf("title screen looks blank: %d lit pixels", n)
 	}
-	s.qaShot("01_title.png")
 
 	// 2. Start -> Intro Cutscene (cutIntro) -> verify dialogue typing & box advance.
 	s.press(input.BtnStart)
@@ -62,7 +61,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected cutIntro box 1 fully typed, got box=%d drawn=%d total=%d",
 			tenshiGame.cutscene.boxIdx, tenshiGame.cutscene.drawnChars, tenshiGame.cutscene.totalChars)
 	}
-	s.qaShot("02_intro_cutscene.png")
 
 	// Skip remaining intro boxes into Stage 1 active gameplay.
 	s.press(input.BtnStart)
@@ -77,7 +75,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected Cat-Girl to collect opening Star Treat, got stars=%d score=%d",
 			tenshiGame.stageStars, tenshiGame.score)
 	}
-	s.qaShot("03_stage1_meadow.png")
 
 	// 4. Jump & Flutter Glide (hold BtnA while falling).
 	s.placePlayer(100, stage1Desc.spawnY, true)
@@ -102,7 +99,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected mid-air Cat-Girl Flutter-Glide frame (actJump F4..F7), got flutter=%v act=%d idx=%d",
 			tenshiGame.fluttering, tenshiGame.paprikaDrawAct, tenshiGame.paprikaDrawIdx)
 	}
-	s.qaShot("18_action_flutter_glide.png")
 
 	// 5. Coyote time, variable jump height, and jump buffer.
 	s.step(0)
@@ -170,7 +166,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 	if (lastPaprikaKey & 0x0300) != 0x0300 {
 		t.Fatalf("expected Pure Cat carry DMA key bit 0x0300 set, got 0x%04x", lastPaprikaKey)
 	}
-	s.qaShot("17_action_cat_carry.png")
 
 	// 7b. Stationary companions never follow or steal carried balls (Stage 1 has Shoyu, Sophie absent).
 	s.placePlayer(stage1Desc.shoyuX-24, stage1Desc.shoyuY-8, true)
@@ -289,7 +284,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected mid-swipe Claw Scratch pose & VFX, got scratchTimer=%d act=%d",
 			tenshiGame.scratchTimer, tenshiGame.paprikaDrawAct)
 	}
-	s.qaShot("15_action_claw_scratch.png")
 	s.run(0, 16)
 
 	s.placePlayer(stage1Desc.shoyuX+32, stage1Desc.shoyuY-8, true)
@@ -299,7 +293,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected Pure Cat Idle beside Shoyu, got form=%d carried=%d act=%d",
 			tenshiGame.form, tenshiGame.carriedBall, tenshiGame.paprikaDrawAct)
 	}
-	s.qaShot("19_action_cat_idle_scale.png")
 
 	tenshiGame.enemies[0] = enemy{
 		kind: enemyGrumblepuff, state: eStatePatrol, active: true, facingLeft: true,
@@ -382,7 +375,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected Halo in mid-flight and F3 release pose active, got active=%v throwAnim=%d act=%d idx=%d",
 			tenshiGame.halo.active, tenshiGame.haloThrowAnim, tenshiGame.paprikaDrawAct, tenshiGame.paprikaDrawIdx)
 	}
-	s.qaShot("16_action_halo_boomerang.png")
 
 	sawHover, sawReturn := false, false
 	for i := 0; i < 120 && tenshiGame.halo.active; i++ {
@@ -484,7 +476,6 @@ func TestChibiTenshiShowcaseAndStage1Mechanics(t *testing.T) {
 		t.Fatalf("expected Shoyu dialogue fully rendered, got active=%v drawn=%d total=%d",
 			tenshiGame.cutscene.active, tenshiGame.cutscene.drawnChars, tenshiGame.cutscene.totalChars)
 	}
-	s.qaShot("20_npc_shoyu_interaction.png")
 	s.run(0, 6)
 	s.press(input.BtnA)
 	s.run(0, 4)

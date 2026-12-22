@@ -15,16 +15,11 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/binary"
-	"encoding/hex"
-	"fmt"
-	"io"
+	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/danicat/chibiten"
 	"github.com/danicat/chibiten/input"
@@ -200,74 +195,17 @@ func TestRelicRunCheckAndBuildMegaDriveROM(t *testing.T) {
 	if !ok {
 		t.Fatal("missing relicGame.relics offset")
 	}
-	blastemPath, err := exec.LookPath("blastem")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	sess, err := mdtest.StartBlastEm(ctx, romPath, 1200)
 	if err != nil {
-		t.Fatalf("blastem not found: %v", err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-	cmd := exec.Command(blastemPath, "-b", "1200", "-D", romPath)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_, _ = io.WriteString(stdin, "$k#6b")
-		_ = stdin.Close()
-		_ = cmd.Wait()
-	}()
-	rd := bufio.NewReader(stdout)
-	send := func(payload string) string {
-		var sum byte
-		for i := 0; i < len(payload); i++ {
-			sum += payload[i]
-		}
-		_, _ = io.WriteString(stdin, fmt.Sprintf("$%s#%02x", payload, sum))
-		for {
-			b, err := rd.ReadByte()
-			if err != nil {
-				t.Fatalf("RSP read: %v", err)
-			}
-			if b != '$' {
-				continue
-			}
-			var buf bytes.Buffer
-			for {
-				c, err := rd.ReadByte()
-				if err != nil {
-					t.Fatalf("RSP read body: %v", err)
-				}
-				if c == '#' {
-					_, _ = rd.ReadByte()
-					_, _ = rd.ReadByte()
-					return buf.String()
-				}
-				buf.WriteByte(c)
-			}
-		}
-	}
-	readVbl := func() uint32 {
-		rep := send("mff0000,4")
-		b, _ := hex.DecodeString(rep)
-		return binary.BigEndian.Uint32(b)
-	}
-	readU16 := func(addr uint32) uint16 {
-		rep := send(fmt.Sprintf("m%x,2", addr))
-		b, _ := hex.DecodeString(rep)
-		return binary.BigEndian.Uint16(b)
-	}
-	readU8 := func(addr uint32) uint8 {
-		rep := send(fmt.Sprintf("m%x,1", addr))
-		b, _ := hex.DecodeString(rep)
-		return b[0]
-	}
-	if rep := send(fmt.Sprintf("Z0,%x,2", codeBase+updateSym)); rep != "OK" {
-		t.Fatalf("breakpoint update failed: %s", rep)
+	defer func() { _ = sess.Close() }()
+
+	if err := sess.SetBreakpoint(codeBase + updateSym); err != nil {
+		t.Fatalf("SetBreakpoint(update): %v", err)
 	}
 	var prevVbl, playVbl uint32
 	var prevPad uint16
@@ -275,7 +213,9 @@ func TestRelicRunCheckAndBuildMegaDriveROM(t *testing.T) {
 	var maxCamX uint16
 	var maxRelics uint8
 	for f := 0; f < 340; f++ {
-		send("c")
+		if _, err := sess.Continue(); err != nil {
+			t.Fatalf("continue frame %d: %v", f, err)
+		}
 		var pad uint16
 		if f >= 10 {
 			pad = uint16(input.BtnRight)
@@ -285,23 +225,37 @@ func TestRelicRunCheckAndBuildMegaDriveROM(t *testing.T) {
 				pad |= uint16(input.BtnA)
 			}
 		}
-		send(fmt.Sprintf("M%x,2:%04x", padPrevAddr, prevPad))
-		send(fmt.Sprintf("M%x,2:%04x", padCurrAddr, pad))
+		if err := sess.WriteU16(padPrevAddr, prevPad); err != nil {
+			t.Fatalf("WriteU16 padPrev frame %d: %v", f, err)
+		}
+		if err := sess.WriteU16(padCurrAddr, pad); err != nil {
+			t.Fatalf("WriteU16 padCurr frame %d: %v", f, err)
+		}
 		prevPad = pad
-		vbl := readVbl()
+		vbl, err := sess.ReadU32(0xFF0000)
+		if err != nil {
+			t.Fatalf("ReadU32 VBlank frame %d: %v", f, err)
+		}
 		if f > 15 {
 			dt := vbl - prevVbl
 			playVbl += dt
 			playFrames++
+			cx, err := sess.ReadU16(gameAddr + camOff)
+			if err != nil {
+				t.Fatalf("ReadU16 camX frame %d: %v", f, err)
+			}
+			rc, err := sess.ReadU8(gameAddr + relicsOff)
+			if err != nil {
+				t.Fatalf("ReadU8 relics frame %d: %v", f, err)
+			}
 			if dt > 1 {
 				playSlow++
-				t.Logf("slow frame %d: deltaVbl=%d (camX=%d relics=%d)",
-					f, dt, readU16(gameAddr+camOff), readU8(gameAddr+relicsOff))
+				t.Logf("slow frame %d: deltaVbl=%d (camX=%d relics=%d)", f, dt, cx, rc)
 			}
-			if cx := readU16(gameAddr + camOff); cx > maxCamX {
+			if cx > maxCamX {
 				maxCamX = cx
 			}
-			if rc := readU8(gameAddr + relicsOff); rc > maxRelics {
+			if rc > maxRelics {
 				maxRelics = rc
 			}
 		}
@@ -315,36 +269,5 @@ func TestRelicRunCheckAndBuildMegaDriveROM(t *testing.T) {
 	}
 	if playSlow > 0 || playFPS < 59.5 {
 		t.Fatalf("Relic Run BlastEm gameplay dropped frames: fps=%.2f slow=%d", playFPS, playSlow)
-	}
-
-	// Optional screenshot & animated GIF capture when CHIBITEN_CAPTURE_DIR is set.
-	if capDir := os.Getenv("CHIBITEN_CAPTURE_DIR"); capDir != "" {
-		stageDirector = scene.Director{}
-		heroBody = physics.Body{}
-		var g relicRunGame
-		host := chibiten.NewHeadlessHost(&g)
-		var gifFrames [][]byte
-		var shot []byte
-		for f := 0; f < 180; f++ {
-			pad := input.BtnRight
-			if (f >= 22 && f <= 34) || (f >= 78 && f <= 92) || (f >= 125 && f <= 140) || (f >= 155 && f <= 168) {
-				pad |= input.BtnA // full-arc jumps onto slopes, over patrol, and onto one-way platform
-			}
-			if err := host.Step(pad, 0); err != nil {
-				t.Fatalf("capture frame %d: %v", f, err)
-			}
-			if f == 85 {
-				shot = append([]byte(nil), host.VDP.FrameRGBA[:]...)
-			}
-			if f%2 == 0 {
-				gifFrames = append(gifFrames, append([]byte(nil), host.VDP.FrameRGBA[:]...))
-			}
-		}
-		if err := mdtest.WriteScaledPNG(filepath.Join(capDir, "relicrun_screenshot.png"), shot, 320, 224, 2); err != nil {
-			t.Fatalf("WriteScaledPNG: %v", err)
-		}
-		if err := mdtest.WriteScaledGIF(filepath.Join(capDir, "relicrun_gameplay.gif"), gifFrames, 320, 224, 2, 3); err != nil {
-			t.Fatalf("WriteScaledGIF: %v", err)
-		}
 	}
 }

@@ -123,7 +123,6 @@ func TestChibiTenshiMenusPauseGameOverAndSRAM(t *testing.T) {
 	for i := 0; i < 32 && (tenshiGame.frame&16) != 0; i++ {
 		s.step(0)
 	}
-	s.qaShot("12_stage_select.png")
 
 	s.press(input.BtnA)
 	s.waitSceneReady(modePlay, 120)
@@ -142,7 +141,6 @@ func TestChibiTenshiMenusPauseGameOverAndSRAM(t *testing.T) {
 		t.Fatalf("expected Pause Menu window docked to 11 rows with upgrades=0x%02x, got shown=%v hudUpgrades=0x%02x winY=%d",
 			allUpgrades, tenshiGame.pauseShown, tenshiGame.hudUpgrades, s.host.VDP.WinYCells)
 	}
-	s.qaShot("11_pause_menu.png")
 
 	s.press(input.BtnA)
 	s.step(0)
@@ -198,7 +196,6 @@ func TestChibiTenshiMenusPauseGameOverAndSRAM(t *testing.T) {
 	if n := s.nonBlack(); n < 15000 {
 		t.Fatalf("Game Over screen looks blank: %d lit pixels", n)
 	}
-	s.qaShot("13_game_over.png")
 
 	s.press(input.BtnDown)
 	if tenshiGame.gameOverCursor != 1 {

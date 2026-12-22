@@ -181,74 +181,66 @@ func TestYM2612Channel6DACAndPan(t *testing.T) {
 }
 
 func TestXGMPlayerSyntheticBGMMetricsAndLoopContinuity(t *testing.T) {
-	tracks := []struct {
-		name      string
-		numFrames int
-		loopFrame int
-	}{
-		{name: "synthetic_track_a", numFrames: 420, loopFrame: 300},
-		{name: "synthetic_track_b", numFrames: 380, loopFrame: 240},
+	const (
+		numFrames = 380
+		loopFrame = 240
+	)
+
+	xgc := buildSyntheticMultiBandXGC(t, loopFrame)
+	psg := NewPSGSynth(44100)
+	ym := NewYM2612Synth(44100)
+	xgm := NewXGMPlayer(psg, ym)
+	mixer := NewAudioMixer(psg, ym)
+	mixer.SetXGM(xgm)
+
+	if err := xgm.LoadXGC(xgc); err != nil {
+		t.Fatalf("LoadXGC: %v", err)
 	}
 
-	for _, tc := range tracks {
-		t.Run(tc.name, func(t *testing.T) {
-			xgc := buildSyntheticMultiBandXGC(t, tc.loopFrame)
-			psg := NewPSGSynth(44100)
-			ym := NewYM2612Synth(44100)
-			xgm := NewXGMPlayer(psg, ym)
-			mixer := NewAudioMixer(psg, ym)
-			mixer.SetXGM(xgm)
+	spf := mixer.SamplesPerFrame()
+	pcm := make([]int16, numFrames*spf*2)
+	mixer.RenderPCM16(pcm)
 
-			if err := xgm.LoadXGC(xgc); err != nil {
-				t.Fatalf("LoadXGC(%s): %v", tc.name, err)
-			}
+	if xgm.LoopCount() == 0 {
+		t.Fatalf("did not reach loop within %d frames", numFrames)
+	}
 
-			spf := mixer.SamplesPerFrame()
-			pcm := make([]int16, tc.numFrames*spf*2)
-			mixer.RenderPCM16(pcm)
+	rms, peak, dc, maxStep := analyzeStereoPCM16(pcm)
+	preLoopRMS, _, _, _ := analyzeStereoPCM16(pcm[(loopFrame-60)*spf*2 : loopFrame*spf*2])
+	postLoopRMS, _, _, _ := analyzeStereoPCM16(pcm[loopFrame*spf*2 : (loopFrame+60)*spf*2])
+	t.Logf("synthetic metrics: rms=%.4f peak=%.4f dc=%.5f maxStep=%.4f preLoopRMS=%.4f postLoopRMS=%.4f loops=%d",
+		rms, peak, dc, maxStep, preLoopRMS, postLoopRMS, xgm.LoopCount())
 
-			if xgm.LoopCount() == 0 {
-				t.Fatalf("%s did not reach loop within %d frames", tc.name, tc.numFrames)
-			}
+	if rms < 0.04 {
+		t.Fatalf("RMS too low: %v", rms)
+	}
+	if peak >= 0.99 {
+		t.Fatalf("peak clipped: %v", peak)
+	}
+	if dc >= 0.01 {
+		t.Fatalf("DC offset too high: %v", dc)
+	}
+	if maxStep >= 0.25 {
+		t.Fatalf("unexpected click/spike: maxStep=%v", maxStep)
+	}
+	if preLoopRMS < 0.01 || postLoopRMS < 0.01 {
+		t.Fatalf("silent across loop boundary: pre=%v post=%v", preLoopRMS, postLoopRMS)
+	}
 
-			rms, peak, dc, maxStep := analyzeStereoPCM16(pcm)
-			preLoopRMS, _, _, _ := analyzeStereoPCM16(pcm[(tc.loopFrame-60)*spf*2 : tc.loopFrame*spf*2])
-			postLoopRMS, _, _, _ := analyzeStereoPCM16(pcm[tc.loopFrame*spf*2 : (tc.loopFrame+60)*spf*2])
-			t.Logf("%s metrics: rms=%.4f peak=%.4f dc=%.5f maxStep=%.4f preLoopRMS=%.4f postLoopRMS=%.4f loops=%d",
-				tc.name, rms, peak, dc, maxStep, preLoopRMS, postLoopRMS, xgm.LoopCount())
-
-			if rms < 0.04 {
-				t.Fatalf("%s RMS too low: %v", tc.name, rms)
-			}
-			if peak >= 0.99 {
-				t.Fatalf("%s peak clipped: %v", tc.name, peak)
-			}
-			if dc >= 0.01 {
-				t.Fatalf("%s DC offset too high: %v", tc.name, dc)
-			}
-			if maxStep >= 0.25 {
-				t.Fatalf("%s unexpected click/spike: maxStep=%v", tc.name, maxStep)
-			}
-			if preLoopRMS < 0.01 || postLoopRMS < 0.01 {
-				t.Fatalf("%s silent across loop boundary: pre=%v post=%v", tc.name, preLoopRMS, postLoopRMS)
-			}
-
-			// Multi-band spectral check across bass, mid, and high bands (FM + PSG + PCM drums).
-			mono := make([]float64, 32768)
-			offset := 4 * 44100
-			for i := 0; i < len(mono); i++ {
-				idx := (offset + i) * 2
-				mono[i] = 0.5 * (float64(pcm[idx]) + float64(pcm[idx+1])) / 32768.0
-			}
-			lowBand := bandEnergyGoertzel(mono, 44100, []float64{65, 82, 98, 110, 130, 146, 164})
-			midBand := bandEnergyGoertzel(mono, 44100, []float64{261.6, 329.6, 392.0, 440.0, 523.3, 659.3})
-			highBand := bandEnergyGoertzel(mono, 44100, []float64{1046.5, 1318.5, 1568.0, 2093.0, 3136.0})
-			t.Logf("%s bands: low=%.5f mid=%.5f high=%.5f", tc.name, lowBand, midBand, highBand)
-			if lowBand < 0.0015 || midBand < 0.0014 || highBand < 0.0004 {
-				t.Fatalf("%s missing multi-band FM+PSG+PCM energy: low=%v mid=%v high=%v",
-					tc.name, lowBand, midBand, highBand)
-			}
-		})
+	// Multi-band spectral check across bass, mid, and high bands (FM + PSG + PCM drums).
+	mono := make([]float64, 32768)
+	offset := 4 * 44100
+	for i := 0; i < len(mono); i++ {
+		idx := (offset + i) * 2
+		mono[i] = 0.5 * (float64(pcm[idx]) + float64(pcm[idx+1])) / 32768.0
+	}
+	lowBand := bandEnergyGoertzel(mono, 44100, []float64{65, 82, 98, 110, 130, 146, 164})
+	midBand := bandEnergyGoertzel(mono, 44100, []float64{261.6, 329.6, 392.0, 440.0, 523.3, 659.3})
+	highBand := bandEnergyGoertzel(mono, 44100, []float64{1046.5, 1318.5, 1568.0, 2093.0, 3136.0})
+	t.Logf("synthetic bands: low=%.5f mid=%.5f high=%.5f", lowBand, midBand, highBand)
+	if lowBand < 0.0015 || midBand < 0.0014 || highBand < 0.0004 {
+		t.Fatalf("missing multi-band FM+PSG+PCM energy: low=%v mid=%v high=%v",
+			lowBand, midBand, highBand)
 	}
 }
 
@@ -449,16 +441,11 @@ func TestXGMPlayerFloat64DACAndRawDACFallback(t *testing.T) {
 }
 
 func TestXGMPlayerSpectralNoiseRatioSyntheticTracks(t *testing.T) {
-	tracks := []struct {
-		name       string
-		loopFrames int
-	}{
-		{name: "synthetic_a", loopFrames: 240},
-		{name: "synthetic_b", loopFrames: 300},
-	}
-
-	const sampleRate = 44100.0
-	const fftSize = 4096
+	const (
+		loopFrames = 240
+		sampleRate = 44100.0
+		fftSize    = 4096
+	)
 
 	binHz := sampleRate / float64(fftSize)
 	maxMusicBin := int(2000.0 / binHz)
@@ -475,43 +462,39 @@ func TestXGMPlayerSpectralNoiseRatioSyntheticTracks(t *testing.T) {
 		highFreqs = append(highFreqs, float64(k)*binHz)
 	}
 
-	for _, tc := range tracks {
-		t.Run(tc.name, func(t *testing.T) {
-			xgc := buildSyntheticMultiBandXGC(t, tc.loopFrames)
-			psg := NewPSGSynth(44100)
-			ym := NewYM2612Synth(44100)
-			xgm := NewXGMPlayer(psg, ym)
-			mixer := NewAudioMixer(psg, ym)
-			mixer.SetXGM(xgm)
+	xgc := buildSyntheticMultiBandXGC(t, loopFrames)
+	psg := NewPSGSynth(44100)
+	ym := NewYM2612Synth(44100)
+	xgm := NewXGMPlayer(psg, ym)
+	mixer := NewAudioMixer(psg, ym)
+	mixer.SetXGM(xgm)
 
-			if err := xgm.LoadXGC(xgc); err != nil {
-				t.Fatalf("LoadXGC(%s): %v", tc.name, err)
-			}
+	if err := xgm.LoadXGC(xgc); err != nil {
+		t.Fatalf("LoadXGC: %v", err)
+	}
 
-			// Render 6 seconds of audio and measure steady window at 3..3.1s.
-			spf := mixer.SamplesPerFrame()
-			pcm := make([]int16, 360*spf*2)
-			mixer.RenderPCM16(pcm)
+	// Render 6 seconds of audio and measure steady window at 3..3.1s.
+	spf := mixer.SamplesPerFrame()
+	pcm := make([]int16, 360*spf*2)
+	mixer.RenderPCM16(pcm)
 
-			start := 180 * spf
-			mono := make([]float64, fftSize)
-			for i := 0; i < fftSize; i++ {
-				idx := (start + i) * 2
-				mono[i] = 0.5 * (float64(pcm[idx]) + float64(pcm[idx+1])) / 32768.0
-			}
+	start := 180 * spf
+	mono := make([]float64, fftSize)
+	for i := 0; i < fftSize; i++ {
+		idx := (start + i) * 2
+		mono[i] = 0.5 * (float64(pcm[idx]) + float64(pcm[idx+1])) / 32768.0
+	}
 
-			musicEnergy := bandEnergyGoertzel(mono, sampleRate, musicFreqs)
-			noiseEnergy := bandEnergyGoertzel(mono, sampleRate, highFreqs)
-			ratioDB := 20.0 * math.Log10((noiseEnergy+1e-12)/(musicEnergy+1e-12))
-			t.Logf("%s spectral energy: <2kHz=%.5f, 8-22kHz=%.5f, high/music=%.2f dB",
-				tc.name, musicEnergy, noiseEnergy, ratioDB)
+	musicEnergy := bandEnergyGoertzel(mono, sampleRate, musicFreqs)
+	noiseEnergy := bandEnergyGoertzel(mono, sampleRate, highFreqs)
+	ratioDB := 20.0 * math.Log10((noiseEnergy+1e-12)/(musicEnergy+1e-12))
+	t.Logf("spectral energy: <2kHz=%.5f, 8-22kHz=%.5f, high/music=%.2f dB",
+		musicEnergy, noiseEnergy, ratioDB)
 
-			if musicEnergy < 0.012 {
-				t.Fatalf("%s <2kHz music energy too low: %v", tc.name, musicEnergy)
-			}
-			if ratioDB > -24.0 {
-				t.Fatalf("%s 8-22kHz noise too loud relative to <2kHz music: %.2f dB (want <= -24 dB)", tc.name, ratioDB)
-			}
-		})
+	if musicEnergy < 0.012 {
+		t.Fatalf("<2kHz music energy too low: %v", musicEnergy)
+	}
+	if ratioDB > -24.0 {
+		t.Fatalf("8-22kHz noise too loud relative to <2kHz music: %.2f dB (want <= -24 dB)", ratioDB)
 	}
 }

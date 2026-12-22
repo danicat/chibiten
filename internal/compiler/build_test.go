@@ -12,27 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package compiler
+package compiler_test
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
-	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/danicat/chibiten/internal/arch/m68k"
+	"github.com/danicat/chibiten/internal/compiler"
+	"github.com/danicat/chibiten/internal/mdtest"
 	"github.com/danicat/chibiten/internal/rom"
 )
 
@@ -119,8 +116,8 @@ func main() {
 	})
 
 	outPath := filepath.Join(t.TempDir(), "out", "sample.md")
-	res, err := BuildToFile(BuildConfig{
-		Target: TargetMegaDrive,
+	res, err := compiler.BuildToFile(compiler.BuildConfig{
+		Target: compiler.TargetMegaDrive,
 		Dir:    dir,
 		Title:  "SAMPLE TEST",
 	}, outPath, ".")
@@ -157,32 +154,12 @@ func main() {
 	if testing.Short() {
 		t.Skip("skipping BlastEm emulator verification in -short mode")
 	}
-	blastemPath, err := exec.LookPath("blastem")
-	if err != nil {
-		t.Fatalf("blastem is required on PATH: %v", err)
-	}
 	t.Logf("Code=%d Rodata=%d Data=%d BSS=%d Entry=0x%X", len(res.CompiledUnit.Code), len(res.CompiledUnit.Rodata), len(res.CompiledUnit.Data), res.CompiledUnit.BSSSize, res.CompiledUnit.EntryOffset)
-	cmd := exec.Command(blastemPath, "-b", "60", "-D", outPath)
-	stdin, err := cmd.StdinPipe()
+	sess, err := mdtest.StartBlastEm(t.Context(), outPath, 60)
 	if err != nil {
-		t.Fatalf("StdinPipe: %v", err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("StdoutPipe: %v", err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start blastem: %v", err)
-	}
-	rd := bufio.NewReader(stdout)
-	send := func(pkt string) (string, error) {
-		if _, err := io.WriteString(stdin, rspPacket(pkt)); err != nil {
-			return "", err
-		}
-		return readRSPPacket(rd, 5*time.Second)
-	}
+	defer func() { _ = sess.Close() }()
 
 	// Locate exact codeBase from the boot stub's JSR EntryAddr immediately before MOVE.W #$2700, SR; STOP #$2700.
 	haltSeq := []byte{0x46, 0xFC, 0x27, 0x00, 0x4E, 0x72, 0x27, 0x00}
@@ -216,8 +193,8 @@ func main() {
 		gameAddr = rom.MDWRAMDataStart + wramDataLen + gameSym.Offset
 	}
 
-	if rep, err := send(fmt.Sprintf("Z0,%x,2", drawPC)); err != nil || rep != "OK" {
-		t.Fatalf("Z0 reply = %q, err=%v", rep, err)
+	if err := sess.SetBreakpoint(drawPC); err != nil {
+		t.Fatalf("SetBreakpoint: %v", err)
 	}
 
 	// Step through 4 consecutive frames hitting (*SampleGame).Draw once per frame.
@@ -225,30 +202,23 @@ func main() {
 	var prevFrames uint16
 	var firstX, lastX int32
 	for i := 0; i < 4; i++ {
-		rep, err := send("c")
+		rep, err := sess.Continue()
 		if err != nil {
-			t.Fatalf("continue %d failed: %v (stderr: %s)", i, err, stderr.String())
+			t.Fatalf("continue %d failed: %v", i, err)
 		}
 		if !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
 			t.Fatalf("continue %d reply = %q", i, rep)
 		}
-		vblHex, err := send("mff0000,4")
+		vbl, err := sess.ReadU32(0xFF0000)
 		if err != nil {
 			t.Fatalf("read vblank_count %d: %v", i, err)
 		}
-		gameHex, err := send(fmt.Sprintf("m%x,8", gameAddr))
+		gameBytes, err := sess.ReadBytes(gameAddr, 8)
 		if err != nil {
 			t.Fatalf("read game state %d: %v", i, err)
 		}
-		var vbl uint32
-		var gx uint32
-		var gframes uint16
-		if _, err := fmt.Sscanf(vblHex, "%x", &vbl); err != nil {
-			t.Fatalf("parse vblank_count %q: %v", vblHex, err)
-		}
-		if _, err := fmt.Sscanf(gameHex, "%08x%04x", &gx, &gframes); err != nil {
-			t.Fatalf("parse game state %q: %v", gameHex, err)
-		}
+		gx := binary.BigEndian.Uint32(gameBytes[0:4])
+		gframes := binary.BigEndian.Uint16(gameBytes[4:6])
 		if i == 0 {
 			firstX = int32(gx)
 		} else {
@@ -263,13 +233,11 @@ func main() {
 		prevFrames = gframes
 		lastX = int32(gx)
 	}
-	regsHex, err := send("g")
+	regsHex, err := sess.Send("g")
 	if err != nil {
 		t.Fatalf("read regs: %v", err)
 	}
-	_, _ = io.WriteString(stdin, rspPacket("k"))
-	_ = stdin.Close()
-	_ = cmd.Wait()
+	_ = sess.Close()
 
 	if prevVbl < 4 {
 		t.Fatalf("expected vblank_count >= 4, got %d", prevVbl)
@@ -301,25 +269,12 @@ func main() {}
 `,
 	})
 
-	for _, tc := range []struct {
-		target   string
-		wantSub  string
-		wantStub bool
-	}{
-		{target: Target32X, wantSub: "Milestone 2", wantStub: true},
-		{target: "m32x", wantSub: "Milestone 2", wantStub: true},
-		{target: "saturn", wantSub: "unsupported target", wantStub: false},
-	} {
-		_, err := Build(BuildConfig{Target: tc.target, Dir: dir}, ".")
-		if err == nil {
-			t.Fatalf("expected error for target %q", tc.target)
-		}
-		if !strings.Contains(err.Error(), tc.wantSub) {
-			t.Fatalf("target %q error = %q, want substring %q", tc.target, err.Error(), tc.wantSub)
-		}
-		if tc.wantStub && !errors.Is(err, rom.ErrTargetNotImplemented) {
-			t.Fatalf("target %q error = %v, want errors.Is(ErrTargetNotImplemented)", tc.target, err)
-		}
+	_, err := compiler.Build(compiler.BuildConfig{Target: "saturn", Dir: dir}, ".")
+	if err == nil {
+		t.Fatal(`expected error for target "saturn"`)
+	}
+	if !strings.Contains(err.Error(), "unsupported target") {
+		t.Fatalf(`target "saturn" error = %q, want substring "unsupported target"`, err.Error())
 	}
 }
 
@@ -333,7 +288,7 @@ func main() {
 }
 `,
 	})
-	if _, err := Build(BuildConfig{Target: TargetMegaDrive, Dir: badDir}, "."); err == nil {
+	if _, err := compiler.Build(compiler.BuildConfig{Target: compiler.TargetMegaDrive, Dir: badDir}, "."); err == nil {
 		t.Fatal("expected Strict Hardware Go checker failure to abort Build")
 	} else if !strings.Contains(err.Error(), "CHB004") {
 		t.Fatalf("expected CHB004 diagnostic in error, got: %v", err)
@@ -344,7 +299,7 @@ func main() {
 func Add(a, b int16) int16 { return a + b }
 `,
 	})
-	if _, err := Build(BuildConfig{Target: TargetMegaDrive, Dir: libDir}, "."); err == nil {
+	if _, err := compiler.Build(compiler.BuildConfig{Target: compiler.TargetMegaDrive, Dir: libDir}, "."); err == nil {
 		t.Fatal("expected non-main package to fail Build")
 	}
 }
@@ -357,8 +312,8 @@ func main() {}
 `,
 	})
 
-	sramRes, err := Build(BuildConfig{
-		Target:     TargetMegaDrive,
+	sramRes, err := compiler.Build(compiler.BuildConfig{
+		Target:     compiler.TargetMegaDrive,
 		Dir:        dir,
 		Title:      "CHIBI LUNARIS",
 		EnableSRAM: true,
@@ -380,8 +335,8 @@ func main() {}
 		t.Fatal("SRAM ROM checksum mismatch")
 	}
 
-	noSRAMRes, err := Build(BuildConfig{
-		Target:     TargetMegaDrive,
+	noSRAMRes, err := compiler.Build(compiler.BuildConfig{
+		Target:     compiler.TargetMegaDrive,
 		Dir:        dir,
 		Title:      "NO SRAM",
 		EnableSRAM: false,
@@ -392,61 +347,6 @@ func main() {}
 	if string(noSRAMRes.ROM[0x1B0:0x1BC]) != "            " {
 		t.Fatalf("expected blank SRAM descriptor when EnableSRAM=false, got % X", noSRAMRes.ROM[0x1B0:0x1BC])
 	}
-}
-
-func readRSPPacket(r *bufio.Reader, timeout time.Duration) (string, error) {
-	type res struct {
-		pkt string
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
-		for {
-			b, err := r.ReadByte()
-			if err != nil {
-				ch <- res{"", err}
-				return
-			}
-			if b == '+' || b == '-' {
-				continue
-			}
-			if b == '$' {
-				body, err := r.ReadString('#')
-				if err != nil {
-					ch <- res{"", err}
-					return
-				}
-				var csum [2]byte
-				if _, err := io.ReadFull(r, csum[:]); err != nil {
-					ch <- res{"", err}
-					return
-				}
-				ch <- res{strings.TrimSuffix(body, "#"), nil}
-				return
-			}
-		}
-	}()
-	select {
-	case out := <-ch:
-		return out.pkt, out.err
-	case <-time.After(timeout):
-		return "", fmt.Errorf("timeout waiting for BlastEm RSP packet")
-	}
-}
-
-func rspPacket(payload string) string {
-	var sum byte
-	for i := 0; i < len(payload); i++ {
-		sum += payload[i]
-	}
-	return "$" + payload + "#" + string([]byte{hexChar(sum >> 4), hexChar(sum & 0xF)})
-}
-
-func hexChar(b byte) byte {
-	if b < 10 {
-		return '0' + b
-	}
-	return 'a' + (b - 10)
 }
 
 func TestBuildGoEmbedAlign256AndEndToEndExec(t *testing.T) {
@@ -526,8 +426,8 @@ func main() {
 		t.Fatalf("write main.go: %v", err)
 	}
 
-	res, err := Build(BuildConfig{
-		Target: TargetMegaDrive,
+	res, err := compiler.Build(compiler.BuildConfig{
+		Target: compiler.TargetMegaDrive,
 		Dir:    dir,
 		Title:  "EMBED ALIGN TEST",
 	}, ".")
@@ -541,10 +441,6 @@ func main() {
 	if testing.Short() {
 		t.Skip("skipping BlastEm emulator verification in -short mode")
 	}
-	blastemPath, err := exec.LookPath("blastem")
-	if err != nil {
-		t.Fatalf("blastem is required on PATH: %v", err)
-	}
 	romPath := filepath.Join(t.TempDir(), "embed_test.md")
 	if err := os.WriteFile(romPath, res.ROM, 0o644); err != nil {
 		t.Fatalf("write ROM: %v", err)
@@ -554,47 +450,34 @@ func main() {
 	if haltOff < 0 {
 		t.Fatal("missing halt loop in boot stub")
 	}
-	haltPC := 0x200 + haltOff
+	haltPC := uint32(0x200 + haltOff)
 
-	cmd := exec.Command(blastemPath, "-b", "10", "-D", romPath)
-	stdin, err := cmd.StdinPipe()
+	sess, err := mdtest.StartBlastEm(t.Context(), romPath, 10)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	defer func() { _ = sess.Close() }()
+
+	if err := sess.SetBreakpoint(haltPC); err != nil {
+		t.Fatalf("SetBreakpoint: %v", err)
+	}
+	rep, err := sess.Continue()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("continue: %v", err)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	rd := bufio.NewReader(stdout)
-	send := func(pkt string) string {
-		t.Helper()
-		if _, err := io.WriteString(stdin, rspPacket(pkt)); err != nil {
-			t.Fatal(err)
-		}
-		rep, err := readRSPPacket(rd, 5*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rep
-	}
-	if rep := send(fmt.Sprintf("Z0,%x,2", haltPC)); rep != "OK" {
-		t.Fatalf("Z0 reply = %q", rep)
-	}
-	if rep := send("c"); !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
+	if !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
 		t.Fatalf("continue reply = %q", rep)
 	}
-	memHex := send("mff0200,10")
-	_, _ = io.WriteString(stdin, rspPacket("k"))
-	_ = stdin.Close()
-	_ = cmd.Wait()
-
-	var v0, v1, v2, v3 uint32
-	if _, err := fmt.Sscanf(memHex, "%08x%08x%08x%08x", &v0, &v1, &v2, &v3); err != nil {
-		t.Fatalf("parse WRAM %q: %v", memHex, err)
+	mem, err := sess.ReadBytes(0xFF0200, 16)
+	if err != nil {
+		t.Fatalf("ReadBytes: %v", err)
 	}
+	_ = sess.Close()
+
+	v0 := binary.BigEndian.Uint32(mem[0:4])
+	v1 := binary.BigEndian.Uint32(mem[4:8])
+	v2 := binary.BigEndian.Uint32(mem[8:12])
+	v3 := binary.BigEndian.Uint32(mem[12:16])
 	if v0%256 != 0 {
 		t.Fatalf("embedded StringDataAddr 0x%08X is not 256-byte aligned", v0)
 	}
@@ -894,8 +777,8 @@ func main() {
 	writeAssetFile("assets/jump.wav", encodeCompilerTestWAV(t, 22050, 1100))
 
 	outPath := filepath.Join(t.TempDir(), "ebiten_subset.md")
-	res, err := BuildToFile(BuildConfig{
-		Target: TargetMegaDrive,
+	res, err := compiler.BuildToFile(compiler.BuildConfig{
+		Target: compiler.TargetMegaDrive,
 		Dir:    dir,
 		Title:  "EBITEN SUBSET",
 	}, outPath, ".")
@@ -918,37 +801,11 @@ func main() {
 	if testing.Short() {
 		t.Skip("skipping BlastEm emulator verification in -short mode")
 	}
-	blastemPath, err := exec.LookPath("blastem")
+	sess, err := mdtest.StartBlastEm(t.Context(), outPath, 60)
 	if err != nil {
-		t.Fatalf("blastem is required on PATH: %v", err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-
-	cmd := exec.Command(blastemPath, "-b", "60", "-D", outPath)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatalf("StdinPipe: %v", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("StdoutPipe: %v", err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start blastem: %v", err)
-	}
-	rd := bufio.NewReader(stdout)
-	send := func(pkt string) string {
-		t.Helper()
-		if _, err := io.WriteString(stdin, rspPacket(pkt)); err != nil {
-			t.Fatalf("write RSP %q: %v", pkt, err)
-		}
-		rep, err := readRSPPacket(rd, 5*time.Second)
-		if err != nil {
-			t.Fatalf("read RSP %q: %v (stderr: %s)", pkt, err, stderr.String())
-		}
-		return rep
-	}
+	defer func() { _ = sess.Close() }()
 
 	haltSeq := []byte{0x46, 0xFC, 0x27, 0x00, 0x4E, 0x72, 0x27, 0x00}
 	haltIdx := bytes.Index(res.ROM[0x200:], haltSeq)
@@ -978,8 +835,8 @@ func main() {
 		gameAddr = rom.MDWRAMDataStart + wramDataLen + gameSym.Offset
 	}
 
-	if rep := send(fmt.Sprintf("Z0,%x,2", drawPC)); rep != "OK" {
-		t.Fatalf("Z0 reply = %q", rep)
+	if err := sess.SetBreakpoint(drawPC); err != nil {
+		t.Fatalf("SetBreakpoint: %v", err)
 	}
 
 	var prevVbl uint32
@@ -987,21 +844,26 @@ func main() {
 	var gotScore, gotGemsLeft, gotShotsLen uint16
 	var gotSin int16
 	for i := 0; i < 4; i++ {
-		rep := send("c")
+		rep, err := sess.Continue()
+		if err != nil {
+			t.Fatalf("continue %d: %v", i, err)
+		}
 		if !strings.HasPrefix(rep, "S") && !strings.HasPrefix(rep, "T") {
 			t.Fatalf("continue %d reply = %q", i, rep)
 		}
-		vblHex := send("mff0000,4")
-		gameHex := send(fmt.Sprintf("m%x,a", gameAddr))
-		var vbl uint32
-		var frames, score, gemsLeft, shotsLen uint16
-		var sinRaw uint16
-		if _, err := fmt.Sscanf(vblHex, "%x", &vbl); err != nil {
-			t.Fatalf("parse vblank_count %q: %v", vblHex, err)
+		vbl, err := sess.ReadU32(0xFF0000)
+		if err != nil {
+			t.Fatalf("read vblank_count %d: %v", i, err)
 		}
-		if _, err := fmt.Sscanf(gameHex, "%04x%04x%04x%04x%04x", &frames, &score, &gemsLeft, &shotsLen, &sinRaw); err != nil {
-			t.Fatalf("parse game state %q: %v", gameHex, err)
+		gameBytes, err := sess.ReadBytes(gameAddr, 10)
+		if err != nil {
+			t.Fatalf("read game state %d: %v", i, err)
 		}
+		frames := binary.BigEndian.Uint16(gameBytes[0:2])
+		score := binary.BigEndian.Uint16(gameBytes[2:4])
+		gemsLeft := binary.BigEndian.Uint16(gameBytes[4:6])
+		shotsLen := binary.BigEndian.Uint16(gameBytes[6:8])
+		sinRaw := binary.BigEndian.Uint16(gameBytes[8:10])
 		if i > 0 {
 			if vbl <= prevVbl {
 				t.Fatalf("vblank_count did not increment: prev=%d cur=%d", prevVbl, vbl)
@@ -1017,9 +879,7 @@ func main() {
 		gotShotsLen = shotsLen
 		gotSin = int16(sinRaw)
 	}
-	_, _ = io.WriteString(stdin, rspPacket("k"))
-	_ = stdin.Close()
-	_ = cmd.Wait()
+	_ = sess.Close()
 
 	wantSin := int16(math.Sin(4.0*0.25) * 16.0)
 	if gotScore != 100 || gotGemsLeft != 1 || gotShotsLen != 1 || gotSin != wantSin {

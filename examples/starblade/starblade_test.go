@@ -15,16 +15,11 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/binary"
-	"encoding/hex"
-	"fmt"
-	"io"
+	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/danicat/chibiten"
 	"github.com/danicat/chibiten/input"
@@ -165,74 +160,17 @@ func TestStarbladeCheckAndBuildMegaDriveROM(t *testing.T) {
 		t.Fatal("missing starGame.bossActive field offset")
 	}
 
-	blastemPath, err := exec.LookPath("blastem")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	sess, err := mdtest.StartBlastEm(ctx, romPath, 1200)
 	if err != nil {
-		t.Fatalf("blastem not found: %v", err)
+		t.Fatalf("StartBlastEm: %v", err)
 	}
-	cmd := exec.Command(blastemPath, "-b", "1200", "-D", romPath)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_, _ = io.WriteString(stdin, "$k#6b")
-		_ = stdin.Close()
-		_ = cmd.Wait()
-	}()
-	rd := bufio.NewReader(stdout)
-	send := func(payload string) string {
-		var sum byte
-		for i := 0; i < len(payload); i++ {
-			sum += payload[i]
-		}
-		_, _ = io.WriteString(stdin, fmt.Sprintf("$%s#%02x", payload, sum))
-		for {
-			b, err := rd.ReadByte()
-			if err != nil {
-				t.Fatalf("RSP read: %v", err)
-			}
-			if b != '$' {
-				continue
-			}
-			var buf bytes.Buffer
-			for {
-				c, err := rd.ReadByte()
-				if err != nil {
-					t.Fatalf("RSP read body: %v", err)
-				}
-				if c == '#' {
-					_, _ = rd.ReadByte()
-					_, _ = rd.ReadByte()
-					return buf.String()
-				}
-				buf.WriteByte(c)
-			}
-		}
-	}
-	readU32 := func(addr uint32) uint32 {
-		rep := send(fmt.Sprintf("m%x,4", addr))
-		b, _ := hex.DecodeString(rep)
-		return binary.BigEndian.Uint32(b)
-	}
-	readU16 := func(addr uint32) uint16 {
-		rep := send(fmt.Sprintf("m%x,2", addr))
-		b, _ := hex.DecodeString(rep)
-		return binary.BigEndian.Uint16(b)
-	}
-	readU8 := func(addr uint32) uint8 {
-		rep := send(fmt.Sprintf("m%x,1", addr))
-		b, _ := hex.DecodeString(rep)
-		return b[0]
-	}
-	if rep := send(fmt.Sprintf("Z0,%x,2", codeBase+updateSym)); rep != "OK" {
-		t.Fatalf("breakpoint update failed: %s", rep)
+	defer func() { _ = sess.Close() }()
+
+	if err := sess.SetBreakpoint(codeBase + updateSym); err != nil {
+		t.Fatalf("SetBreakpoint(update): %v", err)
 	}
 
 	var prevVbl, playVbl uint32
@@ -245,7 +183,9 @@ func TestStarbladeCheckAndBuildMegaDriveROM(t *testing.T) {
 	sawBoss := false
 
 	for f := 0; f < 360; f++ {
-		send("c")
+		if _, err := sess.Continue(); err != nil {
+			t.Fatalf("continue frame %d: %v", f, err)
+		}
 		var pad uint16
 		// Alternate BtnB charge beams and rapid BtnA laser fire.
 		if (f >= 180 && f < 204) || (f >= 260 && f < 284) {
@@ -264,11 +204,18 @@ func TestStarbladeCheckAndBuildMegaDriveROM(t *testing.T) {
 		} else if f >= 100 && f < 130 {
 			pad |= uint16(input.BtnLeft)
 		}
-		send(fmt.Sprintf("M%x,2:%04x", padPrevAddr, prevPad))
-		send(fmt.Sprintf("M%x,2:%04x", padCurrAddr, pad))
+		if err := sess.WriteU16(padPrevAddr, prevPad); err != nil {
+			t.Fatalf("WriteU16 padPrev frame %d: %v", f, err)
+		}
+		if err := sess.WriteU16(padCurrAddr, pad); err != nil {
+			t.Fatalf("WriteU16 padCurr frame %d: %v", f, err)
+		}
 		prevPad = pad
 
-		vbl := readU32(0xFF0000)
+		vbl, err := sess.ReadU32(0xFF0000)
+		if err != nil {
+			t.Fatalf("ReadU32 VBlank frame %d: %v", f, err)
+		}
 		if f >= 20 {
 			dt := vbl - prevVbl
 			playVbl += dt
@@ -277,23 +224,43 @@ func TestStarbladeCheckAndBuildMegaDriveROM(t *testing.T) {
 				playSlow++
 				t.Logf("slow frame %d: deltaVbl=%d", f, dt)
 			}
-			sx := int32(readU32(gameAddr+shipXOff)) >> 16
+			rawShipX, err := sess.ReadU32(gameAddr + shipXOff)
+			if err != nil {
+				t.Fatalf("ReadU32 shipX frame %d: %v", f, err)
+			}
+			sx := int32(rawShipX) >> 16
 			if sx < minShipX {
 				minShipX = sx
 			}
 			if sx > maxShipX {
 				maxShipX = sx
 			}
-			if sc := readU32(gameAddr + scoreOff); sc > maxScore {
+			sc, err := sess.ReadU32(gameAddr + scoreOff)
+			if err != nil {
+				t.Fatalf("ReadU32 score frame %d: %v", f, err)
+			}
+			if sc > maxScore {
 				maxScore = sc
 			}
-			if wt := readU16(gameAddr + waveTimerOff); wt > maxWave {
+			wt, err := sess.ReadU16(gameAddr + waveTimerOff)
+			if err != nil {
+				t.Fatalf("ReadU16 waveTimer frame %d: %v", f, err)
+			}
+			if wt > maxWave {
 				maxWave = wt
 			}
-			if scrX := readU16(gameAddr + scrollXOff); scrX > maxScroll {
+			scrX, err := sess.ReadU16(gameAddr + scrollXOff)
+			if err != nil {
+				t.Fatalf("ReadU16 scrollX frame %d: %v", f, err)
+			}
+			if scrX > maxScroll {
 				maxScroll = scrX
 			}
-			if readU8(gameAddr+bossActiveOff) != 0 {
+			ba, err := sess.ReadU8(gameAddr + bossActiveOff)
+			if err != nil {
+				t.Fatalf("ReadU8 bossActive frame %d: %v", f, err)
+			}
+			if ba != 0 {
 				sawBoss = true
 			}
 		}
@@ -313,47 +280,5 @@ func TestStarbladeCheckAndBuildMegaDriveROM(t *testing.T) {
 	}
 	if maxScore == 0 || !sawBoss || maxScroll < 400 {
 		t.Fatalf("expected active gameplay progression: score=%d wave=%d scrollX=%d boss=%v", maxScore, maxWave, maxScroll, sawBoss)
-	}
-
-	// Optional screenshot & animated GIF capture when CHIBITEN_CAPTURE_DIR is set.
-	if capDir := os.Getenv("CHIBITEN_CAPTURE_DIR"); capDir != "" {
-		var g starbladeGame
-		host := chibiten.NewHeadlessHost(&g)
-		var gifFrames [][]byte
-		var shot []byte
-		for f := 0; f < 260; f++ {
-			var pad input.Button
-			if f >= 198 && f < 222 {
-				// Charge plasma beam on BtnB while approaching the mini-boss.
-				pad |= input.BtnB
-			} else {
-				pad |= input.BtnA
-			}
-			if f%60 < 22 {
-				pad |= input.BtnUp
-			} else if f%60 < 44 {
-				pad |= input.BtnDown
-			}
-			if f > 30 && f < 65 {
-				pad |= input.BtnRight
-			} else if f > 95 && f < 125 {
-				pad |= input.BtnLeft
-			}
-			if err := host.Step(pad, 0); err != nil {
-				t.Fatalf("capture frame %d: %v", f, err)
-			}
-			if f == 230 {
-				shot = append([]byte(nil), host.VDP.FrameRGBA[:]...)
-			}
-			if f >= 16 && f%3 == 0 {
-				gifFrames = append(gifFrames, append([]byte(nil), host.VDP.FrameRGBA[:]...))
-			}
-		}
-		if err := mdtest.WriteScaledPNG(filepath.Join(capDir, "starblade_screenshot.png"), shot, 320, 224, 2); err != nil {
-			t.Fatalf("WriteScaledPNG: %v", err)
-		}
-		if err := mdtest.WriteScaledGIF(filepath.Join(capDir, "starblade_gameplay.gif"), gifFrames, 320, 224, 2, 3); err != nil {
-			t.Fatalf("WriteScaledGIF: %v", err)
-		}
 	}
 }

@@ -17,12 +17,8 @@
 package physics
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/danicat/chibiten/internal/checker"
-	"github.com/danicat/chibiten/internal/compiler"
 	"github.com/danicat/chibiten/tilemap"
 )
 
@@ -332,73 +328,6 @@ func TestResolveChunkMapBodyGentleSlopesCeilingAndSolidHazard(t *testing.T) {
 	fl = ResolveChunkMapBody(&b, &cm, SubShift9, true)
 	if !b.Grounded || (fl&ContactFloor) == 0 || (fl&ContactHazard) == 0 {
 		t.Fatalf("solid hazard floor failed: body=%+v flags=0x%X", b, fl)
-	}
-}
-
-func TestStrictHardwareGoCheckAndBuildTileAttr(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Dir(wd)
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: root}, "./physics"); err != nil {
-		t.Fatalf("chibiten check ./physics failed:\n%v", err)
-	}
-
-	modDir := t.TempDir()
-	goMod := "module tileattrcheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
-	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mainSrc := `package main
-
-import (
-	"github.com/danicat/chibiten"
-	"github.com/danicat/chibiten/physics"
-	"github.com/danicat/chibiten/tilemap"
-)
-
-type game struct {
-	b     physics.Body
-	cm    tilemap.ChunkMap
-	flags physics.ContactFlags
-}
-
-var g game
-var rawMap [tilemap.ChunkGridBytes + tilemap.ChunkStride]byte
-
-func lookupAttr(tx, ty int) uint8 {
-	return g.cm.AttrAt(tx, ty)
-}
-
-func (g *game) Step(scr *chibiten.Screen) error {
-	g.b.ApplyGravity(0x20, 0x5FF)
-	g.flags = physics.ResolveChunkBody(&g.b, lookupAttr, physics.SubShift9, true)
-	g.flags |= physics.ResolveChunkMapBody(&g.b, &g.cm, physics.SubShift9, true)
-	return nil
-}
-
-func (g *game) Layout(w, h int) (int, int) { return 320, 224 }
-
-func main() {
-	rawMap[0] = 1
-	g.cm.Init(rawMap[:])
-	g.b.HitBox = physics.Box{Left: 4, Right: 4, Top: 6, Bottom: 6}
-	_ = chibiten.RunFrame(&g)
-}
-`
-	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checker.LoadAndCheck(checker.Config{Dir: modDir}, "."); err != nil {
-		t.Fatalf("Strict Hardware Go checker failed:\n%v", err)
-	}
-	if _, err := compiler.Build(compiler.BuildConfig{
-		Target: compiler.TargetMegaDrive,
-		Dir:    modDir,
-		Title:  "TILEATTR TEST",
-	}, "."); err != nil {
-		t.Fatalf("compiler.Build Mega Drive failed:\n%v", err)
 	}
 }
 

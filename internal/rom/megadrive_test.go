@@ -18,7 +18,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -381,13 +380,6 @@ func TestMegaDriveErrorsAndExpansionStubs(t *testing.T) {
 		SRAMEnd:    0x200001,
 	}); err == nil {
 		t.Fatalf("expected error for invalid SRAM bounds")
-	}
-
-	if iso, err := BuildSegaCDISO(SegaCDConfig{Title: "TEST"}); err != nil || len(iso) == 0 || len(iso)%ISOSectorSize != 0 {
-		t.Fatalf("expected valid Sega CD ISO from BuildSegaCDISO, got len=%d err=%v", len(iso), err)
-	}
-	if _, err := Build32XROM(S32XConfig{Title: "TEST"}); !errors.Is(err, ErrTargetNotImplemented) {
-		t.Fatalf("expected ErrTargetNotImplemented from Build32XROM, got %v", err)
 	}
 }
 

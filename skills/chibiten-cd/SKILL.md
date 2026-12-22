@@ -12,7 +12,7 @@ metadata:
   category: game-dev
   tags: "chibiten, segacd, megacd, megadrive, genesis, go, retro, 68000, rf5c164, asic"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.2.1"
+  version: "0.2.2"
 ---
 
 # Chibiten: Programming Sega CD (Mega-CD) in Strict Hardware Go

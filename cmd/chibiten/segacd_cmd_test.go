@@ -110,49 +110,6 @@ func main() {
 	if !strings.Contains(string(cueBytes), `FILE "track02.bin" BINARY`) {
 		t.Fatalf("CUE missing audio track:\n%s", string(cueBytes))
 	}
-
-	// 3. chibiten doctor reports Sega CD readiness.
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"doctor"}, &out, &errBuf); code != 0 {
-		t.Fatalf("doctor failed (%d): %s", code, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "Sega CD") {
-		t.Fatalf("doctor output missing Sega CD line:\n%s", out.String())
-	}
-}
-
-func TestDefaultOutputPathForTarget(t *testing.T) {
-	if got := defaultOutputPathForTarget("./examples/demo", compiler.TargetMegaDrive); got != "demo.md" {
-		t.Fatalf("megadrive output = %q, want demo.md", got)
-	}
-	if got := defaultOutputPathForTarget("./examples/demo", compiler.TargetSegaCD); got != "demo.iso" {
-		t.Fatalf("segacd output = %q, want demo.iso", got)
-	}
-	if got := defaultOutputPathForTarget("./examples/demo", compiler.TargetZ80); got != "demo.z80" {
-		t.Fatalf("z80 output = %q, want demo.z80", got)
-	}
-}
-
-func TestBiosSubcommand(t *testing.T) {
-	outPath := filepath.Join(t.TempDir(), "chibiten_cd_bios.bin")
-	var out, errBuf bytes.Buffer
-	if code := run([]string{"bios", "-o", outPath}, &out, &errBuf); code != 0 {
-		t.Fatalf("chibiten bios failed (%d): %s", code, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "131072 bytes") {
-		t.Fatalf("unexpected bios stdout: %s", out.String())
-	}
-	biosBytes, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatalf("read generated BIOS: %v", err)
-	}
-	if len(biosBytes) != rom.SegaCDBIOSExpectedSize {
-		t.Fatalf("BIOS len = %d, want %d", len(biosBytes), rom.SegaCDBIOSExpectedSize)
-	}
-	if got := string(biosBytes[0x100:0x110]); got != "SEGA MEGA DRIVE " {
-		t.Fatalf("BIOS console header = %q, want %q", got, "SEGA MEGA DRIVE ")
-	}
 }
 
 func TestCLISegaCDManifestAndWRAMLayout(t *testing.T) {

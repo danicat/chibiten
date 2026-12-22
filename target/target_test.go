@@ -53,19 +53,3 @@ func TestDesktopTargetSwitching(t *testing.T) {
 		t.Fatalf("expected error for unknown target name")
 	}
 }
-
-func TestUnrestrictedDefaultsOffAndToggles(t *testing.T) {
-	defer SetUnrestricted(false)
-
-	if Unrestricted {
-		t.Fatalf("expected Unrestricted to default to false")
-	}
-	SetUnrestricted(true)
-	if !Unrestricted {
-		t.Fatalf("expected Unrestricted to be true after SetUnrestricted(true)")
-	}
-	SetUnrestricted(false)
-	if Unrestricted {
-		t.Fatalf("expected Unrestricted to be false after SetUnrestricted(false)")
-	}
-}

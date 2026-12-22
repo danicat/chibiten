@@ -60,7 +60,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	if !tenshiGame.hudBossMode {
 		t.Fatal("expected Boss HP bar HUD mode active for King Grumblepuff")
 	}
-	s.qaShot("04_stage1_boss_grumblepuff.png")
 
 	// Hit 1: Pure Cat Claw Scratch (1 dmg -> 5 HP).
 	tenshiGame.boss.invuln = 0
@@ -112,7 +111,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	}
 	s.placePlayer(268, stage2Desc.spawnY, true)
 	s.run(0, 12)
-	s.qaShot("05_stage2_windmills.png")
 
 	updraft := tenshiGame.gizmos[findGizmoIdx(t, gizmoWindUpdraft)]
 	tenshiGame.setForm(formCatGirl)
@@ -205,7 +203,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 		t.Fatalf("expected Stage 3 Moving Ferry to carry Paprika, onPlat=%v x=%d->%d",
 			tenshiGame.onMovingPlat, startFerryPX, endFerryPX)
 	}
-	s.qaShot("06_stage3_harbor.png")
 
 	s.placePlayer(int16(stage3Desc.arenaLockCol<<3)+16, bossFloorY(&stage3Desc)-8, true)
 	s.step(0)
@@ -226,7 +223,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	if !tenshiGame.hudBossMode {
 		t.Fatal("expected Boss HP bar HUD mode active for Captain Ticktock")
 	}
-	s.qaShot("07_stage3_boss_ticktock.png")
 
 	// Frontal shield blocks paper ball and frontal claw scratch.
 	tenshiGame.boss.shieldUp = true
@@ -270,7 +266,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	if !tenshiGame.onMovingPlat || int16(paprikaBody.X>>physics.SubShift9) == startPrismX {
 		t.Fatalf("expected Stage 4 Prism Moving Platform to carry Paprika, onPlat=%v", tenshiGame.onMovingPlat)
 	}
-	s.qaShot("08_stage4_caverns.png")
 
 	s.placePlayer(int16(stage4Desc.arenaLockCol<<3)+16, bossFloorY(&stage4Desc)-8, true)
 	s.step(0)
@@ -295,7 +290,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 		t.Fatalf("expected Stage 5 full trio reunion, got shoyu=%d sophie=%d", tenshiGame.shoyu.x, tenshiGame.sophie.x)
 	}
 	s.run(input.BtnRight, 22)
-	s.qaShot("09_stage5_clocktower.png")
 
 	s.placePlayer(int16(stage5Desc.arenaLockCol<<3)+16, bossFloorY(&stage5Desc)-8, true)
 	s.step(0)
@@ -316,7 +310,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	if !tenshiGame.hudBossMode {
 		t.Fatal("expected Boss HP bar HUD mode active for Count Nemu")
 	}
-	s.qaShot("10_stage5_boss_nemu.png")
 
 	// Phase 1 -> Phase 2.
 	tenshiGame.boss.invuln = 0
@@ -403,7 +396,6 @@ func TestChibiTenshiAllStagesBossesAndEnding(t *testing.T) {
 	if n := s.nonBlack(); n < 20000 {
 		t.Fatalf("ending picnic screen looks blank: %d lit pixels", n)
 	}
-	s.qaShot("14_ending_picnic.png")
 
 	// Skip ending -> modeCredits -> verify scrolling + 100% Secret Card.
 	s.press(input.BtnStart)
