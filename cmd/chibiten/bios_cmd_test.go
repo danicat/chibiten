@@ -113,3 +113,62 @@ func TestBIOSBuildFlagValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestRunBIOSOmitsBuildAndCreatesNestedDir(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "nested", "dir", "bios.bin")
+
+	var out, errBuf bytes.Buffer
+	if code := runBIOS([]string{"-minimal", "-o", outPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("runBIOS without build subcommand failed (%d): %s", code, errBuf.String())
+	}
+
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read nested BIOS %s: %v", outPath, err)
+	}
+	if len(data) != rom.SegaCDBIOSExpectedSize {
+		t.Fatalf("BIOS size = %d, want %d", len(data), rom.SegaCDBIOSExpectedSize)
+	}
+	if got := string(data[0x100:0x110]); got != "SEGA MEGA DRIVE " {
+		t.Fatalf("BIOS console header = %q, want %q", got, "SEGA MEGA DRIVE ")
+	}
+
+	wantMinimal, err := rom.BuildCleanRoomSegaCDBIOS()
+	if err != nil {
+		t.Fatalf("BuildCleanRoomSegaCDBIOS: %v", err)
+	}
+	if !bytes.Equal(data, wantMinimal) {
+		t.Fatal("BIOS output does not match minimal headless bootloader (check that -minimal flag was preserved)")
+	}
+}
+
+func TestRunBIOSValidation(t *testing.T) {
+	tmp := t.TempDir()
+
+	invalidCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "empty_output_path", args: []string{"-minimal", "-o", ""}},
+		{name: "whitespace_output_path", args: []string{"-minimal", "-o", "   "}},
+		{name: "unexpected_positional_args", args: []string{"extra"}},
+		{name: "minimal_and_directcolor", args: []string{"-minimal", "-directcolor", "-o", filepath.Join(tmp, "conflict.bin")}},
+		{name: "unknown_flag", args: []string{"-bogus"}},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errBuf bytes.Buffer
+			if code := runBIOS(tc.args, &out, &errBuf); code == 0 {
+				t.Fatalf("runBIOS(%v) = 0, want non-zero exit (stdout=%q)", tc.args, out.String())
+			}
+		})
+	}
+
+	t.Run("help_flag", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := runBIOS([]string{"-h"}, &out, &errBuf); code != 0 {
+			t.Fatalf("runBIOS([-h]) = %d, want 0 (stderr=%q)", code, errBuf.String())
+		}
+	})
+}

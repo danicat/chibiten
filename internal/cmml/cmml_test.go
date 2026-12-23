@@ -16,6 +16,7 @@ package cmml
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -423,4 +424,284 @@ arrange { section s (1 bar) { fm1 lead: p } }
 	if _, err := CompileFiles([]string{f1, fBad}); err == nil || !strings.Contains(err.Error(), "conflicting definition") {
 		t.Fatalf("expected conflicting definition error, got: %v", err)
 	}
+}
+
+func TestValidateSongDeclBoundaries(t *testing.T) {
+	buildSrc := func(tempo, num, den int) string {
+		return fmt.Sprintf(`
+song "bounds" { tempo = %d, time = %d/%d }
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange {
+  section s (1 bar) {
+    fm1 lead: p
+  }
+}
+`, tempo, num, den)
+	}
+
+	cases := []struct {
+		name    string
+		tempo   int
+		num     int
+		den     int
+		wantErr bool
+	}{
+		{name: "min_bpm_exact", tempo: csb.MinBPM, num: 4, den: 4, wantErr: false},
+		{name: "below_min_bpm", tempo: csb.MinBPM - 1, num: 4, den: 4, wantErr: true},
+		{name: "max_bpm_exact", tempo: csb.MaxBPM, num: 4, den: 4, wantErr: false},
+		{name: "above_max_bpm", tempo: csb.MaxBPM + 1, num: 4, den: 4, wantErr: true},
+		{name: "zero_time_numerator", tempo: 120, num: 0, den: 4, wantErr: true},
+		{name: "zero_time_denominator", tempo: 120, num: 4, den: 0, wantErr: true},
+		{name: "negative_time_numerator", tempo: 120, num: -1, den: 4, wantErr: true},
+		{name: "negative_time_denominator", tempo: 120, num: 4, den: -1, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := CompileString(tc.name+".cmml", buildSrc(tc.tempo, tc.num, tc.den))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for tempo=%d time=%d/%d, got nil", tc.tempo, tc.num, tc.den)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for tempo=%d time=%d/%d: %v", tc.tempo, tc.num, tc.den, err)
+			}
+			if len(res.Bank.Songs) != 1 || int(res.Bank.Songs[0].BPM) != tc.tempo {
+				t.Fatalf("compiled BPM = %d, want %d", res.Bank.Songs[0].BPM, tc.tempo)
+			}
+		})
+	}
+}
+
+func TestDuplicateDeclarationsRejected(t *testing.T) {
+	dir := t.TempDir()
+	wavPath := filepath.Join(dir, "kick.wav")
+	if err := writeTestWAV16Mono(wavPath, 22050, 256); err != nil {
+		t.Fatalf("write test WAV: %v", err)
+	}
+
+	companion, err := ParseString("other.cmml", `
+song "other" { tempo = 120, time = 4/4 }
+inst fm bass { preset = ym2612_slap_bass }
+pattern p = C3:4 D3:4 E3:4 F3:4 |
+arrange { section s (1 bar) { fm1 bass: p } }
+`)
+	if err != nil {
+		t.Fatalf("ParseString companion failed: %v", err)
+	}
+
+	singleAndMultiCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "duplicate_macro",
+			src: `
+song "dup_macro" { tempo = 120, time = 4/4 }
+macro sweep { target = op1.tl, steps = [24, 18], rate = 2t }
+macro sweep { target = op1.tl, steps = [24, 18], rate = 2t }
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange { section s (1 bar) { fm1 lead: p } }
+`,
+		},
+		{
+			name: "duplicate_fm_inst",
+			src: `
+song "dup_fm" { tempo = 120, time = 4/4 }
+inst fm lead { preset = ym2612_saw_lead }
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange { section s (1 bar) { fm1 lead: p } }
+`,
+		},
+		{
+			name: "duplicate_psg_inst",
+			src: `
+song "dup_psg" { tempo = 120, time = 4/4 }
+inst psg arp { env = [15, 8, 0] }
+inst psg arp { env = [15, 8, 0] }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange { section s (1 bar) { psg1 arp: p } }
+`,
+		},
+		{
+			name: "duplicate_sample",
+			src: `
+song "dup_sample" { tempo = 120, time = 4/4 }
+sample kick "kick.wav" { rate = 11025, codec = dpcm4 }
+sample kick "kick.wav" { rate = 11025, codec = dpcm4 }
+drums beat l16 {
+  kick: | x . . . x . . . x . . . x . . . |
+}
+arrange { section s (1 bar) { fm6 beat: beat } }
+`,
+		},
+	}
+
+	for _, tc := range singleAndMultiCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := ParseString(tc.name+".cmml", tc.src)
+			if err != nil {
+				t.Fatalf("ParseString(%s) failed: %v", tc.name, err)
+			}
+			if _, err := Compile(f, dir); err == nil {
+				t.Fatalf("single-file Compile(%s) unexpectedly succeeded", tc.name)
+			}
+			if _, err := CompileMulti([]*File{f, companion}, []string{dir, dir}); err == nil {
+				t.Fatalf("multi-file CompileMulti(%s) unexpectedly succeeded", tc.name)
+			}
+		})
+	}
+
+	t.Run("duplicate_song_name_across_arranges", func(t *testing.T) {
+		src := `
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+song "theme" { tempo = 120, time = 4/4 }
+arrange { section a (1 bar) { fm1 lead: p } }
+song "theme" { tempo = 140, time = 4/4 }
+arrange { section b (1 bar) { fm1 lead: p } }
+`
+		if _, err := CompileString("dup_song.cmml", src); err == nil {
+			t.Fatal("expected duplicate song name across arrange blocks to fail")
+		}
+	})
+}
+
+func TestMultiFileAndMultiArrangePaths(t *testing.T) {
+	t.Run("empty_inputs_return_error", func(t *testing.T) {
+		if _, err := CompileFiles(nil); err == nil {
+			t.Fatal("CompileFiles(nil) expected error, got nil")
+		}
+		if _, err := CompileFiles([]string{}); err == nil {
+			t.Fatal("CompileFiles([]) expected error, got nil")
+		}
+		if _, err := CompileMulti(nil, nil); err == nil {
+			t.Fatal("CompileMulti(nil, nil) expected error, got nil")
+		}
+		if _, err := CompileMulti([]*File{}, nil); err == nil {
+			t.Fatal("CompileMulti([], nil) expected error, got nil")
+		}
+	})
+
+	t.Run("compile_multi_pads_shorter_baseDirs", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := writeTestWAV16Mono(filepath.Join(dir, "kick.wav"), 22050, 256); err != nil {
+			t.Fatalf("write test WAV: %v", err)
+		}
+
+		f1NoSample, err := ParseString("s1.cmml", `
+song "stage1" { tempo = 120, time = 4/4 }
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange { section a (1 bar) { fm1 lead: p } }
+`)
+		if err != nil {
+			t.Fatalf("ParseString s1 failed: %v", err)
+		}
+		f1WithSample, err := ParseString("s1_pcm.cmml", `
+song "stage1_pcm" { tempo = 120, time = 4/4 }
+sample kick "kick.wav" { rate = 11025, codec = dpcm4 }
+drums beat l16 {
+  kick: | x . . . x . . . x . . . x . . . |
+}
+arrange { section a (1 bar) { fm6 beat: beat } }
+`)
+		if err != nil {
+			t.Fatalf("ParseString s1_pcm failed: %v", err)
+		}
+		f2, err := ParseString("s2.cmml", `
+song "stage2" { tempo = 120, time = 4/4 }
+inst fm bass { preset = ym2612_slap_bass }
+pattern p = C3:4 D3:4 E3:4 F3:4 |
+arrange { section b (1 bar) { fm1 bass: p } }
+`)
+		if err != nil {
+			t.Fatalf("ParseString s2 failed: %v", err)
+		}
+
+		resNil, err := CompileMulti([]*File{f1NoSample, f2}, nil)
+		if err != nil {
+			t.Fatalf("CompileMulti with nil baseDirs failed: %v", err)
+		}
+		if len(resNil.Bank.Songs) != 2 || resNil.SongNames[0] != "stage1" || resNil.SongNames[1] != "stage2" {
+			t.Fatalf("unexpected songs from nil baseDirs: %v", resNil.SongNames)
+		}
+
+		resPartial, err := CompileMulti([]*File{f1WithSample, f2}, []string{dir})
+		if err != nil {
+			t.Fatalf("CompileMulti with 1 baseDir for 2 files failed: %v", err)
+		}
+		if len(resPartial.Bank.Songs) != 2 || len(resPartial.Bank.Samples) != 1 {
+			t.Fatalf("expected 2 songs and 1 sample, got %d songs and %d samples",
+				len(resPartial.Bank.Songs), len(resPartial.Bank.Samples))
+		}
+	})
+
+	t.Run("one_song_header_two_arranges_suffixes_and_sums_duration", func(t *testing.T) {
+		const tempo = 120
+		src := fmt.Sprintf(`
+song "overworld" { tempo = %d, time = 4/4 }
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange {
+  section intro (1 bar) {
+    fm1 lead: p
+  }
+}
+arrange {
+  section loop (2 bars) {
+    fm1 lead: p*2
+  }
+}
+`, tempo)
+		res, err := CompileString("two_arranges.cmml", src)
+		if err != nil {
+			t.Fatalf("CompileString failed: %v", err)
+		}
+		if len(res.Bank.Songs) != 2 {
+			t.Fatalf("len(Bank.Songs) = %d, want 2", len(res.Bank.Songs))
+		}
+		if len(res.SongNames) != 2 || res.SongNames[0] != "overworld" || res.SongNames[1] != "overworld_2" {
+			t.Fatalf("SongNames = %v, want [overworld overworld_2]", res.SongNames)
+		}
+		if res.Bank.Songs[0].Name != "overworld" || res.Bank.Songs[1].Name != "overworld_2" {
+			t.Fatalf("Bank song names = [%q, %q], want [overworld overworld_2]",
+				res.Bank.Songs[0].Name, res.Bank.Songs[1].Name)
+		}
+		if res.TotalBars != 3 {
+			t.Fatalf("TotalBars = %d, want 3", res.TotalBars)
+		}
+		wantDur := float64(res.TotalBars) * 4.0 * 60.0 / float64(tempo)
+		if res.DurationSec <= 0 || math.Abs(res.DurationSec-wantDur) > 1e-6 {
+			t.Fatalf("DurationSec = %v, want %v", res.DurationSec, wantDur)
+		}
+	})
+
+	t.Run("no_song_header_uses_default_name_without_suffix", func(t *testing.T) {
+		src := `
+inst fm lead { preset = ym2612_saw_lead }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange {
+  section s (1 bar) {
+    fm1 lead: p
+  }
+}
+`
+		res, err := CompileString("default_song.cmml", src)
+		if err != nil {
+			t.Fatalf("CompileString failed: %v", err)
+		}
+		if len(res.SongNames) != 1 || res.SongNames[0] != "untitled" {
+			t.Fatalf("SongNames = %v, want [untitled]", res.SongNames)
+		}
+		wantDur := 1.0 * 4.0 * 60.0 / 120.0
+		if math.Abs(res.DurationSec-wantDur) > 1e-6 {
+			t.Fatalf("DurationSec = %v, want %v", res.DurationSec, wantDur)
+		}
+	})
 }

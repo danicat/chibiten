@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -1065,6 +1066,244 @@ func TestYM2612FMAndPSGAudioBaking(t *testing.T) {
 			Audio:   []AudioSpec{{Name: tc.name, Path: tc.name + ".json"}},
 		}, dir, Options{}); err == nil {
 			t.Fatalf("expected fail-fast error for %s", tc.name)
+		}
+	}
+}
+
+func TestJSONPatchTableUnmarshalAndLookup(t *testing.T) {
+	const fourOps = `[
+		{"dt": 0, "mul": 1, "tl": 20, "rs": 0, "ar": 31, "am": 0, "d1r": 4, "d2r": 1, "d1l": 2, "rr": 7, "ssg": 0},
+		{"dt": 0, "mul": 1, "tl": 10, "rs": 0, "ar": 31, "am": 0, "d1r": 4, "d2r": 1, "d1l": 2, "rr": 7, "ssg": 0},
+		{"dt": 0, "mul": 1, "tl": 20, "rs": 0, "ar": 31, "am": 0, "d1r": 4, "d2r": 1, "d1l": 2, "rr": 7, "ssg": 0},
+		{"dt": 0, "mul": 1, "tl": 10, "rs": 0, "ar": 31, "am": 0, "d1r": 4, "d2r": 1, "d1l": 2, "rr": 7, "ssg": 0}
+	]`
+
+	t.Run("empty_and_null", func(t *testing.T) {
+		var empty jsonPatchTable
+		if err := empty.UnmarshalJSON([]byte("   ")); err != nil {
+			t.Fatalf("UnmarshalJSON empty: %v", err)
+		}
+		if len(empty.byIndex) != 0 || empty.byName != nil {
+			t.Fatalf("empty patch table mutated state: byIndex=%d byName=%v", len(empty.byIndex), empty.byName)
+		}
+
+		var nullTbl jsonPatchTable
+		if err := nullTbl.UnmarshalJSON([]byte("null")); err != nil {
+			t.Fatalf("UnmarshalJSON null: %v", err)
+		}
+		if len(nullTbl.byIndex) != 0 || nullTbl.byName != nil {
+			t.Fatalf("null patch table mutated state: byIndex=%d byName=%v", len(nullTbl.byIndex), nullTbl.byName)
+		}
+
+		raw := []byte(`{"patches": null, "events": [{"frame": 0, "type": "fm_note_off", "ch": 0}]}`)
+		stream, _, _, _, err := compileJSONAudio(raw, "null_patches.json", nil)
+		if err != nil {
+			t.Fatalf("compileJSONAudio with null patches: %v", err)
+		}
+		want := []byte{FMOpNoteOff, 0, PSGOpEnd}
+		if !bytes.Equal(stream, want) {
+			t.Fatalf("stream = % X, want % X", stream, want)
+		}
+	})
+
+	t.Run("array_form_resolves_name_and_id", func(t *testing.T) {
+		raw := []byte(`{
+			"patches": [
+				{"name": "pad", "alg": 2, "fb": 1, "ops": ` + fourOps + `},
+				{"name": "lead", "id": "lead_id", "alg": 5, "fb": 3, "ops": ` + fourOps + `},
+				{"id": "bass_id", "alg": 1, "fb": 2, "ops": ` + fourOps + `}
+			],
+			"events": [
+				{"frame": 0, "type": "fm_patch_load", "ch": 0, "patch": "lead_id"},
+				{"frame": 0, "type": "fm_patch_load", "ch": 1, "patch": "bass_id"}
+			]
+		}`)
+
+		var seq jsonAudioSeq
+		if err := json.Unmarshal(raw, &seq); err != nil {
+			t.Fatalf("json.Unmarshal array patches: %v", err)
+		}
+		if len(seq.Patches.byIndex) != 3 {
+			t.Fatalf("byIndex len = %d, want 3", len(seq.Patches.byIndex))
+		}
+		for key, wantIdx := range map[string]int{
+			"pad":     0,
+			"lead":    1,
+			"lead_id": 1,
+			"bass_id": 2,
+		} {
+			got, ok := seq.Patches.byName[key]
+			if !ok || got != wantIdx {
+				t.Fatalf("byName[%q] = (%d, %v), want (%d, true)", key, got, ok, wantIdx)
+			}
+		}
+		if _, ok := seq.Patches.byName[""]; ok {
+			t.Fatalf("empty key unexpectedly registered in byName: %v", seq.Patches.byName)
+		}
+
+		stream, _, _, _, err := compileJSONAudio(raw, "array_id.json", nil)
+		if err != nil {
+			t.Fatalf("compileJSONAudio array id lookup: %v", err)
+		}
+		// Each FMOpPatchLoad is 32 bytes: [FMOpPatchLoad, ch, fbAlg, pan, 28 op bytes].
+		if len(stream) < 64 {
+			t.Fatalf("stream len = %d, want >= 64", len(stream))
+		}
+		if stream[0] != FMOpPatchLoad || stream[1] != 0 || stream[2] != ((3<<3)|5) {
+			t.Fatalf("ch0 patch load header = % X, want % X", stream[:3], []byte{FMOpPatchLoad, 0, (3 << 3) | 5})
+		}
+		if stream[32] != FMOpPatchLoad || stream[33] != 1 || stream[34] != ((2<<3)|1) {
+			t.Fatalf("ch1 patch load header = % X, want % X", stream[32:35], []byte{FMOpPatchLoad, 1, (2 << 3) | 1})
+		}
+	})
+
+	t.Run("map_form_defaults_name_and_resolves_key_and_id", func(t *testing.T) {
+		raw := []byte(`{
+			"patches": {
+				"alpha": {"id": "p_alpha", "alg": 3, "fb": 2, "ops": ` + fourOps + `},
+				"beta":  {"name": "Custom Beta", "alg": 6, "fb": 4, "ops": ` + fourOps + `},
+				"gamma": {"id": "p_gamma", "alg": 7, "fb": 5, "ops": ` + fourOps + `}
+			},
+			"events": [
+				{"frame": 0, "type": "fm_patch_load", "ch": 0, "patch": "alpha"},
+				{"frame": 0, "type": "fm_patch_load", "ch": 1, "patch": "p_alpha"},
+				{"frame": 0, "type": "fm_patch_load", "ch": 2, "patch": "p_gamma"}
+			]
+		}`)
+
+		var seq jsonAudioSeq
+		if err := json.Unmarshal(raw, &seq); err != nil {
+			t.Fatalf("json.Unmarshal map patches: %v", err)
+		}
+		if len(seq.Patches.byIndex) != 3 {
+			t.Fatalf("byIndex len = %d, want 3", len(seq.Patches.byIndex))
+		}
+		if seq.Patches.byIndex[0].Name != "alpha" {
+			t.Fatalf("byIndex[0].Name = %q, want %q", seq.Patches.byIndex[0].Name, "alpha")
+		}
+		if seq.Patches.byIndex[1].Name != "Custom Beta" {
+			t.Fatalf("byIndex[1].Name = %q, want %q", seq.Patches.byIndex[1].Name, "Custom Beta")
+		}
+		if seq.Patches.byIndex[2].Name != "gamma" {
+			t.Fatalf("byIndex[2].Name = %q, want %q", seq.Patches.byIndex[2].Name, "gamma")
+		}
+		for key, wantIdx := range map[string]int{
+			"alpha":   0,
+			"p_alpha": 0,
+			"beta":    1,
+			"gamma":   2,
+			"p_gamma": 2,
+		} {
+			got, ok := seq.Patches.byName[key]
+			if !ok || got != wantIdx {
+				t.Fatalf("byName[%q] = (%d, %v), want (%d, true)", key, got, ok, wantIdx)
+			}
+		}
+		if _, ok := seq.Patches.byName[""]; ok {
+			t.Fatalf("empty key unexpectedly registered in byName: %v", seq.Patches.byName)
+		}
+
+		stream, _, _, _, err := compileJSONAudio(raw, "map_id.json", nil)
+		if err != nil {
+			t.Fatalf("compileJSONAudio map key/id lookup: %v", err)
+		}
+		if len(stream) < 96 {
+			t.Fatalf("stream len = %d, want >= 96", len(stream))
+		}
+		if stream[0] != FMOpPatchLoad || stream[1] != 0 || stream[2] != ((2<<3)|3) {
+			t.Fatalf("ch0 patch load header = % X, want % X", stream[:3], []byte{FMOpPatchLoad, 0, (2 << 3) | 3})
+		}
+		if stream[32] != FMOpPatchLoad || stream[33] != 1 || stream[34] != ((2<<3)|3) {
+			t.Fatalf("ch1 patch load header = % X, want % X", stream[32:35], []byte{FMOpPatchLoad, 1, (2 << 3) | 3})
+		}
+		if stream[64] != FMOpPatchLoad || stream[65] != 2 || stream[66] != ((5<<3)|7) {
+			t.Fatalf("ch2 patch load header = % X, want % X", stream[64:67], []byte{FMOpPatchLoad, 2, (5 << 3) | 7})
+		}
+	})
+}
+
+func TestBakeAudioAssetMagicByteFormatDetection(t *testing.T) {
+	dir := t.TempDir()
+
+	// Build a minimal valid VGM 1.50 stream with one PSG tone write and one frame wait.
+	vgm := make([]byte, 0x40)
+	copy(vgm[0:4], "Vgm ")
+	binary.LittleEndian.PutUint32(vgm[0x08:0x0C], 0x00000150)
+	binary.LittleEndian.PutUint32(vgm[0x0C:0x10], 3579545)
+	binary.LittleEndian.PutUint32(vgm[0x34:0x38], 0x0C)
+	body := []byte{
+		0x50, 0x8C, 0x50, 0x08, 0x50, 0x92, // ch0 period=140, atten=2
+		0x62, // wait 1 NTSC frame
+		0x66, // end of sound data
+	}
+	vgm = append(vgm, body...)
+	binary.LittleEndian.PutUint32(vgm[0x04:0x08], uint32(len(vgm)-4))
+
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	if _, err := gw.Write(vgm); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string][]byte{
+		"ref.vgm":     vgm,
+		"raw_vgm.bin": vgm,           // uncompressed VGM with non-.vgm/.vgz extension
+		"gz_vgm.bin":  gzBuf.Bytes(), // gzipped VGM with non-.vgz extension (.bin)
+		"gz_vgm.vgm":  gzBuf.Bytes(), // gzipped VGM with .vgm extension
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := Bake(&Manifest{
+		Package: "assets",
+		Audio: []AudioSpec{
+			{Name: "ref", Path: "ref.vgm"},
+			{Name: "raw_bin", Path: "raw_vgm.bin"},
+			{Name: "gz_bin", Path: "gz_vgm.bin"},
+			{Name: "gz_vgm", Path: "gz_vgm.vgm"},
+		},
+	}, dir, Options{})
+	if err != nil {
+		t.Fatalf("Bake magic-byte audio failed: %v", err)
+	}
+
+	ref := res.Project.Audio[0]
+	wantData := []byte{PSGOpTone, 0, 0x00, 0x8C, 2, PSGOpWait, 1, PSGOpEnd}
+	if !bytes.Equal(ref.Data, wantData) {
+		t.Fatalf("ref stream = % X, want % X", ref.Data, wantData)
+	}
+	for _, aud := range res.Project.Audio[1:] {
+		if !bytes.Equal(aud.Data, ref.Data) {
+			t.Fatalf("%s bytecode = % X, want % X", aud.Name, aud.Data, ref.Data)
+		}
+		if aud.FrameCount != ref.FrameCount || aud.HasLoop != ref.HasLoop {
+			t.Fatalf("%s metadata = (frames=%d loop=%v), want (frames=%d loop=%v)",
+				aud.Name, aud.FrameCount, aud.HasLoop, ref.FrameCount, ref.HasLoop)
+		}
+	}
+
+	// Short non-gzip / non-VGM payloads must fail cleanly without panicking on magic-byte checks.
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"short_1b.bin", []byte{0x1F}},
+		{"short_3b.bin", []byte("Vgm")},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, tc.name), tc.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Bake(&Manifest{
+			Package: "assets",
+			Audio:   []AudioSpec{{Name: tc.name, Path: tc.name}},
+		}, dir, Options{}); err == nil {
+			t.Fatalf("expected error for truncated audio %s", tc.name)
 		}
 	}
 }
