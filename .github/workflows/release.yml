@@ -25,29 +25,41 @@ permissions:
 
 jobs:
   release:
+    name: Build, Verify, and Publish Release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify plugin.json metadata and tag parity
+      - name: Verify plugin.json metadata, semver, and tag parity
+        id: meta
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
-          import json, os, sys
+          import json, os, re, sys
+
+          SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
 
           with open("plugin.json", "r", encoding="utf-8") as f:
               data = json.load(f)
 
           missing = [
-              k for k in ("name", "version", "repository")
+              k for k in ("name", "version", "repository", "logo")
               if not isinstance(data.get(k), str) or not data[k].strip()
           ]
           if missing:
               sys.exit(f"plugin.json missing required non-empty fields: {', '.join(missing)}")
 
-          expected = f"v{data['version'].strip()}"
+          version = data["version"].strip()
+          if not SEMVER_RE.match(version):
+              sys.exit(f"plugin.json version {version!r} is not valid semver (expected MAJOR.MINOR.PATCH[-prerelease])")
+
+          logo = data["logo"].strip()
+          if not os.path.isfile(logo):
+              sys.exit(f"plugin.json logo path {logo!r} does not exist")
+
+          expected = f"v{version}"
           if os.environ["REF_TYPE"] == "tag":
               actual = os.environ["REF_NAME"]
               if actual != expected:
@@ -55,30 +67,114 @@ jobs:
               print(f"Verified plugin.json ({data['name']} {expected}) matches tag {actual}")
           else:
               print(f"Verified plugin.json ({data['name']} {expected}) for non-tag dry run")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"tag={expected}\n")
           PY
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26"
           cache: true
+          cache-dependency-path: go.sum
 
-      - name: Cross-compile chibiten binaries
+      - name: Cross-compile all 6 pure-Go targets in parallel
         run: |
+          set -euo pipefail
+          go mod download
+          rm -rf dist
           mkdir -p dist
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/chibiten-darwin-arm64 ./cmd/chibiten
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/chibiten-darwin-amd64 ./cmd/chibiten
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/chibiten-linux-amd64 ./cmd/chibiten
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/chibiten-linux-arm64 ./cmd/chibiten
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/chibiten-windows-amd64.exe ./cmd/chibiten
 
-      - name: Generate SHA-256 checksums
+          targets=(
+            "darwin/arm64/chibiten-darwin-arm64"
+            "darwin/amd64/chibiten-darwin-amd64"
+            "linux/amd64/chibiten-linux-amd64"
+            "linux/arm64/chibiten-linux-arm64"
+            "windows/amd64/chibiten-windows-amd64.exe"
+            "windows/arm64/chibiten-windows-arm64.exe"
+          )
+
+          pids=()
+          for entry in "${targets[@]}"; do
+            IFS='/' read -r goos goarch out <<< "${entry}"
+            (
+              CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+                go build -trimpath -ldflags="-s -w" -o "dist/${out}" ./cmd/chibiten
+            ) &
+            pids+=("$!")
+          done
+
+          for pid in "${pids[@]}"; do
+            wait "${pid}"
+          done
+
+          for entry in "${targets[@]}"; do
+            IFS='/' read -r _ _ out <<< "${entry}"
+            test -s "dist/${out}"
+          done
+
+      - name: Package plugin archive, verify layout, and checksums
         env:
           LC_ALL: C
-        run: (cd dist && sha256sum chibiten-* > checksums.txt)
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="dist/chibiten-${TAG}.tar.gz"
+          tar -czf "${ARCHIVE}" \
+            plugin.json \
+            rules \
+            skills \
+            assets/logo.svg \
+            LICENSE \
+            README.md
+
+          UNPACK_DIR="${RUNNER_TEMP}/verify-plugin-archive"
+          rm -rf "${UNPACK_DIR}"
+          mkdir -p "${UNPACK_DIR}"
+          tar -xzf "${ARCHIVE}" -C "${UNPACK_DIR}"
+          chmod -R a-w "${UNPACK_DIR}"
+
+          for rel in \
+            plugin.json \
+            rules/AGENTS.md \
+            skills/chibiten/SKILL.md \
+            skills/chibiten-art/SKILL.md \
+            skills/chibiten-cd/SKILL.md \
+            skills/chibiten-hw/SKILL.md \
+            skills/chibiten-sound/SKILL.md \
+            assets/logo.svg \
+            LICENSE \
+            README.md; do
+            test -s "${UNPACK_DIR}/${rel}"
+          done
+
+          python3 - "${UNPACK_DIR}/plugin.json" "${VERSION}" <<'PY'
+          import json, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              data = json.load(f)
+          if data.get("version") != sys.argv[2]:
+              sys.exit(f"archived plugin.json version {data.get('version')!r} != {sys.argv[2]!r}")
+          PY
+
+          chmod -R u+w "${UNPACK_DIR}"
+          rm -rf "${UNPACK_DIR}"
+
+          (
+            cd dist
+            sha256sum chibiten-* > checksums.txt
+            sha256sum -c checksums.txt
+            COUNT=$(wc -l < checksums.txt | tr -d ' ')
+            test "${COUNT}" -eq 7
+          )
+          ls -lh dist/
 
       - name: Publish GitHub Release
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "${TAG}" dist/* --title "${TAG}" --generate-notes

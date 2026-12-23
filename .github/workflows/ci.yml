@@ -17,22 +17,46 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "plugin.json"
+      - "assets/**"
+      - "docs/**"
+      - "rules/**"
+      - "skills/**"
+      - "LICENSE"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "plugin.json"
+      - "assets/**"
+      - "docs/**"
+      - "rules/**"
+      - "skills/**"
+      - "LICENSE"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   windows-fast:
     name: Windows Fast CI
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26"
           cache: true
+          cache-dependency-path: go.sum
 
-      - name: Vet and fast race tests in clean HOME
+      - name: Vet, core race tests, and examples build in clean HOME
         shell: bash
         run: |
           set -euo pipefail
@@ -42,26 +66,30 @@ jobs:
           mkdir -p "${CLEAN_HOME}/.config" "${CLEAN_HOME}/.cache" "${CLEAN_HOME}/AppData/Local" "${CLEAN_HOME}/AppData/Roaming"
           export HOME="${CLEAN_HOME}" USERPROFILE="${CLEAN_HOME}" XDG_CONFIG_HOME="${CLEAN_HOME}/.config" XDG_CACHE_HOME="${CLEAN_HOME}/.cache" LOCALAPPDATA="${CLEAN_HOME}/AppData/Local" APPDATA="${CLEAN_HOME}/AppData/Roaming"
           go vet ./...
-          go test -race -count=1 -short ./...
+          CORE_PKGS=$(go list ./... | grep -v '/examples/')
+          go test -race -count=1 -short ${CORE_PKGS}
+          go build ./examples/...
 
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26"
           cache: true
+          cache-dependency-path: go.sum
 
       - name: Install BlastEm emulator
         run: |
           sudo apt-get update
-          sudo apt-get install -y blastem
+          sudo apt-get install -y --no-install-recommends blastem
 
       - name: Check Apache-2.0 license headers
         run: |
-          go install github.com/google/addlicense@v1.1.1
+          set -euo pipefail
+          command -v addlicense >/dev/null || go install github.com/google/addlicense@v1.1.1
           addlicense -check -c "Daniela Petruzalek" -l apache .
 
       - name: Vet
@@ -72,34 +100,32 @@ jobs:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: |
-          GOPATH="$(go env GOPATH)"
-          GOMODCACHE="$(go env GOMODCACHE)"
-          GOCACHE="$(go env GOCACHE)"
-          export GOPATH GOMODCACHE GOCACHE
+          set -euo pipefail
+          export GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
           CLEAN_HOME="${RUNNER_TEMP}/clean-home-go"
           rm -rf "${CLEAN_HOME}"
           mkdir -p "${CLEAN_HOME}/.config" "${CLEAN_HOME}/.cache"
-          export HOME="${CLEAN_HOME}"
-          export XDG_CONFIG_HOME="${CLEAN_HOME}/.config"
-          export XDG_CACHE_HOME="${CLEAN_HOME}/.cache"
-          go test -race -count=1 ./...
+          export HOME="${CLEAN_HOME}" XDG_CONFIG_HOME="${CLEAN_HOME}/.config" XDG_CACHE_HOME="${CLEAN_HOME}/.cache"
+          CORE_PKGS=$(go list ./... | grep -v '/examples/')
+          go test -race -count=1 ${CORE_PKGS}
+          go test -count=1 ./examples/...
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.13.2
 
-      - name: Check and build example ROMs
+      - name: Check and build example ROMs and Sega CD targets
         run: |
+          set -euo pipefail
+          CHIBITEN="${RUNNER_TEMP}/chibiten"
+          go build -o "${CHIBITEN}" ./cmd/chibiten
           mkdir -p build
           for dir in examples/chibitenshi examples/starblade examples/relicrun examples/ebiten_starter examples/recipes/parallax examples/recipes/sprite_hud examples/recipes/sram_save examples/recipes/audio_sfx; do
             name="$(basename "$dir")"
-            go run ./cmd/chibiten check "./${dir}"
-            go run ./cmd/chibiten build -o "build/${name}.md" "./${dir}"
+            "${CHIBITEN}" check "./${dir}"
+            "${CHIBITEN}" build -o "build/${name}.md" "./${dir}"
           done
-
-      - name: Check Sega CD examples
-        run: |
-          go run ./cmd/chibiten check -target segacd ./examples/aethervanguard
-          go run ./cmd/chibiten check ./examples/cdbios
-          go run ./cmd/chibiten check -target segacd ./examples/cddemo
+          "${CHIBITEN}" check -target segacd ./examples/aethervanguard
+          "${CHIBITEN}" check ./examples/cdbios
+          "${CHIBITEN}" check -target segacd ./examples/cddemo
