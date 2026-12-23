@@ -10,7 +10,7 @@ metadata:
   category: game-dev
   tags: "chibiten, pixel-art, sprites, megadrive, rgb333, palettes, dma, tileset"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.2.2"
+  version: "0.2.3"
 ---
 
 # Chibiten Art: 16-Bit Sega Mega Drive Art and Sprite Pipeline

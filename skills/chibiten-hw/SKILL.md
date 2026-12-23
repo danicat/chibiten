@@ -9,7 +9,7 @@ metadata:
   category: game-dev
   tags: "chibiten, megadrive, genesis, hw, vdp, dma, hblank, ym2612, psg, z80, sram, ssf2"
   author: Daniela Petruzalek (daniela@danicat.dev)
-  version: "0.2.2"
+  version: "0.2.3"
 ---
 
 # Chibiten Tier-2 Hardware Escape Hatch
