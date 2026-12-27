@@ -23,7 +23,7 @@ import (
 )
 
 func TestAudioCLISubcommands(t *testing.T) {
-	demoPath := filepath.Join("..", "..", "examples", "music", "stage1_rooftop.cmml")
+	demoPath := filepath.Join("..", "..", "internal", "cmml", "testdata", "csb_bench.cmml")
 	if _, err := os.Stat(demoPath); err != nil {
 		t.Fatalf("missing demo cmml %s: %v", demoPath, err)
 	}
@@ -87,7 +87,7 @@ func TestAudioCLISubcommands(t *testing.T) {
 }
 
 func TestAudioWAVRejectsUnsafeDerivedNames(t *testing.T) {
-	demoPath := filepath.Join("..", "..", "examples", "music", "stage1_rooftop.cmml")
+	demoPath := filepath.Join("..", "..", "internal", "cmml", "testdata", "csb_bench.cmml")
 	demoBytes, err := os.ReadFile(demoPath)
 	if err != nil {
 		t.Fatalf("read demo cmml: %v", err)

@@ -294,7 +294,7 @@ func BuildCleanRoomSegaCDBIOS() ([]byte, error) {
 }
 
 // BuildCleanRoomSegaCDBIOSWithUI links a compiled Main-CPU UI unit (such as
-// examples/cdbios) directly into a 128 KB (0x20000 bytes) clean-room universal
+// internal/bios/cdbios) directly into a 128 KB (0x20000 bytes) clean-room universal
 // Sega CD BIOS ROM at $000500-$00FFFF, alongside the boot stub ($000400),
 // Main-CPU compatibility vectors ($000280/$00028C/$000364/$000368), 24 KB
 // clean-room Sub-CPU BIOS ($010000-$015FFF), and Main UI boot helpers ($016000+).

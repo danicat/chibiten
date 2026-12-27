@@ -10,9 +10,9 @@ Thank you for your interest in contributing to Chibiten.
    go test -race ./...
    go vet ./...
    ```
-3. Run the Strict Hardware Go checker and ROM builder on an example:
+3. Run the Strict Hardware Go checker on the clean-room Sega CD BIOS UI:
    ```bash
-   go run ./cmd/chibiten check ./examples/starblade
+   go run ./cmd/chibiten check ./internal/bios/cdbios
    ```
 
 ## Coding standards

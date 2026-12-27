@@ -67,7 +67,7 @@ func runBIOS(args []string, stdout, stderr io.Writer) int {
 	if !*minimal {
 		repoRoot, ok := findChibitenRepoRoot()
 		if !ok {
-			writeln(stderr, "chibiten bios: could not locate examples/cdbios in the chibiten repository (run from the chibiten repo or pass -minimal for the headless bootloader)")
+			writeln(stderr, "chibiten bios: could not locate internal/bios/cdbios in the chibiten repository (run from the chibiten repo or pass -minimal for the headless bootloader)")
 			return 1
 		}
 		buildCfg := compiler.BuildConfig{
@@ -79,9 +79,9 @@ func runBIOS(args []string, stdout, stderr io.Writer) int {
 			buildCfg.BuildFlags = []string{biosDirectColorBuildTags}
 			desc = "clean-room universal Sega CD BIOS with Chibiten UI (512-color Direct Color intro)"
 		}
-		res, buildErr := compiler.Build(buildCfg, "./examples/cdbios")
+		res, buildErr := compiler.Build(buildCfg, "./internal/bios/cdbios")
 		if buildErr != nil {
-			writef(stderr, "chibiten bios: compile examples/cdbios UI: %v\n", buildErr)
+			writef(stderr, "chibiten bios: compile internal/bios/cdbios UI: %v\n", buildErr)
 			return 1
 		}
 		bios, err = rom.BuildCleanRoomSegaCDBIOSWithUI(res.CompiledUnit)
@@ -112,7 +112,7 @@ func findChibitenRepoRoot() (string, bool) {
 		return "", false
 	}
 	for {
-		uiMain := filepath.Join(dir, "examples", "cdbios", "main.go")
+		uiMain := filepath.Join(dir, "internal", "bios", "cdbios", "main.go")
 		goMod := filepath.Join(dir, "go.mod")
 		if _, err := os.Stat(uiMain); err == nil {
 			if _, err := os.Stat(goMod); err == nil {

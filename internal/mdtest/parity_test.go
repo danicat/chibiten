@@ -521,24 +521,24 @@ func TestParityMegaDriveDesktopVsLibretro(t *testing.T) {
 	}
 }
 
-// TestParityMegaDriveAudioAndZ80CSB compiles examples/chibitenshi, runs it in
-// Genesis Plus GX with scripted Start + Right gameplay inputs, verifies
-// non-black animated video + active Z80/YM2612/PSG audio with low dropouts,
-// and verifies steady 60 FPS under BlastEm.
+// TestParityMegaDriveAudioAndZ80CSB compiles internal/mdtest/testdata/md_parity,
+// runs it in Genesis Plus GX with scripted Start + Right gameplay inputs,
+// verifies non-black animated video + active Z80/YM2612/PSG audio with low
+// dropouts, and verifies steady 60 FPS under BlastEm.
 func TestParityMegaDriveAudioAndZ80CSB(t *testing.T) {
 	corePath := requireOrSkipLibretro(t)
 	root := repoRootDir(t)
 
-	res, err := BuildMegaDrive(root, "./examples/chibitenshi")
+	res, err := BuildMegaDrive(root, "./internal/mdtest/testdata/md_parity")
 	if err != nil {
-		t.Fatalf("BuildMegaDrive(./examples/chibitenshi): %v", err)
+		t.Fatalf("BuildMegaDrive(./internal/mdtest/testdata/md_parity): %v", err)
 	}
-	romPath := filepath.Join(t.TempDir(), "chibitenshi.md")
+	romPath := filepath.Join(t.TempDir(), "md_parity.md")
 	if err := os.WriteFile(romPath, res.ROM, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	inputs, err := libretro.ParseInputSpec("45:start,110:start,150-240:right")
+	inputs, err := libretro.ParseInputSpec("45:start,150-240:right")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,9 +549,9 @@ func TestParityMegaDriveAudioAndZ80CSB(t *testing.T) {
 		Inputs:      inputs,
 	})
 	if err != nil {
-		t.Fatalf("libretro.Run(chibitenshi): %v", err)
+		t.Fatalf("libretro.Run(md_parity): %v", err)
 	}
-	t.Logf("Chibi Tenshi Genesis Plus GX: %dx%d nonBlack=%d/%d colors=%d unique=%d audioRMS=%.5f audioPeak=%.5f active=%d dropouts=%d elapsed=%s",
+	t.Logf("MD Parity Genesis Plus GX: %dx%d nonBlack=%d/%d colors=%d unique=%d audioRMS=%.5f audioPeak=%.5f active=%d dropouts=%d elapsed=%s",
 		rep.Width, rep.Height, rep.NonBlackFrames, rep.FramesRun, rep.UniqueColorsPeak, rep.UniqueFrames,
 		rep.AudioRMS, rep.AudioPeak, rep.AudioActiveFrames, rep.AudioDropoutFrames, rep.Elapsed)
 
@@ -563,13 +563,13 @@ func TestParityMegaDriveAudioAndZ80CSB(t *testing.T) {
 		MaxAudioDropouts:   30,
 		CheckAudioDropouts: true,
 	}); err != nil {
-		t.Fatalf("Chibi Tenshi threshold check failed: %v", err)
+		t.Fatalf("MD Parity threshold check failed: %v", err)
 	}
 	if rep.AudioPeak < 0.05 {
-		t.Fatalf("Chibi Tenshi AudioPeak = %.5f, want >= 0.05", rep.AudioPeak)
+		t.Fatalf("MD Parity AudioPeak = %.5f, want >= 0.05", rep.AudioPeak)
 	}
 
-	// Verify BlastEm 60 FPS on Title/Menu (skip slow BlastEm run in -short).
+	// Verify BlastEm 60 FPS (skip slow BlastEm run in -short).
 	if testing.Short() {
 		t.Log("skipping BlastEm 60 FPS check in -short mode")
 		return
@@ -578,9 +578,9 @@ func TestParityMegaDriveAudioAndZ80CSB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CodeBase: %v", err)
 	}
-	updateSym, ok := res.CodeSymbol("github.com/danicat/chibiten/examples/chibitenshi.(*main.chibiTenshiGame).Update")
+	updateSym, ok := res.CodeSymbol("github.com/danicat/chibiten/internal/mdtest/testdata/md_parity.(*main.parityGame).Update")
 	if !ok {
-		t.Fatal("missing chibiTenshiGame.Update symbol")
+		t.Fatal("missing parityGame.Update symbol")
 	}
 	perf, err := VerifyBlastEm60FPS(romPath, codeBase+updateSym, 15, 45)
 	if err != nil {
@@ -588,38 +588,38 @@ func TestParityMegaDriveAudioAndZ80CSB(t *testing.T) {
 			t.Logf("blastem not installed; skipping BlastEm 60 FPS sub-check: %v", err)
 			return
 		}
-		t.Fatalf("VerifyBlastEm60FPS(chibitenshi): %v", err)
+		t.Fatalf("VerifyBlastEm60FPS(md_parity): %v", err)
 	}
-	t.Logf("Chibi Tenshi BlastEm 60 FPS: steadyFPS=%.2f (frames=%d, vblanks=%d, slow=%d)",
+	t.Logf("MD Parity BlastEm 60 FPS: steadyFPS=%.2f (frames=%d, vblanks=%d, slow=%d)",
 		perf.SteadyFPS, perf.Frames, perf.VBlanks, perf.SlowFrames)
 	if perf.SlowFrames > 0 || perf.SteadyFPS < 59.0 {
-		t.Fatalf("Chibi Tenshi BlastEm dropped frames: %+v", perf)
+		t.Fatalf("MD Parity BlastEm dropped frames: %+v", perf)
 	}
 }
 
-// TestParitySegaCDDualCPU1M1MAetherVanguard builds examples/aethervanguard
-// (Dual-CPU 1M/1M Word RAM + MirroredCSB + RF5C164 PCM + Graphics ASIC), boots
-// it in Genesis Plus GX using Chibiten's clean-room universal Sega CD BIOS
-// (zero retail BIOS), sends scripted Start + movement inputs to enter gameplay,
-// and asserts live video, animation, and audio parity.
-func TestParitySegaCDDualCPU1M1MAetherVanguard(t *testing.T) {
+// TestParitySegaCDDualCPU1M1M builds internal/mdtest/testdata/scd_dual
+// (Dual-CPU 1M/1M Word RAM + disc.Cache + MirroredCSB Z80 audio), boots it in
+// Genesis Plus GX using Chibiten's clean-room universal Sega CD BIOS (zero
+// retail BIOS), sends scripted Start + Right inputs, and asserts live video,
+// animation, and audio parity.
+func TestParitySegaCDDualCPU1M1M(t *testing.T) {
 	corePath := requireOrSkipLibretro(t)
 	root := repoRootDir(t)
 
-	built := BuildSegaCDProject(t, filepath.Join(root, "examples", "aethervanguard"))
-	t.Logf("Aether Vanguard ISO: mode=%s wordRAM=%s MAIN.BIN=%d B SUB.BIN=%d B MainWRAM=%d B SubPRGRAM=%d B",
+	built := BuildSegaCDProject(t, filepath.Join(root, "internal", "mdtest", "testdata", "scd_dual"))
+	t.Logf("SCD Dual Parity ISO: mode=%s wordRAM=%s MAIN.BIN=%d B SUB.BIN=%d B MainWRAM=%d B SubPRGRAM=%d B",
 		built.Mode, built.WordRAM, built.MainBinSize, built.SubBinSize, built.MainWRAMUsed, built.SubPRGRAMUsed)
 
-	inputs, err := libretro.ParseInputSpec("480:start,560:start,620-760:right+b")
+	inputs, err := libretro.ParseInputSpec("120:start,160-280:right")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rep := VerifyLibretroSegaCD(t, built.CUEPath, VerifyLibretroSegaCDConfig{
 		CorePath: corePath,
-		Frames:   800,
+		Frames:   360,
 		Inputs:   inputs,
 		Thresholds: libretro.VerifyThresholds{
-			MinNonBlack:        200,
+			MinNonBlack:        150,
 			MinColors:          16,
 			MinUniqueFrames:    6,
 			MinAudioRMS:        0.01,
@@ -627,23 +627,24 @@ func TestParitySegaCDDualCPU1M1MAetherVanguard(t *testing.T) {
 			CheckAudioDropouts: true,
 		},
 	})
-	t.Logf("Aether Vanguard Genesis Plus GX (clean-room BIOS): %dx%d nonBlack=%d/%d colors=%d unique=%d audioRMS=%.5f audioPeak=%.5f active=%d dropouts=%d elapsed=%s",
+	t.Logf("SCD Dual Parity Genesis Plus GX (clean-room BIOS): %dx%d nonBlack=%d/%d colors=%d unique=%d audioRMS=%.5f audioPeak=%.5f active=%d dropouts=%d elapsed=%s",
 		rep.Width, rep.Height, rep.NonBlackFrames, rep.FramesRun, rep.UniqueColorsPeak, rep.UniqueFrames,
 		rep.AudioRMS, rep.AudioPeak, rep.AudioActiveFrames, rep.AudioDropoutFrames, rep.Elapsed)
 	if rep.AudioPeak < 0.05 {
-		t.Fatalf("Aether Vanguard AudioPeak = %.5f, want >= 0.05", rep.AudioPeak)
+		t.Fatalf("SCD Dual Parity AudioPeak = %.5f, want >= 0.05", rep.AudioPeak)
 	}
 }
 
-// TestParitySegaCDSingleCPUCDDemo builds examples/cddemo (single-CPU Sega CD
-// with ISO-9660 data files) and verifies live boot, video rendering, and frame
-// animation in Genesis Plus GX using Chibiten's clean-room universal BIOS.
-func TestParitySegaCDSingleCPUCDDemo(t *testing.T) {
+// TestParitySegaCDSingleCPU builds internal/mdtest/testdata/scd_single
+// (single-CPU Sega CD with ISO-9660 data files) and verifies live boot, video
+// rendering, and frame animation in Genesis Plus GX using Chibiten's clean-room
+// universal BIOS.
+func TestParitySegaCDSingleCPU(t *testing.T) {
 	corePath := requireOrSkipLibretro(t)
 	root := repoRootDir(t)
 
-	built := BuildSegaCDProject(t, filepath.Join(root, "examples", "cddemo"))
-	t.Logf("cddemo ISO: mode=%s layout=%s MAIN.BIN=%d B WordRAMUsed=%d B",
+	built := BuildSegaCDProject(t, filepath.Join(root, "internal", "mdtest", "testdata", "scd_single"))
+	t.Logf("SCD Single Parity ISO: mode=%s layout=%s MAIN.BIN=%d B WordRAMUsed=%d B",
 		built.Mode, built.Layout, built.MainBinSize, built.WordRAMUsed)
 
 	inputs, err := libretro.ParseInputSpec("120-160:right")
@@ -660,7 +661,7 @@ func TestParitySegaCDSingleCPUCDDemo(t *testing.T) {
 			MinUniqueFrames: 2,
 		},
 	})
-	t.Logf("cddemo Genesis Plus GX (clean-room BIOS): %dx%d nonBlack=%d/%d colors=%d unique=%d audioRMS=%.5f elapsed=%s",
+	t.Logf("SCD Single Parity Genesis Plus GX (clean-room BIOS): %dx%d nonBlack=%d/%d colors=%d unique=%d audioRMS=%.5f elapsed=%s",
 		rep.Width, rep.Height, rep.NonBlackFrames, rep.FramesRun, rep.UniqueColorsPeak, rep.UniqueFrames,
 		rep.AudioRMS, rep.Elapsed)
 }

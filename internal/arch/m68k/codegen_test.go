@@ -310,20 +310,27 @@ func main() {
 		}
 	}
 
-	for _, pkgPattern := range []string{"./examples/chibitenshi", "./examples/starblade", "./examples/relicrun", "./examples/recipes/parallax", "./examples/recipes/sprite_hud"} {
-		prog, err := ir.LoadAndLower(ir.LowerConfig{Dir: root}, pkgPattern)
+	for _, tc := range []struct {
+		pattern    string
+		buildFlags []string
+	}{
+		{pattern: "./internal/bios/cdbios"},
+		{pattern: "./internal/mdtest/testdata/md_parity"},
+		{pattern: "./internal/mdtest/testdata/scd_single", buildFlags: []string{"-tags=chibiten_md,chibiten_scd"}},
+	} {
+		prog, err := ir.LoadAndLower(ir.LowerConfig{Dir: root, BuildFlags: tc.buildFlags}, tc.pattern)
 		if err != nil {
-			t.Fatalf("LoadAndLower(%s): %v", pkgPattern, err)
+			t.Fatalf("LoadAndLower(%s): %v", tc.pattern, err)
 		}
 		if err := ir.OptimizeProgram(prog); err != nil {
-			t.Fatalf("OptimizeProgram(%s): %v", pkgPattern, err)
+			t.Fatalf("OptimizeProgram(%s): %v", tc.pattern, err)
 		}
 		cu, err := CompileUnit(prog.Units[0])
 		if err != nil {
-			t.Fatalf("CompileUnit(%s): %v", pkgPattern, err)
+			t.Fatalf("CompileUnit(%s): %v", tc.pattern, err)
 		}
 		if err := verifyStrictMC68000Code(cu.Code); err != nil {
-			t.Fatalf("strict MC68000 check failed for %s: %v", pkgPattern, err)
+			t.Fatalf("strict MC68000 check failed for %s: %v", tc.pattern, err)
 		}
 	}
 }

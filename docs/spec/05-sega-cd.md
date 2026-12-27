@@ -216,26 +216,25 @@ Desktop and WASM builds enforce Sega CD hardware limits by default so regression
 ### `chibiten check`
 Validate Strict Hardware Go v1 rules, Main WRAM / Sub PRG-RAM budgets, and top `N` 68000 `.text` hotspots / `.rodata` symbols:
 ```bash
-chibiten check -target segacd -profile -top 10 ./examples/aethervanguard
-chibiten check -target segacd -profile ./examples/cddemo
+chibiten check -target segacd -profile -top 10 ./mygame
 ```
 
 ### `chibiten build`
 Compile a single-CPU or Dual-CPU Sega CD game to `.iso` + `.cue`:
 ```bash
 # Native Dual-CPU (reads chibiten.toml or explicit flags)
-chibiten build -target segacd -o build/aethervanguard.iso ./examples/aethervanguard
+chibiten build -target segacd -o build/mygame.iso ./mygame
 
 # Single-CPU with explicit flags
 chibiten build \
   -target segacd \
   -cd-layout=wram \
   -region us \
-  -cd-dir examples/cddemo/data \
+  -cd-dir data \
   -cd-audio track02.wav,track03.wav \
   -cd-bios /path/to/us_scd2_9306.bin \
-  -o build/cddemo.iso \
-  ./examples/cddemo
+  -o build/mygame.iso \
+  ./mygame
 ```
 
 Flags specific to `-target segacd` (aliases: `mcd`, `megacd`):
@@ -254,13 +253,13 @@ Flags specific to `-target segacd` (aliases: `mcd`, `megacd`):
 ### `chibiten verify`
 Run headless Genesis Plus GX (libretro) verification against a compiled `.md` ROM or `.cue` sheet with scripted joypad inputs, audio RMS reporting, and PNG frame captures:
 ```bash
-chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/aethervanguard.cue
+chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/mygame.cue
 ```
 
 ### `chibiten run`
 Build `.iso` + `.cue` and launch the `.cue` in the detected emulator (`blastem`, `ares`, `mednafen`, or `retroarch`):
 ```bash
-chibiten run -target segacd -cd-dir examples/cddemo/data -cd-bios /path/to/bios.bin ./examples/cddemo
+chibiten run -target segacd -cd-dir data -cd-bios /path/to/bios.bin ./mygame
 ```
 
 ### `chibiten bios`
@@ -273,7 +272,7 @@ chibiten bios -o build/chibiten_cd_bios.bin
 Projects may declare Sega CD build defaults in `chibiten.toml`. Top-level keys (`title`, `target`, `region`) belong outside `[segacd]`, and explicit CLI flags override manifest values:
 
 ```toml
-title = "AETHER VANGUARD"
+title = "MY SEGA CD GAME"
 target = "segacd"
 region = "us"
 
@@ -289,13 +288,11 @@ audio_tracks = ["audio/stage1.wav"]
 ### `chibiten doctor`
 Verify Go toolchain, emulator availability, and Sega CD builder readiness:
 ```bash
-chibiten doctor ./examples/cddemo
+chibiten doctor .
 ```
 
-### Reference Sega CD Examples
-- `examples/aethervanguard`: Native Dual-CPU 1M/1M space shooter (`segacd`, `disc.Cache`, `audio/pcm`, `asic.Viewport`, Z80 `.csb`, `_BURAM`).
-- `examples/cddemo`: Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM).
-- `examples/cdbios`: Clean-room Universal Sega CD BIOS UI (`x/palette`, `x/directcolor`, `audio/z80sram`).
+### Clean-Room Sega CD BIOS UI
+- `internal/bios/cdbios`: Clean-room Universal Sega CD BIOS UI (`x/palette`, `x/directcolor`, `audio/z80sram`).
 
 ---
 

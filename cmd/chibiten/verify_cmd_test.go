@@ -84,12 +84,12 @@ func TestRunVerifyCmdLiveThresholdsAndGolden(t *testing.T) {
 	}
 	repoRoot := filepath.Dir(filepath.Dir(wd))
 
-	res, err := mdtest.BuildMegaDrive(repoRoot, "./examples/recipes/sprite_hud")
+	res, err := mdtest.BuildMegaDrive(repoRoot, "./internal/mdtest/testdata/md_parity")
 	if err != nil {
-		t.Fatalf("BuildMegaDrive(sprite_hud): %v", err)
+		t.Fatalf("BuildMegaDrive(md_parity): %v", err)
 	}
 	tmpDir := t.TempDir()
-	romPath := filepath.Join(tmpDir, "sprite_hud.md")
+	romPath := filepath.Join(tmpDir, "md_parity.md")
 	if err := os.WriteFile(romPath, res.ROM, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestRunVerifyCmdLiveThresholdsAndGolden(t *testing.T) {
 		t.Fatalf("unexpected JSON report: %+v", parsed)
 	}
 
-	// 3. Fail fast on unsatisfied audio threshold (sprite_hud is silent).
+	// 3. Fail fast on unsatisfied audio threshold (md_parity is silent until Start).
 	stdout.Reset()
 	stderr.Reset()
 	code = runVerifyCmd([]string{

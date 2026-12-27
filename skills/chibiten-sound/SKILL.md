@@ -83,7 +83,7 @@ Draw from these five classic Mega Drive arranging archetypes instead of repeatin
 2. **Sci-Fi Shmup (`~148 BPM`)**: Bright FM lead + `@delay=3t` echo, vibraphone/E-piano, brass stabs, `:16` PSG arps, driving slap/electric bass, asymmetric drum-break bars.
 3. **East-Asian Action (`~134 BPM`)**: Plucked ostinato, galloping FM toms, breathy `ym2612_flute` lead, breakdown bridge.
 4. **Neoclassical Action (`~150 BPM`)**: Twin harmonizing FM leads in 3rds/6ths (`fm2` + `fm4`), E-piano, `:16` octave bass, ceremonial fanfare intro.
-5. **Bright Platformer / Angelic Adventure (`115` to `145 BPM`)**: Distinct Title palette (`ym2612_bell` + `ym2612_strings` + `ym2612_flute` + `ym2612_bass`) vs. Stage palette (`ym2612_brass` + `ym2612_slap_bass` + `ym2612_epiano` + `joy_saw` chorus lift). See `examples/chibitenshi/audio/`.
+5. **Bright Platformer / Angelic Adventure (`115` to `145 BPM`)**: Distinct Title palette (`ym2612_bell` + `ym2612_strings` + `ym2612_flute` + `ym2612_bass`) vs. Stage palette (`ym2612_brass` + `ym2612_slap_bass` + `ym2612_epiano` + bright saw chorus lift).
 
 ---
 
@@ -108,7 +108,7 @@ Draw from these five classic Mega Drive arranging archetypes instead of repeatin
 
 `chibiten audio bake` compiles **one song per `.cmml` file**, and auto-generated drum FM patches (`ym2612_kick`, `ym2612_snare`, `ym2612_tom`, `ym2612_hat`) are normally allocated in order of first hit per song. If you merge multiple `.csb` banks without fixing patch order, song 1 will play the wrong drum patches!
 
-**Exact recipe for a clean multi-song `.csb` bank** (verified in `examples/chibitenshi/audio/`):
+**Exact recipe for a clean multi-song `.csb` bank**:
 1. Create one shared `instruments.cmml` file defining all FM patches, **explicitly including the 4 drum FM patches**:
    ```text
    inst fm ym2612_kick  { preset = ym2612_kick }
@@ -176,12 +176,12 @@ sfx "transform" {
 
 ## 7. Low-level `chibiten/audio` fallback (prototypes only)
 
-Only use direct `audio.SetFMPatch` / `audio.FMNoteOn` / `audio.SetPSGTone` for minimal single-sound recipes (`examples/recipes/audio_sfx`) or procedural experiments. For full games, always use `.cmml` + `audio/csb`.
+Only use direct `audio.SetFMPatch` / `audio.FMNoteOn` / `audio.SetPSGTone` for minimal single-sound prototypes or procedural experiments. For full games, always use `.cmml` + `audio/csb`.
 
 ## 8. Sega CD audio (CD-DA, RF5C164 PCM, and Z80 SRAM banks)
 
 On Sega CD targets, you can pair `.csb` (YM2612 + PSG on Z80, mirrored across both `1M/1M` banks via `MemoryPlan.MirroredCSBBytes`) with:
-- **8-channel stereo RF5C164 PCM (`github.com/danicat/chibiten/audio/pcm`)**: Tier-1 16-slot `CPCM` v1 banks loaded directly on Sub-68K with zero COMM IPC overhead (see `examples/aethervanguard/sim`).
+- **8-channel stereo RF5C164 PCM (`github.com/danicat/chibiten/audio/pcm`)**: Tier-1 16-slot `CPCM` v1 banks loaded directly on Sub-68K with zero COMM IPC overhead.
 - **Zero-Word-RAM Z80 SRAM driver (`github.com/danicat/chibiten/audio/z80sram`)**: Packs both the Z80 driver and a compact FM/PSG bank (`<= 4.5 KB`) entirely inside Z80's private 8 KB SRAM, playing with zero Word RAM usage and zero `Z80BusRequest` pauses during heavy `2M` Graphics ASIC or `x/directcolor` scenes.
 - **Red Book CD-DA (`audio.PlayTrack`)**: Staged from 44.1 kHz 16-bit LE stereo `.wav` files via `-cd-audio` (or `audio_tracks` in `chibiten.toml`).
 

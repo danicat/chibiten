@@ -14,7 +14,6 @@ coverage.out
 
 # Local CLI binaries
 /chibiten
-/chibitenshi
 
 # OS and editor metadata
 .DS_Store

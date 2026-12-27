@@ -131,7 +131,6 @@ The recommended architecture for full Sega CD games, splitting work across both 
 - **`./view` (`segacd.MainApp[F]`)**: Runs on the 7.67 MHz Main-68K in 64 KB WRAM (60 FPS VDP rendering, HBlank, pad polling, and Z80 `.csb` audio cues).
 - **Word RAM modes**: Defaults to pipelined **`segacd.Mode1M`** (two 128 KB banks swapped atomically each frame, +1 frame latency, lockstep-free parallelism). Opt into **`segacd.Mode2M`** (contiguous 256 KB Word RAM) or dynamic on-demand `1M -> 2M -> 1M` switching via `SubContext.RequestMode2M` / `RequestMode1M` for Graphics ASIC scenes.
 - **Z80 audio with `MirroredCSBBytes`**: Set `MemoryPlan.MirroredCSBBytes` to mirror identical `.csb` bank bytes at the top of both 1M Word RAM banks so Z80 FM/PSG playback stays glitch-free across VBlank bank flips with zero `BUSREQ` stalls.
-- See `examples/aethervanguard` for a complete Dual-CPU 1M/1M reference game.
 
 ### Single-CPU WRAM-resident + 1M/1M Word RAM (`-cd-layout=wram`)
 High-performance single-CPU path when Main-CPU code and data fit in Main WRAM:
@@ -174,11 +173,9 @@ Never copy whole tile banks, maps, or sprite sheets into Main WRAM (`64 KB`). St
 - **`disc.ReadFile` / `disc.FileSize`**:
   - Use for small structured data that must live in a WRAM buffer.
 
-### Reference Sega CD examples
+### Built-in Sega CD BIOS reference
 
-- [`examples/aethervanguard`](https://github.com/danicat/chibiten/tree/main/examples/aethervanguard): Native Dual-CPU 1M/1M space shooter (`segacd.SubApp`/`MainApp`, `disc.Cache`, `audio/pcm`, `asic.Viewport`, Z80 `.csb` music, `_BURAM`).
-- [`examples/cddemo`](https://github.com/danicat/chibiten/tree/main/examples/cddemo): Single-CPU Tier-1 Sega CD showcase (`disc`, Red Book CD-DA, `sram` Backup RAM, parallax starfield).
-- [`examples/cdbios`](https://github.com/danicat/chibiten/tree/main/examples/cdbios): Clean-room Universal Sega CD BIOS UI in Strict Hardware Go (`x/palette`, `x/directcolor`, `audio/z80sram`).
+- [`internal/bios/cdbios`](https://github.com/danicat/chibiten/tree/main/internal/bios/cdbios): Clean-room Universal Sega CD BIOS UI in Strict Hardware Go (`x/palette`, `x/directcolor`, `audio/z80sram`).
 
 ---
 

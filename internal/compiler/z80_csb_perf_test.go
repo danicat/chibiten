@@ -104,7 +104,7 @@ func compileCSBForPerf(t *testing.T) (*z80.LinkedImage, *z80.CompiledUnit, []byt
 		len(img.Binary), z80.InitialSP, len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes,
 		int(z80.InitialSP)-len(img.Binary)-int(cu.StackBytes))
 
-	cmmlPath := filepath.Join(repoRoot, "examples", "music", "stage1_rooftop.cmml")
+	cmmlPath := filepath.Join(repoRoot, "internal", "cmml", "testdata", "csb_bench.cmml")
 	compiled, err := cmml.CompileFile(cmmlPath)
 	if err != nil {
 		t.Fatalf("cmml.CompileFile(%s): %v", cmmlPath, err)
@@ -206,7 +206,7 @@ func TestZ80CSBPerfBudgetAndTimerCadence(t *testing.T) {
 		cadenceFrames     = 180
 	)
 
-	// 1. Exact per-pair (tickTimerB + tickTimerA) T-state budget measurement on stage1_rooftop.cmml.
+	// 1. Exact per-pair (tickTimerB + tickTimerA) T-state budget measurement on csb_bench.cmml.
 	sim := newCSBPerfSim(img, soundBank, false)
 	sendCSBCmd(t, sim, csb.CmdInit, 0)
 	if (sim.RAM[0x1F00+int(csb.MBStatus)] & csb.StatusReady) == 0 {
@@ -233,7 +233,7 @@ func TestZ80CSBPerfBudgetAndTimerCadence(t *testing.T) {
 	p95T := sorted[(perfSampleTicks*95)/100]
 	medT := sorted[perfSampleTicks/2]
 
-	t.Logf("stage1_rooftop pair T-states (%d ticks): avg=%d (%.1f%% frame) median=%d p95=%d max=%d",
+	t.Logf("csb_bench pair T-states (%d ticks): avg=%d (%.1f%% frame) median=%d p95=%d max=%d",
 		perfSampleTicks, avgT, 100*float64(avgT)/z80CyclesPerNTSCFrame, medT, p95T, maxT)
 	if avgT > maxAvgPairTStates {
 		t.Errorf("avg (tickTimerB+tickTimerA) = %d T-states > budget %d T-states", avgT, maxAvgPairTStates)
@@ -260,7 +260,7 @@ func TestZ80CSBPerfBudgetAndTimerCadence(t *testing.T) {
 	}
 	cadenceA := float64(rtSim.TimerAClears) / float64(rtSim.TimerAOverflows)
 	cadenceB := float64(rtSim.TimerBClears) / float64(rtSim.TimerBOverflows)
-	t.Logf("stage1_rooftop real-time cadence (%d frames): TimerA=%d/%d (%.1f%%) TimerB=%d/%d (%.1f%%)",
+	t.Logf("csb_bench real-time cadence (%d frames): TimerA=%d/%d (%.1f%%) TimerB=%d/%d (%.1f%%)",
 		cadenceFrames,
 		rtSim.TimerAClears, rtSim.TimerAOverflows, cadenceA*100,
 		rtSim.TimerBClears, rtSim.TimerBOverflows, cadenceB*100)
@@ -462,7 +462,7 @@ func TestZ80CSBRingQueueCh3RecoveryAndStopPreservesSFX(t *testing.T) {
 func TestZ80CSBDesktopParityAndMultiCPUBuild(t *testing.T) {
 	img, _, soundBank := compileCSBForPerf(t)
 
-	// 1. Verify Desktop-vs-Z80 parity <= 5% over 120 NTSC frames on stage1_rooftop.
+	// 1. Verify Desktop-vs-Z80 parity <= 5% over 120 NTSC frames on csb_bench.
 	const parityFrames = 120
 	zSim := newCSBPerfSim(img, soundBank, true)
 	sendCSBCmd(t, zSim, csb.CmdInit, 0)
@@ -522,7 +522,7 @@ func TestZ80CSBDesktopParityAndMultiCPUBuild(t *testing.T) {
 	}
 	keyDiff := math.Abs(float64(gotKeyOns-zKeyOns)) / float64(zKeyOns)
 	tbDiff := math.Abs(float64(gotTimerB-zTimerB)) / float64(zTimerB)
-	t.Logf("stage1_rooftop parity (%d frames): KeyOns desktop=%d z80=%d (diff=%.2f%%), TimerB desktop=%d z80=%d (diff=%.2f%%)",
+	t.Logf("csb_bench parity (%d frames): KeyOns desktop=%d z80=%d (diff=%.2f%%), TimerB desktop=%d z80=%d (diff=%.2f%%)",
 		parityFrames, gotKeyOns, zKeyOns, keyDiff*100, gotTimerB, zTimerB, tbDiff*100)
 	if keyDiff > 0.05 {
 		t.Errorf("YM2612 Key-On parity diff %.2f%% > 5%% (desktop=%d z80=%d)", keyDiff*100, gotKeyOns, zKeyOns)

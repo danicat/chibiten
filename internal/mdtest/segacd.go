@@ -511,10 +511,9 @@ func BuildSegaCDDual(t *testing.T, cfg SegaCDDualBuildConfig) *SegaCDBuildResult
 	})
 }
 
-// BuildSegaCDProject builds a Sega CD project directory (such as
-// examples/aethervanguard or examples/cddemo), reading its chibiten.toml
-// manifest when present to support Dual-CPU 1M/1M, Dual-CPU 2M, WRAM-resident,
-// and Single-CPU 2M builds transparently.
+// BuildSegaCDProject builds a Sega CD project directory, reading its
+// chibiten.toml manifest when present to support Dual-CPU 1M/1M, Dual-CPU 2M,
+// WRAM-resident, and Single-CPU 2M builds transparently.
 func BuildSegaCDProject(t *testing.T, dir string) *SegaCDBuildResult {
 	t.Helper()
 

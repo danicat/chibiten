@@ -7,7 +7,7 @@
 **Chibiten** is a pure-Go 2D retro game engine and bare-metal compiler toolchain for Sega Mega Drive / Genesis (`.md` ROMs) and Sega CD / Mega-CD (`.iso` + `.cue` disc images). Write your game once in **Strict Hardware Go** (or the Ebitengine compatibility subset), iterate natively on desktop via [Ebitengine](https://ebitengine.org/), and compile directly to MC68000, Dual-68000, and Z80 machine code with zero C toolchains or external disc tools.
 
 - **Mega Drive / Genesis:** Single-binary `.md` ROMs (`7.67 MHz` MC68000 + `3.58 MHz` Z80 `.csb` FM/PSG audio).
-- **Sega CD / Mega-CD:** Native Dual-CPU `1M/1M` and `2M` Word RAM engine (`segacd`), ISO-9660 streaming (`disc`), hardware Graphics ASIC scaling/rotation (`asic`), 8-channel stereo RF5C164 PCM (`audio/pcm`), Backup RAM (`sram`), and a clean-room Universal Sega CD BIOS (`examples/cdbios`).
+- **Sega CD / Mega-CD:** Native Dual-CPU `1M/1M` and `2M` Word RAM engine (`segacd`), ISO-9660 streaming (`disc`), hardware Graphics ASIC scaling/rotation (`asic`), 8-channel stereo RF5C164 PCM (`audio/pcm`), Backup RAM (`sram`), and a clean-room Universal Sega CD BIOS (`internal/bios/cdbios`).
 - **Experimental hardware extensions (`chibiten/x`):** Opt-in Shadow/Highlight + CRAM-dot-free HBlank raster palette splits (`x/palette`) and 512-color Direct Color CRAM DMA (`x/directcolor`).
 - **Agent-ready verification:** Sub-second 68000 symbol profiling (`chibiten check -profile`) and headless libretro Genesis Plus GX verification with scripted inputs, audio RMS, and PNG captures (`chibiten verify`).
 
@@ -27,34 +27,21 @@ chibiten init mygame && cd mygame
 chibiten run .
 chibiten build -o mygame.md .
 
-# Build a Dual-CPU Sega CD .iso + .cue disc image from the repository examples
-chibiten check -target segacd -profile -top 10 ./examples/aethervanguard
-chibiten build -target segacd -o build/aethervanguard.iso ./examples/aethervanguard
+# Build a Sega CD .iso + .cue disc image and clean-room Universal Sega CD BIOS
+chibiten check -target segacd -profile -top 10 .
+chibiten build -target segacd -o build/mygame.iso .
+chibiten bios build -o build/chibiten_cd_bios.bin
 ```
 
 ---
 
 ## Showcase
 
-### Sega CD (Dual-CPU 1M/1M, Graphics ASIC & Clean-Room BIOS)
+### Clean-Room Universal Sega CD BIOS ("Awakening in Orbit")
 
-| Aether Vanguard (Dual-CPU 1M/1M Shmup, 60 FPS) | Chibiten Universal Sega CD BIOS ("Awakening in Orbit") |
+| Boot Intro (`x/palette` Aurora + Direct Color Option) | Home Menu & CD Player (`internal/bios/cdbios`) |
 | :---: | :---: |
-| ![Aether Vanguard gameplay](docs/assets/aethervanguard_gameplay.gif) | ![Chibiten Universal Sega CD BIOS intro](docs/assets/cdbios_intro.gif) |
-
-| Aether Vanguard: Title Screen | Aether Vanguard: Stage 1A Station Escape | Chibiten CD BIOS: Home Menu (`x/palette` Aurora) |
-| :---: | :---: | :---: |
-| ![Aether Vanguard title](docs/assets/aethervanguard_title.png) | ![Aether Vanguard Stage 1A](docs/assets/aethervanguard_screenshot.png) | ![Chibiten CD BIOS home](docs/assets/cdbios_home.png) |
-
-### Sega Mega Drive / Genesis (Cartridge ROMs, 60 FPS)
-
-| Chibi Tenshi (Paprika, Shoyu & Sophie, 60 FPS) | Starblade (Horizontal Shmup, 60 FPS) | Relic Run (Action-Platformer, 60 FPS) |
-| :---: | :---: | :---: |
-| ![Chibi Tenshi gameplay](docs/assets/chibitenshi_gameplay.gif) | ![Starblade gameplay](docs/assets/starblade_gameplay.gif) | ![Relic Run gameplay](docs/assets/relicrun_gameplay.gif) |
-
-| Chibi Tenshi: Title (`x/palette` Sky Gradient) | Chibi Tenshi: Cat-Girl Form | Chibi Tenshi: Pure Cat Form |
-| :---: | :---: | :---: |
-| ![Chibi Tenshi title](docs/assets/chibitenshi_title.png) | ![Chibi Tenshi gameplay](docs/assets/chibitenshi_screenshot.png) | ![Chibi Tenshi cat form](docs/assets/chibitenshi_cat_form.png) |
+| ![Chibiten Universal Sega CD BIOS intro](docs/assets/cdbios_intro.gif) | ![Chibiten CD BIOS home](docs/assets/cdbios_home.png) |
 
 ---
 
@@ -172,18 +159,9 @@ Zero cost when unused: importing standard `chibiten` or `segacd` pulls zero `x/`
 - [`chibiten/hw/mcd`](https://pkg.go.dev/github.com/danicat/chibiten/hw/mcd): direct Sega CD Gate Array, Word RAM handoff (`DMNA`/`RET`), COMM IPC (`SendIPCCommand`/`SendIPCWithWordRAM`), RF5C164 PCM, and Graphics ASIC registers.
 - [`chibiten/hw/z80`](https://pkg.go.dev/github.com/danicat/chibiten/hw/z80): Z80 audio coprocessor worker and host primitives (`z80.Launch` multi-CPU compiler intrinsic).
 
-### Examples and recipes
+### Clean-room Universal Sega CD BIOS
 
-| Example | Platform | Description | Features exercised |
-| :--- | :--- | :--- | :--- |
-| [`examples/aethervanguard`](examples/aethervanguard) | Sega CD | Native Dual-CPU `1M/1M` space shooter | `segacd` (`SubApp`/`MainApp`, dynamic `1M <-> 2M` ASIC Earth), `disc.Cache`, 16-slot `audio/pcm` SFX, multi-act Z80 `.csb` music, Window HUD, `_BURAM` |
-| [`examples/cdbios`](examples/cdbios) | Sega CD BIOS | Clean-room Universal Sega CD BIOS UI | `x/palette` HBlank aurora + Shadow/Highlight, opt-in `-directcolor` 512-color intro (`x/directcolor`), CD Player, `_BURAM` Memory Manager, `<= 64 KB` Main ROM |
-| [`examples/cddemo`](examples/cddemo) | Sega CD | Single-CPU Tier-1 Sega CD showcase | `disc` ISO-9660 file loading, Red Book CD-DA (`audio.PlayTrack`), `sram` Backup RAM, parallax starfield |
-| [`examples/chibitenshi`](examples/chibitenshi) | Mega Drive | Cozy 5-biome sky-cloud platformer starring Paprika, Shoyu & Sophie | ROM-backed `tilemap.Map` + `Scroller`, `x/palette` HBlank sky gradients, dual-form physics, 10-channel Z80 `.csb` soundtrack, `scene.Director`, `sram` |
-| [`examples/starblade`](examples/starblade) | Mega Drive | Horizontal arcade shoot-'em-up | 3-layer parallax scrolling, `actor` pools, `sprite`, `fixed` math, Z80 `.csb` soundtrack + SFX, `sram` |
-| [`examples/relicrun`](examples/relicrun) | Mega Drive | Side-scrolling action-platformer | ROM-backed `tilemap.Map` + `Scroller`, `physics` slopes & one-way platforms, Z80 `.csb` audio, `ui` HUD, `scene` fades |
-| [`examples/ebiten_starter`](examples/ebiten_starter) | Mega Drive | Standard Ebitengine compatibility starter | Compiles `github.com/hajimehoshi/ebiten/v2` code directly to a Mega Drive ROM |
-| [`examples/recipes/`](examples/recipes) | Mega Drive | Focused feature recipes | `parallax`, `sprite_hud`, `sram_save`, `audio_sfx` |
+- [`internal/bios/cdbios`](internal/bios/cdbios): Clean-room Universal Sega CD BIOS UI built in Strict Hardware Go (`x/palette` HBlank aurora + Shadow/Highlight, opt-in `-directcolor` 512-color intro via `x/directcolor`, CD Player, `_BURAM` Memory Manager, `<= 64 KB` Main ROM).
 
 ### Architecture and specifications
 

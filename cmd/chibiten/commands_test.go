@@ -249,10 +249,10 @@ func TestCheckProfileTopSegaCDDual(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aetherDir := filepath.Join(filepath.Dir(filepath.Dir(wd)), "examples", "aethervanguard")
+	dualDir := filepath.Join(filepath.Dir(filepath.Dir(wd)), "internal", "mdtest", "testdata", "scd_dual")
 
 	var out, errBuf bytes.Buffer
-	code := run([]string{"check", "-target", "segacd", "-profile", "-top", "5", aetherDir}, &out, &errBuf)
+	code := run([]string{"check", "-target", "segacd", "-profile", "-top", "5", dualDir}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("chibiten check -target segacd -profile -top 5 failed (code=%d): stderr=%s", code, errBuf.String())
 	}

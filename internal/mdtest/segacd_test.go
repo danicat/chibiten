@@ -121,9 +121,9 @@ func TestBuildSegaCDProjectDualCPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoRoot := filepath.Dir(filepath.Dir(wd))
-	avDir := filepath.Join(repoRoot, "examples", "aethervanguard")
+	dualDir := filepath.Join(repoRoot, "internal", "mdtest", "testdata", "scd_dual")
 
-	res := BuildSegaCDProject(t, avDir)
+	res := BuildSegaCDProject(t, dualDir)
 	if res.Mode != "dual-cpu" || res.WordRAM != "1m" {
 		t.Fatalf("unexpected build mode=%q wordRAM=%q, want dual-cpu / 1m", res.Mode, res.WordRAM)
 	}
@@ -147,16 +147,16 @@ func TestBuildSegaCDDualConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoRoot := filepath.Dir(filepath.Dir(wd))
-	avDir := filepath.Join(repoRoot, "examples", "aethervanguard")
+	dualDir := filepath.Join(repoRoot, "internal", "mdtest", "testdata", "scd_dual")
 
 	res := BuildSegaCDDual(t, SegaCDDualBuildConfig{
-		Dir:         avDir,
-		Title:       "AETHER VANGUARD",
+		Dir:         dualDir,
+		Title:       "SCD DUAL PARITY",
 		Region:      "us",
 		WordRAM:     "1m",
-		MainPackage: "./view/cmd",
-		SubPackage:  "./sim/cmd",
-		DataDir:     filepath.Join(avDir, "data"),
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+		DataDir:     filepath.Join(dualDir, "data"),
 	})
 	if res.Mode != "dual-cpu" || res.WordRAM != "1m" {
 		t.Fatalf("BuildSegaCDDual mode=%q wordRAM=%q, want dual-cpu/1m", res.Mode, res.WordRAM)
@@ -164,7 +164,7 @@ func TestBuildSegaCDDualConfig(t *testing.T) {
 	if res.MainBinSize == 0 || res.SubBinSize == 0 {
 		t.Fatalf("expected non-zero MAIN.BIN (%d) and SUB.BIN (%d)", res.MainBinSize, res.SubBinSize)
 	}
-	if _, err := res.ISO.ReadFile("BOOT.PAK"); err != nil {
-		t.Fatalf("expected data file BOOT.PAK in ISO: %v", err)
+	if _, err := res.ISO.ReadFile("MUSIC.CSB"); err != nil {
+		t.Fatalf("expected data file MUSIC.CSB in ISO: %v", err)
 	}
 }
