@@ -164,8 +164,9 @@ const (
 	ASICImgRelOff       uint32 = 0x05000 // +20 KB: 12 KB column-major image output (up to 384 tiles)
 	ASICLegacyImgRelOff uint32 = 0x08000 // Legacy WRAM-layout ($00000) image output offset
 
-	CDSectorBytes uint32 = 2048
-	BackupRAMSize uint32 = 8192
+	CDSectorBytes       uint32 = 2048
+	BackupRAMSize       uint32 = 8192 // 8 KB internal Backup RAM hardware window (Word RAM staging slot)
+	BackupRAMUsableSize uint32 = 8000 // 125 * 64-byte _BURAM file blocks (blocks 125..127 hold directory/format header)
 	PRGStreamBase uint32 = 0x010000 // Safe start of Sub-CPU PRG-RAM streaming cache ($010000..$07FFFF)
 	PRGStreamEnd  uint32 = 0x080000 // End of 512 KB Sub-CPU PRG-RAM
 
@@ -366,15 +367,15 @@ type DualCommand struct {
 	Pad0      uint16 // Player 1 held button bitmask (2-byte InputSnapshot wire word)
 	Pad1      uint16 // Player 2 held button bitmask
 	FrameSeq  uint16 // Monotonic frame sequence counter mod 65536
-	FrameSize uint16 // Expected FrameState byte size
+	FrameSize uint32 // Expected FrameState byte size (lo16 in COMCMD4, hi16 in COMCMD5)
 }
 
 // DualStatus is one Sub-68K -> Main-68K per-frame completion packet carried in COMSTAT0..7.
 type DualStatus struct {
 	Status         uint16 // DualStatusOK or error code
 	Flags          uint16 // DualSubFlag*
-	TileStageUsed  uint16 // Bytes written to active bank tile-stage this frame
-	MirroredCSBLen uint16 // Active mirrored .CSB byte length (0 if unused)
+	TileStageUsed  uint32 // Bytes written to active bank tile-stage this frame (lo16 in COMSTAT2, hi8 in COMSTAT7 low byte)
+	MirroredCSBLen uint32 // Active mirrored .CSB byte length (lo16 in COMSTAT3, hi8 in COMSTAT7 high byte)
 	AudioCueCmd    uint16 // Optional Z80 audio cue command ID forwarded to Main
 	AudioCueArg    uint16 // Optional Z80 audio cue argument forwarded to Main
 	FrameSeqAck    uint16 // Echoed FrameSeq

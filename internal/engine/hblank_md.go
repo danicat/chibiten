@@ -30,7 +30,9 @@ var (
 
 func resetHBlankPlatform() {
 	mdHBlankUserFn = nil
-	md.ClearHBlankSplits()
+	if hblankSplitsUsed {
+		md.ClearHBlankSplits()
+	}
 	md.SetHBlankCallback(0, nil)
 }
 
@@ -45,10 +47,12 @@ func FlushHBlankMD() {
 	if !hblankUsed || !hblank.dirty {
 		return
 	}
-	if hblank.entryCount == 0 {
-		md.ClearHBlankSplits()
-	} else {
-		md.SetHBlankSplits(hblank.entries[:hblank.entryCount], hblank.palettes[:hblank.palCount])
+	if hblankSplitsUsed {
+		if hblank.entryCount == 0 {
+			md.ClearHBlankSplits()
+		} else {
+			md.SetHBlankSplits(hblank.entries[:hblank.entryCount], hblank.palettes[:hblank.palCount])
+		}
 	}
 	if hblank.callback != nil {
 		mdHBlankUserFn = hblank.callback
@@ -72,6 +76,15 @@ func FinishHBlankFrameMD(prevMask uint8) uint8 {
 		return ActiveHBlankRestoreMask()
 	}
 	return prevMask
+}
+
+// ApplyLine0HBlankSplitsMD re-applies any Line-0 HBlank splits after base VDP flushes,
+// gated directly by hblankUsed so unused HBlank tables remain trimmable from WRAM.
+func ApplyLine0HBlankSplitsMD() {
+	if !hblankSplitsUsed {
+		return
+	}
+	md.ApplyLine0HBlankSplits()
 }
 
 // SetPaletteRaw immediately writes a BGR333 color to CRAM palette pal (0..3), index idx (0..15).

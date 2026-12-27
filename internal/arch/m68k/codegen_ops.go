@@ -1648,8 +1648,27 @@ func (fc *funcCompiler) emitRuntimeBinCall(v *ir.Value, sym string) error {
 	return fc.storeFromDReg(v, D0)
 }
 
+func (fc *funcCompiler) emitShiftSaturate(op ir.OpKind, sz Size, dst DReg) {
+	if op == ir.OpSar {
+		_ = fc.em.Tst(sz, Dn(dst))
+		_ = fc.em.Scc(CondMI, Dn(dst))
+		if sz == SizeW || sz == SizeL {
+			_ = fc.em.ExtW(dst)
+		}
+		if sz == SizeL {
+			_ = fc.em.ExtL(dst)
+		}
+		return
+	}
+	_ = fc.em.Clr(sz, Dn(dst))
+}
+
 func (fc *funcCompiler) emitShiftImmLong(op ir.OpKind, cnt uint8, dst DReg) error {
 	if cnt == 0 {
+		return nil
+	}
+	if cnt >= 32 {
+		fc.emitShiftSaturate(op, SizeL, dst)
 		return nil
 	}
 	if cnt <= 8 {
@@ -1712,11 +1731,23 @@ func (fc *funcCompiler) emitShift(v *ir.Value) error {
 	if err != nil {
 		return err
 	}
+	bitWidth := int64(sz) * 8
 
 	if v.Args[1].Op == ir.OpConstInt {
 		cnt := v.Args[1].AuxInt
 		if cnt < 0 {
 			return fmt.Errorf("negative shift count %d", cnt)
+		}
+		if cnt >= bitWidth {
+			if v.Op == ir.OpSar {
+				if err := fc.loadToDReg(v.Args[0], dst); err != nil {
+					return err
+				}
+				fc.emitShiftSaturate(v.Op, sz, dst)
+			} else {
+				_ = fc.em.Clr(sz, Dn(dst))
+			}
+			return fc.storeFromDReg(v, dst)
 		}
 		if err := fc.loadToDReg(v.Args[0], dst); err != nil {
 			return err
@@ -1736,25 +1767,25 @@ func (fc *funcCompiler) emitShift(v *ir.Value) error {
 			}
 			return fc.storeFromDReg(v, dst)
 		}
-		if cnt <= 16 {
-			_ = fc.emitShiftImmOp(v.Op, sz, 8, dst)
-			_ = fc.emitShiftImmOp(v.Op, sz, uint8(cnt-8), dst)
-			return fc.storeFromDReg(v, dst)
-		}
+		// sz == SizeW and 9 <= cnt <= 15.
+		_ = fc.emitShiftImmOp(v.Op, sz, 8, dst)
+		_ = fc.emitShiftImmOp(v.Op, sz, uint8(cnt-8), dst)
+		return fc.storeFromDReg(v, dst)
 	}
 
+	cntSz, err := scalarSize(v.Args[1].Type)
+	if err != nil {
+		return err
+	}
 	cntReg := D1
 	if dst == D1 {
 		cntReg = D0
 	}
 	rhsPreloaded := false
 	arg0Preloaded := false
-	if v.Args[1].Op != ir.OpConstInt {
-		var err error
-		cntReg, _, rhsPreloaded, arg0Preloaded, err = fc.prepareBinOpOperands(v.Args[0], v.Args[1], dst, cntReg)
-		if err != nil {
-			return err
-		}
+	cntReg, _, rhsPreloaded, arg0Preloaded, err = fc.prepareBinOpOperands(v.Args[0], v.Args[1], dst, cntReg)
+	if err != nil {
+		return err
 	}
 	if !arg0Preloaded {
 		if err := fc.loadToDReg(v.Args[0], dst); err != nil {
@@ -1766,6 +1797,45 @@ func (fc *funcCompiler) emitShift(v *ir.Value) error {
 			return err
 		}
 	}
+	if fc.shiftCountBounded(v.Args[1], bitWidth, 0) {
+		switch v.Op {
+		case ir.OpShl:
+			_ = fc.em.LslReg(sz, cntReg, dst)
+		case ir.OpShr:
+			_ = fc.em.LsrReg(sz, cntReg, dst)
+		case ir.OpSar:
+			_ = fc.em.AsrReg(sz, cntReg, dst)
+		}
+		return fc.storeFromDReg(v, dst)
+	}
+	// M68k register shifts mask the count modulo 64; saturate counts >= bitWidth to match Go semantics.
+	if dst != cntReg {
+		// Execute shift first (ASR preserves sign bit; LSL/LSR will be cleared on rare cnt >= bitWidth),
+		// eliminating BraS and saving 2 bytes + 10 cycles on every hot shift.
+		doneLbl := fc.em.NewLabel()
+		switch v.Op {
+		case ir.OpShl:
+			_ = fc.em.LslReg(sz, cntReg, dst)
+		case ir.OpShr:
+			_ = fc.em.LsrReg(sz, cntReg, dst)
+		case ir.OpSar:
+			_ = fc.em.AsrReg(sz, cntReg, dst)
+		}
+		_ = fc.em.CmpI(cntSz, uint32(bitWidth), Dn(cntReg))
+		_ = fc.em.BccS(CondLO, doneLbl)
+		if v.Op == ir.OpSar {
+			_ = fc.em.MoveQ(int8(bitWidth-1), cntReg)
+			_ = fc.em.AsrReg(sz, cntReg, dst)
+		} else {
+			_ = fc.em.Clr(sz, Dn(dst))
+		}
+		_ = fc.em.Bind(doneLbl)
+		return fc.storeFromDReg(v, dst)
+	}
+	satLbl := fc.em.NewLabel()
+	doneLbl := fc.em.NewLabel()
+	_ = fc.em.CmpI(cntSz, uint32(bitWidth), Dn(cntReg))
+	_ = fc.em.BccS(CondHS, satLbl)
 	switch v.Op {
 	case ir.OpShl:
 		_ = fc.em.LslReg(sz, cntReg, dst)
@@ -1774,7 +1844,84 @@ func (fc *funcCompiler) emitShift(v *ir.Value) error {
 	case ir.OpSar:
 		_ = fc.em.AsrReg(sz, cntReg, dst)
 	}
+	_ = fc.em.BraS(doneLbl)
+	_ = fc.em.Bind(satLbl)
+	fc.emitShiftSaturate(v.Op, sz, dst)
+	_ = fc.em.Bind(doneLbl)
 	return fc.storeFromDReg(v, dst)
+}
+
+// isUnsignedIRType reports whether t is an unsigned integer IR type.
+func isUnsignedIRType(t *ir.Type) bool {
+	return t != nil && (t.Kind == ir.TypeU8 || t.Kind == ir.TypeU16 || t.Kind == ir.TypeU32)
+}
+
+// shiftCountBounded reports whether shift count v is statically provable to lie in [0, bitWidth-1].
+func (fc *funcCompiler) shiftCountBounded(v *ir.Value, bitWidth int64, depth int) bool {
+	if v == nil || depth >= 6 {
+		return false
+	}
+	switch v.Op {
+	case ir.OpCopy:
+		return len(v.Args) == 1 && fc.shiftCountBounded(v.Args[0], bitWidth, depth+1)
+	case ir.OpConvert:
+		return len(v.Args) == 1 && fc.shiftCountBounded(v.Args[0], bitWidth, depth+1)
+	case ir.OpConstInt:
+		return v.AuxInt >= 0 && v.AuxInt < bitWidth
+	case ir.OpAnd:
+		for _, a := range v.Args {
+			if a != nil && a.Op == ir.OpConstInt && a.AuxInt >= 0 && a.AuxInt < bitWidth {
+				return true
+			}
+		}
+		return false
+	case ir.OpShr:
+		if len(v.Args) == 2 && v.Args[1] != nil && v.Args[1].Op == ir.OpConstInt &&
+			v.Args[0] != nil && isUnsignedIRType(v.Args[0].Type) {
+			srcBits := int64(v.Args[0].Type.Size) * 8
+			if srcBits > 0 && v.Args[1].AuxInt >= 0 && v.Args[1].AuxInt < srcBits {
+				maxVal := int64((uint64(1)<<uint(srcBits-v.Args[1].AuxInt)) - 1)
+				if maxVal < bitWidth {
+					return true
+				}
+			}
+		}
+		return false
+	case ir.OpInvalid:
+		if fc == nil || fc.fn == nil || v.Block == nil {
+			return false
+		}
+		ownerBlk := v.Block
+		paramIdx := -1
+		for idx, p := range ownerBlk.Params {
+			if p == v {
+				paramIdx = idx
+				break
+			}
+		}
+		if paramIdx < 0 {
+			return false
+		}
+		sawPred := false
+		for _, b := range fc.fn.Blocks {
+			if b.Term.Kind == ir.TermJump && b.Term.Target == ownerBlk {
+				if paramIdx >= len(b.Term.Args) {
+					return false
+				}
+				sawPred = true
+				arg := b.Term.Args[paramIdx]
+				if arg == v {
+					continue
+				}
+				if !fc.shiftCountBounded(arg, bitWidth, depth+1) {
+					return false
+				}
+			}
+		}
+		return sawPred
+	default:
+		return false
+	}
 }
 
 func (fc *funcCompiler) emitShiftImmOp(op ir.OpKind, sz Size, cnt uint8, dst DReg) error {
@@ -3303,7 +3450,126 @@ func (fc *funcCompiler) canTailCall(b *ir.BasicBlock) (*ir.Value, bool) {
 			}
 		}
 	}
+	// Disallow tail calls if any argument may carry a pointer into the current stack frame,
+	// because tearing down our frame before jumping to callee would cause a stack use-after-free.
+	if fc.argsMayReferToFrame(last.Args) {
+		return nil, false
+	}
 	return last, true
+}
+
+func (fc *funcCompiler) argsMayReferToFrame(args []*ir.Value) bool {
+	rootFrameSlot := func(p *ir.Value) (isLocal bool, isParam bool, idx int) {
+		seen := make(map[int]bool)
+		for p != nil && !seen[p.ID] {
+			seen[p.ID] = true
+			switch p.Op {
+			case ir.OpAddrLocal:
+				return true, false, int(p.AuxInt)
+			case ir.OpParamAddr:
+				return false, true, int(p.AuxInt)
+			case ir.OpFieldPtr, ir.OpIndexPtr, ir.OpPtrAdd, ir.OpCopy, ir.OpConvert:
+				if len(p.Args) == 0 {
+					return false, false, -1
+				}
+				p = p.Args[0]
+			default:
+				return false, false, -1
+			}
+		}
+		return false, false, -1
+	}
+
+	taintedLocal := make(map[int]bool)
+	taintedParam := make(map[int]bool)
+
+	var valFromFrame func(v *ir.Value, seen map[int]bool) bool
+	valFromFrame = func(v *ir.Value, seen map[int]bool) bool {
+		if v == nil || seen[v.ID] {
+			return false
+		}
+		seen[v.ID] = true
+		if v.Op == ir.OpInvalid && v.Block != nil {
+			pi := -1
+			for idx, p := range v.Block.Params {
+				if p == v {
+					pi = idx
+					break
+				}
+			}
+			if pi >= 0 {
+				for _, pb := range fc.fn.Blocks {
+					if pb.Term.Kind == ir.TermJump && pb.Term.Target == v.Block && pi < len(pb.Term.Args) {
+						if valFromFrame(pb.Term.Args[pi], seen) {
+							return true
+						}
+					}
+				}
+			}
+			return false
+		}
+		switch v.Op {
+		case ir.OpAddrLocal, ir.OpParamAddr:
+			return true
+		case ir.OpCopy, ir.OpConvert, ir.OpFieldPtr, ir.OpIndexPtr, ir.OpPtrAdd,
+			ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
+			for _, a := range v.Args {
+				if valFromFrame(a, seen) {
+					return true
+				}
+			}
+		case ir.OpLoad:
+			if len(v.Args) > 0 {
+				if isL, isP, slot := rootFrameSlot(v.Args[0]); (isL && taintedLocal[slot]) || (isP && taintedParam[slot]) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	// Propagate frame-address taint through stores and copies into local/param stack slots.
+	for changed := true; changed; {
+		changed = false
+		for _, blk := range fc.fn.Blocks {
+			for _, ins := range blk.Instrs {
+				switch ins.Op {
+				case ir.OpStore:
+					if len(ins.Args) >= 2 && valFromFrame(ins.Args[1], make(map[int]bool)) {
+						isL, isP, slot := rootFrameSlot(ins.Args[0])
+						if isL && !taintedLocal[slot] {
+							taintedLocal[slot] = true
+							changed = true
+						} else if isP && !taintedParam[slot] {
+							taintedParam[slot] = true
+							changed = true
+						}
+					}
+				case ir.OpMemCopy, ir.OpMemCopyDyn:
+					if len(ins.Args) >= 2 {
+						sL, sP, sSlot := rootFrameSlot(ins.Args[1])
+						if (sL && taintedLocal[sSlot]) || (sP && taintedParam[sSlot]) {
+							dL, dP, dSlot := rootFrameSlot(ins.Args[0])
+							if dL && !taintedLocal[dSlot] {
+								taintedLocal[dSlot] = true
+								changed = true
+							} else if dP && !taintedParam[dSlot] {
+								taintedParam[dSlot] = true
+								changed = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	for _, arg := range args {
+		if valFromFrame(arg, make(map[int]bool)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (fc *funcCompiler) emitTailCall(v *ir.Value) error {

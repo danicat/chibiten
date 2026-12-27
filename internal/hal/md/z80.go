@@ -27,16 +27,19 @@ func waitZ80BusGrant() {
 
 var z80BusPinDepth uint8
 
-// Z80BusRequest writes 0x0100 to Z80BusReq and waits (bounded) until bit 8 clears.
+// Z80BusRequest asserts BUSREQ, releases Z80 RESET (so a reset-held Z80 cannot hang BUSREQ),
+// and waits (bounded) until bit 8 clears.
 func Z80BusRequest() {
 	reg.Write16(Z80BusReq, 0x0100)
+	reg.Write16(Z80Reset, 0x0100)
 	waitZ80BusGrant()
 }
 
 // Z80BusRelease writes 0x0000 to Z80BusReq to return bus control to the Z80,
-// unless an outer caller currently holds the bus pinned via Z80BusPin.
+// unless an outer caller currently holds the bus pinned or locked (Z80BusPin,
+// YM2612LockBus, or XGMLockBus).
 func Z80BusRelease() {
-	if z80BusPinDepth > 0 {
+	if (z80BusPinDepth | ymBusLockDepth | xgmBusLockDepth) != 0 {
 		return
 	}
 	reg.Write16(Z80BusReq, 0x0000)
@@ -55,12 +58,12 @@ func Z80BusPin() {
 }
 
 // Z80BusUnpin decrements the Z80 bus pin count and releases bus control back
-// to the Z80 once no pin or YM2612 bus lock remains held.
+// to the Z80 once no pin, YM2612 bus lock, or XGM bus lock remains held.
 func Z80BusUnpin() {
 	if z80BusPinDepth > 0 {
 		z80BusPinDepth--
 	}
-	if z80BusPinDepth == 0 && ymBusLockDepth == 0 {
+	if z80BusPinDepth == 0 && ymBusLockDepth == 0 && xgmBusLockDepth == 0 {
 		reg.Write16(Z80BusReq, 0x0000)
 	}
 }

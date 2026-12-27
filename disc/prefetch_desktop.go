@@ -16,26 +16,49 @@
 
 package disc
 
+import "io/fs"
+
 const desktopWordRAM2MSize uint32 = 0x40000
 
 type prefetchEntry struct {
 	name  string
 	size  uint32
 	state uint8
+	data  []byte
 }
 
 func (p *Prefetcher) platformQueue(name string) error {
-	sz, ok := FileSize(name)
-	if !ok {
+	desktopMu.RLock()
+	fsys := desktopFS
+	desktopMu.RUnlock()
+	if fsys == nil {
 		return ErrNotFound
 	}
+	resolved, fi, err := resolveDesktopEntry(fsys, name)
+	if err != nil {
+		if err == ErrInvalidName {
+			return ErrInvalidName
+		}
+		return ErrNotFound
+	}
+	sz := uint32(fi.Size())
 	if sz > desktopWordRAM2MSize {
 		return ErrArenaFull
 	}
+	notifyDesktopAccess()
+	var data []byte
+	if sz > 0 {
+		raw, rerr := fs.ReadFile(fsys, resolved)
+		if rerr != nil {
+			return ErrReadFailed
+		}
+		data = raw
+	}
 	p.entries[p.count] = prefetchEntry{
 		name:  name,
-		size:  sz,
+		size:  uint32(len(data)),
 		state: prefetchReady,
+		data:  data,
 	}
 	p.count++
 	return nil
@@ -67,10 +90,5 @@ func (p *Prefetcher) platformTakeAt(idx int, offset uint32) (string, bool) {
 	if offset > desktopWordRAM2MSize || e.size > desktopWordRAM2MSize-offset {
 		return "", false
 	}
-	buf := make([]byte, e.size)
-	n, err := ReadFile(e.name, buf)
-	if err != nil {
-		return "", false
-	}
-	return string(buf[:n]), true
+	return string(e.data), true
 }

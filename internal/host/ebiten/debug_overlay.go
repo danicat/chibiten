@@ -144,11 +144,11 @@ func (r *VDPRenderer) drawSATBoxes(activeW int) {
 		if visited == 0 && w0 == 0 && w1 == 0 && w2 == 0 && w3 == 0 {
 			break
 		}
-		sy := int(w0&0x03FF) - 128
+		sy := int(w0&0x01FF) - 128
 		if r.Interlace2 {
 			sy = (int(w0&0x03FF) - 256) >> 1
 		}
-		sx := int(w3&0x03FF) - 128
+		sx := int(w3&0x01FF) - 128
 		wPx := (int((w1>>10)&0x03) + 1) * 8
 		hPx := (int((w1>>8)&0x03) + 1) * 8
 

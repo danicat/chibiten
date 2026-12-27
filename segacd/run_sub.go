@@ -131,6 +131,13 @@ func (c *SubContext) writeMirroredCSBFromAddr(srcAddr, length uint32) error {
 
 func (c *SubContext) platformWriteMirroredCSB(data []byte) error {
 	n := uint32(len(data))
+	if n == 0 {
+		c.csbPendingSrcAddr = 0
+		c.csbPendingLen = 0
+		c.host.csbPendingInBuf = false
+		c.csbDirty = c.mode == Mode1M && !c.inInit
+		return nil
+	}
 	if n > subCSBPendingCap {
 		return ErrCSBOverflow
 	}
@@ -155,6 +162,13 @@ func (c *SubContext) platformWriteMirroredCSB(data []byte) error {
 }
 
 func (c *SubContext) platformWriteMirroredCSBString(data string) error {
+	if len(data) == 0 {
+		c.csbPendingSrcAddr = 0
+		c.csbPendingLen = 0
+		c.host.csbPendingInBuf = false
+		c.csbDirty = c.mode == Mode1M && !c.inInit
+		return nil
+	}
 	srcAddr := reg.StringDataAddr(data)
 	return c.writeMirroredCSBFromAddr(srcAddr, uint32(len(data)))
 }
@@ -240,7 +254,9 @@ func runSubHW(
 		hwMode = mcd.WordRAM2M
 		wordBase = mcd.SubWordRAM2MBase
 	}
-	_ = mcd.SubSetWordRAMMode(hwMode)
+	if mcd.SubWordRAMMode() != hwMode {
+		_ = mcd.SubSetWordRAMMode(hwMode)
+	}
 
 	// Zero initial FrameState in both 1M banks (or 2M Word RAM after Main hands DMNA=1) before Init.
 	if cfg.Mode == Mode1M {
@@ -288,7 +304,7 @@ func runSubHW(
 	mcd.DualSubSignalReady(mcd.DualStatus{
 		Status:         mcd.DualStatusOK,
 		Flags:          bootFlags,
-		MirroredCSBLen: uint16(ctx.mirroredCSBLen),
+		MirroredCSBLen: ctx.mirroredCSBLen,
 	})
 
 	var lastSeq uint8
@@ -414,8 +430,8 @@ func runSubHW(
 		if mcd.SubWordRAMBank() != 0 {
 			st.Flags |= mcd.DualSubFlagBank1
 		}
-		st.TileStageUsed = uint16(ctx.tileStageUsed)
-		st.MirroredCSBLen = uint16(ctx.mirroredCSBLen)
+		st.TileStageUsed = ctx.tileStageUsed
+		st.MirroredCSBLen = ctx.mirroredCSBLen
 		st.FrameSeqAck = cmd.FrameSeq
 
 		mcd.DualSubSignalDone(seq, st)

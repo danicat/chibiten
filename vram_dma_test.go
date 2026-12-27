@@ -18,9 +18,11 @@ package chibiten
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/danicat/chibiten/internal/hal/md"
+	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
 )
 
 func TestDMASchedulerBudgetPriorityAndDeferral(t *testing.T) {
@@ -238,5 +240,168 @@ func TestDMASchedulerTileSlotEnqueueAndDrain(t *testing.T) {
 			}()
 			bad()
 		}()
+	}
+}
+
+func TestDMABudgetNoStarvationWhenRemBudgetLessThanJobLeqCap(t *testing.T) {
+	t.Setenv("CHIBITEN_UNRESTRICTED", "")
+	ResetUnrestrictedDesktop()
+	t.Cleanup(ResetUnrestrictedDesktop)
+
+	vdp := ebitenhost.NewVDPRenderer()
+	attachDesktopVDP(vdp)
+	t.Cleanup(func() { attachDesktopVDP(nil) })
+
+	var s Screen
+	s.resetAll()
+
+	// Create 640 B of SAT overhead so remBudget = 7200 - 640 = 6560 < 7200 == capBytes.
+	for slot := uint8(0); slot < 80; slot++ {
+		s.SetSprite(slot, int16(slot), 10, 1, 1, 1, 0, false, false, false)
+	}
+	// Queue a 7200-byte (225 tiles) transfer: remBudget (6560) < bytes (7200) <= capBytes (7200).
+	// Previously this livelocked forever flushing 0 bytes/frame!
+	payload := bytes.Repeat([]byte{0x5A}, DefaultNTSCVBlankDMABytes)
+	s.QueueTileBytesDMA(1, payload)
+
+	flushScreen(&s)
+
+	if s.LastFrameDMABytes() != DefaultNTSCVBlankDMABytes {
+		t.Fatalf("head 7200 B job starved: LastFrameDMABytes = %d, want %d", s.LastFrameDMABytes(), DefaultNTSCVBlankDMABytes)
+	}
+	if s.PendingDMABytes() != 0 {
+		t.Fatalf("head 7200 B job left %d pending bytes, want 0", s.PendingDMABytes())
+	}
+	if vdp.VRAM[32] != 0x5A || vdp.VRAM[32+DefaultNTSCVBlankDMABytes-1] != 0x5A {
+		t.Fatalf("7200 B payload did not land intact in VRAM")
+	}
+
+	// Same check for QueueTileDMA (string source) with explicit SetDMABudget(4096) and SAT overhead.
+	s.resetAll()
+	vdp.Reset()
+	s.SetDMABudget(4096)
+	for slot := uint8(0); slot < 80; slot++ {
+		s.SetSprite(slot, int16(slot), 10, 1, 1, 1, 0, false, false, false)
+	}
+	strPayload := strings.Repeat("\x3C", 4096)
+	s.QueueTileDMA(1, strPayload, 0, 128) // 4096 B: remBudget (3456) < bytes (4096) <= capBytes (4096)
+	flushScreen(&s)
+	if s.LastFrameDMABytes() != 4096 || s.PendingDMABytes() != 0 {
+		t.Fatalf("string DMA head job starved: last=%d pending=%d, want 4096 and 0", s.LastFrameDMABytes(), s.PendingDMABytes())
+	}
+}
+
+func TestDMASchedulerDrainToScreenRespectsOverheadAndBudget(t *testing.T) {
+	t.Setenv("CHIBITEN_UNRESTRICTED", "")
+	ResetUnrestrictedDesktop()
+	t.Cleanup(ResetUnrestrictedDesktop)
+
+	vdp := ebitenhost.NewVDPRenderer()
+	attachDesktopVDP(vdp)
+	t.Cleanup(func() { attachDesktopVDP(nil) })
+
+	var s Screen
+	s.resetAll()
+
+	var sched DMAScheduler
+	sched.Init(0)
+	big := make([]byte, 300*int(md.TileBytes)) // 9600 B
+	for i := range big {
+		big[i] = byte(i*13 + 7)
+	}
+	sched.EnqueueTiles(5, big, 10, false)
+
+	// Stage 80 sprites (640 B SAT overhead) + full CRAM (128 B) + scroll (8 B) on every frame.
+	frames := 0
+	for {
+		s.beginFrame()
+		for slot := uint8(0); slot < 80; slot++ {
+			s.SetSprite(slot, int16(slot), 16, 1, 1, 1, 0, false, false, false)
+		}
+		s.SetPaletteColor(0, 1, 7, 0, 0)
+		s.SetScroll(PlaneA, int16(frames), 0)
+		_, deferred := sched.DrainToScreen(&s)
+		flushScreen(&s)
+		frames++
+		if deferred == 0 && s.PendingDMABytes() == 0 {
+			break
+		}
+		if frames > 5 {
+			t.Fatalf("DrainToScreen failed to finish within 5 frames (deferred=%d pending=%d)", deferred, s.PendingDMABytes())
+		}
+	}
+	if s.VBlankSpillCount() != 0 {
+		t.Fatalf("DrainToScreen triggered %d VBlank spills, want 0", s.VBlankSpillCount())
+	}
+	got := vdp.VRAM[10*int(md.TileBytes) : 10*int(md.TileBytes)+len(big)]
+	if !bytes.Equal(got, big) {
+		t.Fatalf("VRAM tile bytes corrupted after multi-frame DrainToScreen")
+	}
+}
+
+func TestFlushDMALayoutPendingOverflowAndBulkAccounting(t *testing.T) {
+	vdp := ebitenhost.NewVDPRenderer()
+	attachDesktopVDP(vdp)
+	t.Cleanup(func() { attachDesktopVDP(nil) })
+
+	var s Screen
+	s.resetAll()
+
+	// P1-V10a: FlushDMA must flush displayModeDirty, planeSizeDirty, and vramLayoutDirty atomically
+	// before executing DMA (previously panicked or used stale H40/64x32 layout).
+	s.ConfigureMode(Mode256x224, PlaneSize64x64)
+	tileStr := strings.Repeat("\x77", 32)
+	s.QueueTileDMA(1700, tileStr, 0, 1)
+	s.FlushDMA()
+
+	if !vdp.H32Mode || vdp.PlaneWidth != 64 || vdp.PlaneHeight != 64 {
+		t.Fatalf("FlushDMA did not flush mode/planeSize: H32=%v dims=%dx%d, want true 64x64",
+			vdp.H32Mode, vdp.PlaneWidth, vdp.PlaneHeight)
+	}
+	if vdp.VRAM[1700*32] != 0x77 {
+		t.Fatalf("FlushDMA did not upload tile 1700: got 0x%02X, want 0x77", vdp.VRAM[1700*32])
+	}
+
+	// P1-V10b: PendingDMABytes and FlushDMA must include desktopOverflowDMAs (>48 queued ops).
+	s.resetAll()
+	vdp.Reset()
+	for i := uint16(0); i < 60; i++ {
+		s.QueueTileDMA(1+i, tileStr, 0, 1)
+	}
+	if got := s.PendingDMABytes(); got != 60*32 {
+		t.Fatalf("PendingDMABytes with overflow = %d, want %d", got, 60*32)
+	}
+	s.FlushDMA()
+	if got := s.PendingDMABytes(); got != 0 {
+		t.Fatalf("PendingDMABytes after FlushDMA = %d, want 0", got)
+	}
+	if vdp.VRAM[1*32] != 0x77 || vdp.VRAM[60*32] != 0x77 {
+		t.Fatalf("FlushDMA did not drain overflowed tile entries into VRAM")
+	}
+
+	// Exact overflow boundary (48 entries moved to desktopOverflowDMAs, then queue emptied):
+	// simulate desktopOverflowDMAs populated while s.dmaQueueLen == 0.
+	s.resetAll()
+	vdp.Reset()
+	for i := uint16(0); i < 48; i++ {
+		s.QueueTileDMA(1+i, tileStr, 0, 1)
+	}
+	flushDMAOverflow(&s)
+	if s.dmaQueueLen != 0 || s.PendingDMABytes() != 48*32 {
+		t.Fatalf("exact overflow boundary PendingDMABytes = %d (qlen=%d), want %d",
+			s.PendingDMABytes(), s.dmaQueueLen, 48*32)
+	}
+	s.FlushDMA()
+	if s.PendingDMABytes() != 0 || vdp.VRAM[48*32] != 0x77 {
+		t.Fatalf("FlushDMA missed desktopOverflowDMAs when static dmaQueueLen == 0")
+	}
+
+	// P1-V10c: LastFrameDMABytes counts LoadTilesBulk.
+	s.resetAll()
+	vdp.Reset()
+	s.LoadTilesBulk(1, strings.Repeat("\x22", 4*32))
+	flushScreen(&s)
+	if got := s.LastFrameDMABytes(); got != 4*32 {
+		t.Fatalf("LastFrameDMABytes after LoadTilesBulk = %d, want %d", got, 4*32)
 	}
 }

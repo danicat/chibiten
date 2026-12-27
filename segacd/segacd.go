@@ -247,9 +247,13 @@ func (c *SubContext) WriteMirroredCSB(data []byte) error {
 	n := uint32(len(data))
 	if n == 0 {
 		c.mirroredCSBLen = 0
-		c.csbDirty = false
 		c.csbPendingSrcAddr = 0
 		c.csbPendingLen = 0
+		if c.plan.MirroredCSBSize > 0 {
+			_ = c.platformWriteMirroredCSB(nil)
+		} else {
+			c.csbDirty = false
+		}
 		return nil
 	}
 	if c.plan.MirroredCSBSize == 0 || n > c.plan.MirroredCSBSize {
@@ -268,9 +272,13 @@ func (c *SubContext) WriteMirroredCSBString(data string) error {
 	n := uint32(len(data))
 	if n == 0 {
 		c.mirroredCSBLen = 0
-		c.csbDirty = false
 		c.csbPendingSrcAddr = 0
 		c.csbPendingLen = 0
+		if c.plan.MirroredCSBSize > 0 {
+			_ = c.platformWriteMirroredCSBString("")
+		} else {
+			c.csbDirty = false
+		}
 		return nil
 	}
 	if c.plan.MirroredCSBSize == 0 || n > c.plan.MirroredCSBSize {

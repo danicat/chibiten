@@ -395,3 +395,48 @@ func TestZ80BusPinRefcountAndYM2612Interaction(t *testing.T) {
 		t.Fatalf("z80BusPinDepth = %d after Z80LoadDriver, want 0", z80BusPinDepth)
 	}
 }
+
+func TestZ80BusRequestReleasesResetAndReleaseRespectsAllLocks(t *testing.T) {
+	// Regression P0-A3: Z80BusRequest must release Z80Reset (0x0100) before polling BUSREQ
+	// so a Z80 held in reset cannot deadlock, and Z80BusRelease/Unpin must respect
+	// ymBusLockDepth and xgmBusLockDepth.
+	bus := newZ80TestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer func() {
+		z80BusPinDepth = 0
+		ymBusLockDepth = 0
+		xgmBusLockDepth = 0
+	}()
+
+	// Start with Z80 held in reset (z80Reset == 0x0000); bus.z80BusHeld() requires z80Reset == 0x0100.
+	Z80ResetAssert()
+	Z80BusRequest()
+	if bus.z80Reset != 0x0100 || bus.z80BusReq != 0x0100 {
+		t.Fatalf("Z80BusRequest with Z80 in reset: reset=0x%04X busReq=0x%04X, want 0x0100/0x0100", bus.z80Reset, bus.z80BusReq)
+	}
+
+	// Z80BusRelease must NOT release while YM2612LockBus is held.
+	YM2612LockBus()
+	Z80BusRelease()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("Z80BusRelease dropped BUSREQ while YM2612LockBus held")
+	}
+	YM2612UnlockBus()
+	if bus.z80BusReq != 0x0000 {
+		t.Fatalf("YM2612UnlockBus did not release BUSREQ")
+	}
+
+	// Z80BusRelease and Z80BusUnpin must NOT release while XGMLockBus is held.
+	XGMLockBus()
+	Z80BusPin()
+	Z80BusRelease()
+	Z80BusUnpin()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("Z80BusRelease/Unpin dropped BUSREQ while XGMLockBus held")
+	}
+	XGMUnlockBus()
+	if bus.z80BusReq != 0x0000 {
+		t.Fatalf("XGMUnlockBus did not release BUSREQ")
+	}
+}

@@ -52,9 +52,16 @@ var (
 	hintCallbackInterval uint8
 	hintCallback         func(line uint8)
 	hintLine             uint8
+	hintNextLine         uint16
+	hintReg10            uint8
 	hintNextCbLine       uint16
 	hintExtVBlankLines   uint8
 	hintExtVBlankFired   bool
+	// HintNewFrame is set true by ArmHBlankFrame at each VBlank so HBlank callbacks
+	// can detect a new display frame even when the first split line moves downward.
+	HintNewFrame bool
+	// HintFrameSeq is a monotonically wrapping frame sequence number incremented on every ArmHBlankFrame call.
+	HintFrameSeq uint16
 )
 
 // SetHIntCounter programs VDP Register 10 with the H-Interrupt scanline counter.
@@ -72,7 +79,22 @@ func EnableHInt(everyNLines uint8) {
 // and parks the H-Int scanline counter at 0xFF so it cannot underflow during active display.
 func DisableHInt() {
 	VDPRegWrite(0, VDPReg0Default)
+	hintReg10 = 0xFF
 	VDPRegWrite(10, 0xFF)
+}
+
+// HBlankFrameSeq returns a monotonically wrapping frame sequence number incremented
+// on every ArmHBlankFrame call at VBlank.
+func HBlankFrameSeq() uint16 {
+	return HintFrameSeq
+}
+
+// ApplyLine0HBlankSplits applies all staged HBlank splits scheduled for visible scanline 0.
+// Call after VBlank base CRAM/backdrop/HScroll flushes so Line-0 splits are not overwritten.
+func ApplyLine0HBlankSplits() {
+	for i := uint8(0); i < hintSplitCount && hintSplits[i].Line == 0; i++ {
+		applyHBlankSplit(&hintSplits[i])
+	}
 }
 
 // ClearHBlankSplits clears all staged HBlank split entries and palettes without performing VDP MMIO.
@@ -172,20 +194,29 @@ func ExtendedVBlankLines() uint8 {
 	return hintExtVBlankLines
 }
 
-func nextHBlankEventLine() uint16 {
+func nextHBlankEventAfter(afterLine uint16) uint16 {
 	next := uint16(ScreenHeight)
-	if hintSplitIdx < hintSplitCount {
-		sl := uint16(hintSplits[hintSplitIdx].Line)
-		if sl < next {
-			next = sl
+	for i := hintSplitIdx; i < hintSplitCount; i++ {
+		sl := uint16(hintSplits[i].Line)
+		if sl > afterLine {
+			if sl < next {
+				next = sl
+			}
+			break
 		}
 	}
-	if hintCallback != nil && hintNextCbLine < next {
-		next = hintNextCbLine
+	if hintCallback != nil && hintCallbackInterval > 0 {
+		cb := hintNextCbLine
+		for cb <= afterLine {
+			cb += uint16(hintCallbackInterval)
+		}
+		if cb < next {
+			next = cb
+		}
 	}
 	if hintExtVBlankLines > 0 && !hintExtVBlankFired {
 		extLine := uint16(ScreenHeight) - uint16(hintExtVBlankLines)
-		if extLine < next {
+		if extLine > afterLine && extLine < next {
 			next = extLine
 		}
 	}
@@ -215,13 +246,21 @@ func applyHBlankSplit(s *HBlankSplit) {
 
 // ArmHBlankFrame resets HBlank split tracking at VBlank and programs VDP Reg 10 and Reg 0
 // for the first scanline split or callback interval, or disables HInt if nothing is active.
+//
+// On real YM7101 silicon, Reg 10 is latched into the internal scanline counter at the exact
+// moment the counter underflows (before HBlankISR runs), so writing Reg 10 inside an ISR
+// takes effect on the subsequent underflow. When two events exist and 2*ev1 > ev2, this
+// schedules an intermediate prep interrupt at ev1/2 so Reg 10 is armed before ev1 fires.
 func ArmHBlankFrame() {
+	HintFrameSeq++
+	HintNewFrame = true
 	hintSplitIdx = 0
 	hintLine = 0
+	hintNextLine = 0
 	hintExtVBlankFired = false
 
+	ApplyLine0HBlankSplits()
 	for hintSplitIdx < hintSplitCount && hintSplits[hintSplitIdx].Line == 0 {
-		applyHBlankSplit(&hintSplits[hintSplitIdx])
 		hintSplitIdx++
 	}
 
@@ -231,17 +270,25 @@ func ArmHBlankFrame() {
 		hintNextCbLine = uint16(ScreenHeight)
 	}
 
-	firstLine := nextHBlankEventLine()
-	if firstLine >= ScreenHeight {
+	ev1 := nextHBlankEventAfter(0)
+	if ev1 >= ScreenHeight {
 		DisableHInt()
 		return
 	}
-	hintLine = uint8(firstLine)
-	EnableHInt(hintLine - 1)
+	ev2 := nextHBlankEventAfter(ev1)
+	firstStep := ev1
+	if ev2 < ScreenHeight && ev1*2 > ev2 {
+		firstStep = ev1 >> 1
+	}
+	hintLine = uint8(firstStep)
+	hintNextLine = firstStep * 2
+	hintReg10 = uint8(firstStep - 1)
+	EnableHInt(hintReg10)
 }
 
 // HBlankISR services a Level 4 H-Interrupt by executing splits/callbacks scheduled for the
-// current scanline and programming VDP Reg 10 for the delta to the next event (or disabling HInt).
+// current scanline and pre-programming VDP Reg 10 for the underflow after the already-committed
+// next interrupt (matching YM7101 hardware reload timing).
 func HBlankISR() {
 	if (reg.Read16(VDPControl) & VDPStatusVBlank) != 0 {
 		return
@@ -250,7 +297,24 @@ func HBlankISR() {
 		DisableHInt()
 		return
 	}
+	if hintSplitCount == 0 && hintExtVBlankLines == 0 && hintCallback != nil {
+		curLine := hintLine
+		next := uint16(curLine) + uint16(hintCallbackInterval)
+		if next >= ScreenHeight {
+			hintLine = 0
+			DisableHInt()
+		} else {
+			hintLine = uint8(next)
+		}
+		hintCallback(curLine)
+		return
+	}
+	hblankISRSlow()
+}
+
+func hblankISRSlow() {
 	curLine := hintLine
+	nextISR := hintNextLine
 
 	for hintSplitIdx < hintSplitCount && hintSplits[hintSplitIdx].Line == curLine {
 		applyHBlankSplit(&hintSplits[hintSplitIdx])
@@ -267,13 +331,25 @@ func HBlankISR() {
 		hintExtVBlankFired = true
 	}
 
-	nextLine := nextHBlankEventLine()
-	if nextLine >= ScreenHeight {
+	nextEvent := nextHBlankEventAfter(uint16(curLine))
+	if nextEvent >= ScreenHeight {
 		hintLine = 0
+		hintNextLine = 0
 		DisableHInt()
 		return
 	}
-	delta := uint8(nextLine - uint16(curLine))
-	hintLine = uint8(nextLine)
-	SetHIntCounter(delta - 1)
+
+	afterNext := nextHBlankEventAfter(nextISR)
+	var newReg10 uint8
+	if afterNext >= ScreenHeight {
+		newReg10 = 0xFF
+	} else {
+		newReg10 = uint8(afterNext - nextISR - 1)
+	}
+	if newReg10 != hintReg10 {
+		hintReg10 = newReg10
+		SetHIntCounter(newReg10)
+	}
+	hintLine = uint8(nextISR)
+	hintNextLine = nextISR + uint16(newReg10) + 1
 }

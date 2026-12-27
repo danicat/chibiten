@@ -34,7 +34,10 @@ const (
 	z80BusWaitLimit = 4096
 )
 
-var ymBusLockDepth uint8
+var (
+	ymBusLockDepth   uint8
+	ymReg27TimerBits uint8 // shadow of YM2612 Part 1 reg 0x27 Timer A/B load & enable bits (bits 0..3)
+)
 
 // FMOperator holds the 7 YM2612 operator register fields in logical Op1..Op4 order.
 type FMOperator struct {
@@ -130,6 +133,9 @@ func YM2612WritePart(part uint8, regAddr, val uint8) {
 	if part == 1 {
 		addrPort = YM2612Addr1
 		dataPort = YM2612Data1
+	}
+	if part == 0 && regAddr == 0x27 {
+		ymReg27TimerBits = val & 0x0F
 	}
 	if ymBusLockDepth == 0 {
 		acquireZ80Bus()
@@ -278,11 +284,12 @@ func YM2612SetLFO(enable bool, freq uint8) {
 	YM2612WritePart(0, 0x22, val)
 }
 
-// YM2612SetCh3Mode enables or disables Channel 3 Special Mode (Part 1 register 0x27).
+// YM2612SetCh3Mode enables or disables Channel 3 Special Mode (Part 1 register 0x27)
+// while preserving shadowed Timer A/B load & enable bits (bits 0..3).
 func YM2612SetCh3Mode(special bool) {
-	var val uint8
+	val := ymReg27TimerBits & 0x0F
 	if special {
-		val = 0x40
+		val |= 0x40
 	}
 	YM2612WritePart(0, 0x27, val)
 }
@@ -351,6 +358,7 @@ func YM2612SilenceAll() {
 		acquireZ80Bus()
 	}
 	ym2612WriteRaw(YM2612Addr0, YM2612Data0, 0x22, 0x00)
+	ymReg27TimerBits = 0
 	ym2612WriteRaw(YM2612Addr0, YM2612Data0, 0x27, 0x00)
 	ym2612WriteRaw(YM2612Addr0, YM2612Data0, 0x2B, 0x00)
 	for ch := uint8(0); ch < YM2612Channels; ch++ {

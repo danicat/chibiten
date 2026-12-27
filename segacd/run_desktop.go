@@ -443,8 +443,10 @@ func (e *dualDesktopEngine[F]) Step(screen *chibiten.Screen) error {
 	if e.cfg.Lockstep || returning1M {
 		// Opt-in 1M/1M Lockstep (0-frame latency, zero Z80 BUSREQ), or atomic 2M -> 1M return frame.
 		subBank := e.mainBank ^ 1
-		if e.hasPendingCSBMirror && len(e.csbMaster) > 0 {
-			copy(e.csbBanks[subBank], e.csbMaster)
+		if e.hasPendingCSBMirror {
+			if len(e.csbMaster) > 0 {
+				copy(e.csbBanks[subBank], e.csbMaster)
+			}
 			e.csbLen[subBank] = uint32(len(e.csbMaster))
 			e.hasPendingCSBMirror = false
 		}
@@ -488,8 +490,10 @@ func (e *dualDesktopEngine[F]) Step(screen *chibiten.Screen) error {
 	if e.hasNextFrame {
 		e.mainBank ^= 1
 		subBank := e.mainBank ^ 1
-		if e.hasPendingCSBMirror && len(e.csbMaster) > 0 {
-			copy(e.csbBanks[subBank], e.csbMaster)
+		if e.hasPendingCSBMirror {
+			if len(e.csbMaster) > 0 {
+				copy(e.csbBanks[subBank], e.csbMaster)
+			}
 			e.csbLen[subBank] = uint32(len(e.csbMaster))
 			e.hasPendingCSBMirror = false
 		}

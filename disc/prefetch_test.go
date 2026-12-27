@@ -139,3 +139,44 @@ func TestPrefetcherEightSlotsResidentAndTakeAtBounds(t *testing.T) {
 		t.Fatal("expected TakeAt overflowing 256 KB Word RAM to fail fast")
 	}
 }
+
+func TestPrefetcherSingleLaserAccessOnQueueNotTake(t *testing.T) {
+	// Regression P1-A5: Desktop Prefetcher must trigger disc access on Queue (streaming
+	// into RAM), and NEVER trigger disc access on Take / TakeResident (already in RAM),
+	// matching real Sega CD single-laser hardware.
+	t.Cleanup(func() {
+		SetOnAccess(nil)
+		SetFS(nil)
+	})
+	fsys := fstest.MapFS{
+		"STAGE1.BIN": &fstest.MapFile{Data: []byte("PREFETCH-BYTES")},
+	}
+	SetFS(fsys)
+
+	accesses := 0
+	SetOnAccess(func() { accesses++ })
+
+	var pf Prefetcher
+	if err := pf.Queue("STAGE1.BIN"); err != nil {
+		t.Fatalf("Queue(STAGE1.BIN): %v", err)
+	}
+	if accesses != 1 {
+		t.Fatalf("disc accesses after Queue = %d, want 1", accesses)
+	}
+
+	got, ok := pf.Take("STAGE1.BIN")
+	if !ok || got != "PREFETCH-BYTES" {
+		t.Fatalf("Take(STAGE1.BIN) = (%q, %v), want (\"PREFETCH-BYTES\", true)", got, ok)
+	}
+	if accesses != 1 {
+		t.Fatalf("Take triggered disc access: count = %d, want 1", accesses)
+	}
+
+	gotRes, ok := pf.TakeResident("STAGE1.BIN")
+	if !ok || gotRes != "PREFETCH-BYTES" {
+		t.Fatalf("TakeResident(STAGE1.BIN) = (%q, %v)", gotRes, ok)
+	}
+	if accesses != 1 {
+		t.Fatalf("TakeResident triggered disc access: count = %d, want 1", accesses)
+	}
+}

@@ -123,3 +123,22 @@ func UnpackRGB333(c uint16) (r, g, b uint8) {
 	b = uint8((c >> 9) & 0x07)
 	return r, g, b
 }
+
+// adjustWordRAMDMASCD applies Sega CD Word RAM +2 B (+1 word) VDP DMA pipeline latch
+// compensation for transfers originating inside 2M Word RAM ($200000..$23FFFF) and guards
+// against over-reading past $240000. Invoked only on chibiten_scd builds.
+func adjustWordRAMDMASCD(srcAddr uint32, words uint16) (uint32, uint16, error) {
+	const scdEnd = WordRAMBase + WordRAM2MSize
+	if srcAddr >= WordRAMBase && srcAddr < scdEnd {
+		totalBytes := uint32(words) << 1
+		if totalBytes > scdEnd-srcAddr {
+			return 0, 0, ErrInvalidAddress
+		}
+		shifted := srcAddr + 2
+		if shifted+totalBytes > scdEnd {
+			words = uint16((scdEnd - shifted) >> 1)
+		}
+		return shifted, words, nil
+	}
+	return srcAddr, words, nil
+}

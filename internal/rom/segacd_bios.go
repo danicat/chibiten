@@ -123,51 +123,53 @@ const (
 	scdSubUserCall2  uint32 = 0x00005F34 // _USERCALL2: Level 2 INT2 JMP slot (patched by BIOS or SP)
 
 	// Sub-CPU BIOS internal RAM map ($005000-$005EFF, below $005F00 jump table).
+	// State variables live at $5A00..$5AFF (256 B) so the Sub-CPU stack ($5F00 down to $5B00)
+	// has 1024 bytes of headroom above the CDC FIFO ($5AA0..$5ABF) for nested ISRs + _BURAM.
 	scdBIOSSubSectorBuf   uint32 = 0x00005000 // 2048-byte LBA 0 boot sector buffer ($5000..$57FF)
 	scdBIOSSubBootParams  uint32 = 0x00005800 // 16-byte ROMREADN param block for boot
 	scdBIOSSubBootHdr     uint32 = 0x00005810 // 4-byte CDC header scratch for boot
 	scdBIOSSubTOCTable    uint32 = 0x00005820 // 400-byte TOC table: 100 entries x 4 bytes ($5820..$59AF)
-	scdBIOSSubVarsBase    uint32 = 0x00005D00 // 256-byte BIOS state block ($5D00..$5DFF)
-	scdBIOSSubCDDStatus   uint32 = 0x00005D00 // [10]byte last CDD RS0..RS9
-	scdBIOSSubCDDCmd      uint32 = 0x00005D0A // [10]byte queued CDD CMD0..CMD9
-	scdBIOSSubCDDPending  uint32 = 0x00005D14 // byte: 1 if CDDCmd queued
-	scdBIOSSubCDDState    uint32 = 0x00005D15 // byte: 0=idle, 1=data, 2=waitTOC-play, 3=audio, 4=waitTOC-seek, 5=paused
-	scdBIOSSubCDDReqTrack uint32 = 0x00005D16 // byte: requested audio track (1..99)
-	scdBIOSSubCDDAudioLp  uint32 = 0x00005D17 // byte: 1=loop audio track
-	scdBIOSSubCDCTargLBA  uint32 = 0x00005D18 // uint32: target LBA
-	scdBIOSSubCDCRemSec   uint32 = 0x00005D1C // uint32: remaining sectors in ROMREADN
-	scdBIOSSubCDCTargMSF  uint32 = 0x00005D20 // uint32: (M_bcd<<24)|(S_bcd<<16)|(F_bcd<<8)
-	scdBIOSSubCDCLastHdr  uint32 = 0x00005D24 // uint32: HEAD0..HEAD3 of decoded sector
-	scdBIOSSubCDCLastPT   uint32 = 0x00005D28 // uint16: LC89510 PT pointer of decoded sector
-	scdBIOSSubCDCSecReady uint32 = 0x00005D2A // byte: 1 if matching sector ready
-	scdBIOSSubCDCReading  uint32 = 0x00005D2B // byte: 1 if ROMREAD/ROMREADN active
-	scdBIOSSubSPInt2Addr  uint32 = 0x00005D2C // uint32: SP_INT2 handler address (0 if unset)
-	scdBIOSSubCDDTicks    uint32 = 0x00005D30 // uint32: Level 4 CDD IRQ counter
-	scdBIOSSubCDCTicks    uint32 = 0x00005D34 // uint32: Level 5 CDC IRQ counter
-	scdBIOSSubBootIPOff   uint32 = 0x00005D38 // uint32: IP disc offset from LBA 0
-	scdBIOSSubBootIPSize  uint32 = 0x00005D3C // uint32: IP size in bytes
-	scdBIOSSubBootSPOff   uint32 = 0x00005D40 // uint32: SP disc offset from LBA 0
-	scdBIOSSubBootSPSize  uint32 = 0x00005D44 // uint32: SP size in bytes
-	scdBIOSSubUserTbl     uint32 = 0x00005D48 // uint32: user jump table pointer from _SETJMPTBL
-	scdBIOSSubInt2Ticks   uint32 = 0x00005D4C // uint32: Level 2 INT2 counter for _WAITVSYNC
-	scdBIOSSubPauseDelay  uint32 = 0x00005D50 // uint16: pause-to-standby delay from CDBPAUSE
-	scdBIOSSubFaderVol    uint32 = 0x00005D52 // uint16: shadow of $FF8034 Fader register
-	scdBIOSSubTOCWorkPtr  uint32 = 0x00005D54 // uint32: user TOC work pointer from CDBTOCWRITE
-	scdBIOSSubTOCFirst    uint32 = 0x00005D58 // byte: first track number (1..99)
-	scdBIOSSubTOCLast     uint32 = 0x00005D59 // byte: last track number (1..99)
-	scdBIOSSubTOCValid    uint32 = 0x00005D5A // byte: 1 if TOC populated
-	scdBIOSSubScanMode    uint32 = 0x00005D5B // byte: 0=normal, 1=FF, 2=FR
-	scdBIOSSubLEDMode     uint32 = 0x00005D5C // uint16: LED mode from LEDSET ($0095)
-	scdBIOSSubTOCScanNext uint32 = 0x00005D5E // byte: next track# for TOC scan (0=done, $FF=query lead-out)
-	scdBIOSSubCDCFIFOHead uint32 = 0x00005D5F // byte: CDC 4-sector FIFO read index (0..3)
-	scdBIOSSubCDCFIFOTail uint32 = 0x00005D60 // byte: CDC 4-sector FIFO write index (0..3)
-	scdBIOSSubCDCFIFOCnt  uint32 = 0x00005D61 // byte: CDC 4-sector FIFO count (0..4)
-	scdBIOSSubAbsTime     uint32 = 0x00005D64 // uint32: last CDD absolute time (BCD mm:ss:ff:flag)
-	scdBIOSSubRelTime     uint32 = 0x00005D68 // uint32: last CDD relative time (BCD mm:ss:ff:flag)
-	scdBIOSSubLeadOut     uint32 = 0x00005D6C // uint32: disc lead-out start time (BCD mm:ss:ff:00)
-	scdBIOSSubCDBStatBuf  uint32 = 0x00005D80 // 32-byte status struct returned by CDBSTAT ($5D80..$5D9F)
-	scdBIOSSubCDCFIFOBuf  uint32 = 0x00005DA0 // 32-byte 4-entry CDC sector FIFO ($5DA0..$5DBF: 4x[hdr.L, pt.W, 0.W])
-	scdBIOSSubInitialSSP  uint32 = 0x00005E80 // Sub-CPU BIOS stack top (below $5F00 table)
+	scdBIOSSubVarsBase    uint32 = 0x00005A00 // 256-byte BIOS state block ($5A00..$5AFF)
+	scdBIOSSubCDDStatus   uint32 = 0x00005A00 // [10]byte last CDD RS0..RS9
+	scdBIOSSubCDDCmd      uint32 = 0x00005A0A // [10]byte queued CDD CMD0..CMD9
+	scdBIOSSubCDDPending  uint32 = 0x00005A14 // byte: 1 if CDDCmd queued
+	scdBIOSSubCDDState    uint32 = 0x00005A15 // byte: 0=idle, 1=data, 2=waitTOC-play, 3=audio, 4=waitTOC-seek, 5=paused
+	scdBIOSSubCDDReqTrack uint32 = 0x00005A16 // byte: requested audio track (1..99)
+	scdBIOSSubCDDAudioLp  uint32 = 0x00005A17 // byte: 1=loop audio track
+	scdBIOSSubCDCTargLBA  uint32 = 0x00005A18 // uint32: target LBA
+	scdBIOSSubCDCRemSec   uint32 = 0x00005A1C // uint32: remaining sectors in ROMREADN
+	scdBIOSSubCDCTargMSF  uint32 = 0x00005A20 // uint32: (M_bcd<<24)|(S_bcd<<16)|(F_bcd<<8)
+	scdBIOSSubCDCLastHdr  uint32 = 0x00005A24 // uint32: HEAD0..HEAD3 of decoded sector
+	scdBIOSSubCDCLastPT   uint32 = 0x00005A28 // uint16: LC89510 PT pointer of decoded sector
+	scdBIOSSubCDCSecReady uint32 = 0x00005A2A // byte: 1 if matching sector ready
+	scdBIOSSubCDCReading  uint32 = 0x00005A2B // byte: 1 if ROMREAD/ROMREADN active
+	scdBIOSSubSPInt2Addr  uint32 = 0x00005A2C // uint32: SP_INT2 handler address (0 if unset)
+	scdBIOSSubCDDTicks    uint32 = 0x00005A30 // uint32: Level 4 CDD IRQ counter
+	scdBIOSSubCDCTicks    uint32 = 0x00005A34 // uint32: Level 5 CDC IRQ counter
+	scdBIOSSubBootIPOff   uint32 = 0x00005A38 // uint32: IP disc offset from LBA 0
+	scdBIOSSubBootIPSize  uint32 = 0x00005A3C // uint32: IP size in bytes
+	scdBIOSSubBootSPOff   uint32 = 0x00005A40 // uint32: SP disc offset from LBA 0
+	scdBIOSSubBootSPSize  uint32 = 0x00005A44 // uint32: SP size in bytes
+	scdBIOSSubUserTbl     uint32 = 0x00005A48 // uint32: user jump table pointer from _SETJMPTBL
+	scdBIOSSubInt2Ticks   uint32 = 0x00005A4C // uint32: Level 2 INT2 counter for _WAITVSYNC
+	scdBIOSSubPauseDelay  uint32 = 0x00005A50 // uint16: pause-to-standby delay from CDBPAUSE
+	scdBIOSSubFaderVol    uint32 = 0x00005A52 // uint16: shadow of $FF8034 Fader register
+	scdBIOSSubTOCWorkPtr  uint32 = 0x00005A54 // uint32: user TOC work pointer from CDBTOCWRITE
+	scdBIOSSubTOCFirst    uint32 = 0x00005A58 // byte: first track number (1..99)
+	scdBIOSSubTOCLast     uint32 = 0x00005A59 // byte: last track number (1..99)
+	scdBIOSSubTOCValid    uint32 = 0x00005A5A // byte: 1 if TOC populated
+	scdBIOSSubScanMode    uint32 = 0x00005A5B // byte: 0=normal, 1=FF, 2=FR
+	scdBIOSSubLEDMode     uint32 = 0x00005A5C // uint16: LED mode from LEDSET ($0095)
+	scdBIOSSubTOCScanNext uint32 = 0x00005A5E // byte: next track# for TOC scan (0=done, $FF=query lead-out)
+	scdBIOSSubCDCFIFOHead uint32 = 0x00005A5F // byte: CDC 4-sector FIFO read index (0..3)
+	scdBIOSSubCDCFIFOTail uint32 = 0x00005A60 // byte: CDC 4-sector FIFO write index (0..3)
+	scdBIOSSubCDCFIFOCnt  uint32 = 0x00005A61 // byte: CDC 4-sector FIFO count (0..4)
+	scdBIOSSubAbsTime     uint32 = 0x00005A64 // uint32: last CDD absolute time (BCD mm:ss:ff:flag)
+	scdBIOSSubRelTime     uint32 = 0x00005A68 // uint32: last CDD relative time (BCD mm:ss:ff:flag)
+	scdBIOSSubLeadOut     uint32 = 0x00005A6C // uint32: disc lead-out start time (BCD mm:ss:ff:00)
+	scdBIOSSubCDBStatBuf  uint32 = 0x00005A80 // 32-byte status struct returned by CDBSTAT ($5A80..$5A9F)
+	scdBIOSSubCDCFIFOBuf  uint32 = 0x00005AA0 // 32-byte 4-entry CDC sector FIFO ($5AA0..$5ABF: 4x[hdr.L, pt.W, 0.W])
+	scdBIOSSubInitialSSP  uint32 = 0x00005F00 // Sub-CPU BIOS stack top (pre-decrements below $5F00 jump table; 1024 B headroom above $5AFF)
 
 	// Full _CDBIOS function codes supported by the clean-room BIOS
 	// (complementing constants in segacd_boot.go).

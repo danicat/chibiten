@@ -22,8 +22,8 @@ import (
 	"github.com/danicat/chibiten/internal/hal/reg"
 )
 
-// All hardware raster state is zero-initialized so it resides in .bss
-// (0 bytes of mutable .data, and 0 bytes linked when x/palette is unused).
+// All hardware raster state is zero-initialized flat package globals in .bss
+// so 68000 code uses direct absolute addressing with zero struct-offset bloat.
 var (
 	mdRasterTable0       RasterTable
 	mdRasterTable1       RasterTable
@@ -31,38 +31,14 @@ var (
 	mdRasterPendingFront uint8
 	mdRasterPendingSwap  bool
 	mdRasterCursor       uint8
-	mdRasterLastLine     uint8
 	mdRasterInterval     uint8
 
-	mdLine0Saved bool
-	mdLine0Start uint8
-	mdLine0Count uint8
-	mdLine0Orig  [MaxColorsPerLine]uint16
+	mdLine0Saved   bool
+	mdLine0Start   uint8
+	mdLine0Count   uint8
+	mdLine0Orig    [MaxColorsPerLine]uint16
+	mdLine0Applied [MaxColorsPerLine]uint16
 )
-
-func rasterBufMD(idx uint8) *RasterTable {
-	if idx == 0 {
-		return &mdRasterTable0
-	}
-	return &mdRasterTable1
-}
-
-func gcdU8(a, b uint8) uint8 {
-	if a == 0 {
-		return b
-	}
-	if b == 0 {
-		return a
-	}
-	for a != b {
-		if a > b {
-			a -= b
-		} else {
-			b -= a
-		}
-	}
-	return a
-}
 
 func restoreLine0MD(screen *chibiten.Screen) {
 	if !mdLine0Saved {
@@ -71,7 +47,11 @@ func restoreLine0MD(screen *chibiten.Screen) {
 	if screen != nil {
 		for i := uint8(0); i < mdLine0Count; i++ {
 			flat := mdLine0Start + i
-			screen.SetPaletteEntry(flat>>4, flat&0x0F, chibiten.ColorFromRaw(mdLine0Orig[i]))
+			pal := flat >> 4
+			idx := flat & 0x0F
+			if screen.PaletteColor(pal, idx).Raw() == mdLine0Applied[i] {
+				screen.SetPaletteEntry(pal, idx, chibiten.ColorFromRaw(mdLine0Orig[i]))
+			}
 		}
 	}
 	mdLine0Saved = false
@@ -83,19 +63,26 @@ func mdRasterHBlankCallback(line uint8, _ *chibiten.HBlankContext) {
 	if mdRasterInterval == 0 {
 		return
 	}
-	tbl := rasterBufMD(mdRasterFront)
-	if line <= mdRasterLastLine {
+	tbl := &mdRasterTable0
+	if mdRasterFront != 0 {
+		tbl = &mdRasterTable1
+	}
+	if md.HintNewFrame {
+		md.HintNewFrame = false
 		if mdRasterPendingSwap {
 			mdRasterFront = mdRasterPendingFront
 			mdRasterPendingSwap = false
-			tbl = rasterBufMD(mdRasterFront)
+			if mdRasterFront == 0 {
+				tbl = &mdRasterTable0
+			} else {
+				tbl = &mdRasterTable1
+			}
 		}
 		mdRasterCursor = 0
 		if tbl.Count > 0 && tbl.Splits[0].Line == 0 {
 			mdRasterCursor = 1
 		}
 	}
-	mdRasterLastLine = line
 	for mdRasterCursor < tbl.Count && tbl.Splits[mdRasterCursor].Line < line {
 		mdRasterCursor++
 	}
@@ -107,6 +94,7 @@ func mdRasterHBlankCallback(line uint8, _ *chibiten.HBlankContext) {
 		return
 	}
 	mdRasterCursor++
+
 	n := sp.Count
 	if n > 1 {
 		md.VDPRegWrite(15, md.VDPReg15AutoInc2)
@@ -128,11 +116,12 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 		return nil
 	}
 
-	// Cancel any unconsumed pending swap before writing to the inactive back buffer
-	// so a frame-wrap HBlank ISR cannot switch to a partially populated table.
 	mdRasterPendingSwap = false
 	back := mdRasterFront ^ 1
-	dstTbl := rasterBufMD(back)
+	dstTbl := &mdRasterTable0
+	if back != 0 {
+		dstTbl = &mdRasterTable1
+	}
 	dstTbl.Count = count
 	var firstIdx, interval uint8
 	for i := uint8(0); i < count; i++ {
@@ -165,10 +154,12 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 			flat := sp0.StartIndex + i
 			pal := flat >> 4
 			idx := flat & 0x0F
-			if saveOrig {
-				mdLine0Orig[i] = screen.PaletteColor(pal, idx).Raw()
+			cur := screen.PaletteColor(pal, idx).Raw()
+			if saveOrig || cur != mdLine0Applied[i] {
+				mdLine0Orig[i] = cur
 			}
 			screen.SetPaletteEntry(pal, idx, chibiten.ColorFromRaw(sp0.Colors[i]))
+			mdLine0Applied[i] = sp0.Colors[i]
 		}
 	} else {
 		restoreLine0MD(screen)
@@ -193,13 +184,10 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 		mdRasterFront = back
 		mdRasterPendingSwap = false
 		mdRasterCursor = firstIdx
-		mdRasterLastLine = 0xFF
 		mdRasterInterval = interval
 		screen.SetHBlankCallback(interval, mdRasterHBlankCallback)
 		return nil
 	}
-	// Stage the back buffer for an atomic frame-wrap swap inside mdRasterHBlankCallback
-	// so mid-frame updates never tear or desync mdRasterCursor.
 	mdRasterPendingFront = back
 	mdRasterPendingSwap = true
 	if prevInterval != interval {
@@ -212,7 +200,6 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 func clearRasterPlatform(screen *chibiten.Screen) {
 	mdRasterInterval = 0
 	mdRasterPendingSwap = false
-	mdRasterLastLine = 0xFF
 	restoreLine0MD(screen)
 	if screen != nil {
 		screen.SetHBlankCallback(0, nil)

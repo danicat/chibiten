@@ -31,9 +31,9 @@ func (e sramError) Error() string { return string(e) }
 
 const errOutOfBounds sramError = "sram: offset and length out of bounds"
 
-// Size returns the Sega CD internal Backup RAM capacity in bytes (8192).
+// Size returns the Sega CD internal Backup RAM usable capacity in bytes (8000 = 125 * 64B _BURAM blocks).
 func Size() uint32 {
-	return halmcd.BackupRAMSize
+	return halmcd.BackupRAMUsableSize
 }
 
 // Read copies len(dst) bytes from Sega CD internal Backup RAM starting at offset.
@@ -42,7 +42,7 @@ func Read(offset uint32, dst []byte) error {
 	if n == 0 {
 		return nil
 	}
-	if offset > halmcd.BackupRAMSize || n > halmcd.BackupRAMSize-offset {
+	if offset > halmcd.BackupRAMUsableSize || n > halmcd.BackupRAMUsableSize-offset {
 		return errOutOfBounds
 	}
 	return halmcd.ReadBURAM(uint16(offset), uint16(n), scdBURAMStageOffset, dst)
@@ -54,26 +54,26 @@ func Write(offset uint32, src []byte) error {
 	if n == 0 {
 		return nil
 	}
-	if offset > halmcd.BackupRAMSize || n > halmcd.BackupRAMSize-offset {
+	if offset > halmcd.BackupRAMUsableSize || n > halmcd.BackupRAMUsableSize-offset {
 		return errOutOfBounds
 	}
 	return halmcd.WriteBURAM(uint16(offset), scdBURAMStageOffset, src)
 }
 
-// Clear zeroes all 8192 bytes of Sega CD internal Backup RAM in a single
-// _BURAM write via the 8 KB Word RAM staging window (0 bytes of Main WRAM).
+// Clear zeroes all 8000 usable bytes (125 _BURAM blocks) of Sega CD internal Backup RAM
+// in a single _BURAM write via the 8 KB Word RAM staging window (0 bytes of Main WRAM).
 func Clear() error {
 	if err := halmcd.WaitWordRAMMain(); err != nil {
 		return err
 	}
 	base := halmcd.WordRAM2MAddrMain(scdBURAMStageOffset)
-	for i := uint32(0); i < halmcd.BackupRAMSize; i += 4 {
+	for i := uint32(0); i < halmcd.BackupRAMUsableSize; i += 4 {
 		reg.Write32(base+i, 0)
 	}
 	var cmd halmcd.IPCCommand
 	cmd.Cmd = halmcd.CmdBURAMWrite
 	cmd.Args[0] = 0
-	cmd.Args[1] = uint16(halmcd.BackupRAMSize)
+	cmd.Args[1] = uint16(halmcd.BackupRAMUsableSize)
 	cmd.Args[2] = uint16(scdBURAMStageOffset >> 16)
 	cmd.Args[3] = uint16(scdBURAMStageOffset & 0xFFFF)
 

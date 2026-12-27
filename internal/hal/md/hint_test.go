@@ -24,8 +24,38 @@ import (
 func resetHintStateForTest() {
 	ClearHBlankSplits()
 	SetHBlankCallback(0, nil)
+	SetExtendedVBlank(0)
 	hintLine = 0
+	hintNextLine = 0
+	hintReg10 = 0
 	hintNextCbLine = 0
+}
+
+// simulateYM7101Frame faithfully emulates real YM7101 VDP H-Int Reg 10 reload timing across
+// active scanlines 0..223: during VBlank the internal counter loads Reg 10; at the end of
+// each active scanline y (HBlank entering visible scanline y+1), counter decrements; when
+// counter == 0 it IMMEDIATELY reloads from the current Reg 10 BEFORE invoking HBlankISR,
+// so any Reg 10 write inside HBlankISR takes effect on the NEXT underflow, not the current one.
+// onLine (optional) runs right before each visible scanline (0..223) renders so tests can
+// observe the exact scanline on which CRAM, backdrop, HScroll, or Display-Off changes appear.
+func simulateYM7101Frame(bus *mdTestBus, onLine func(visLine int)) (isrLines []int) {
+	bus.vdpStatus = 0
+	counter := int(bus.regs[10])
+	for y := 0; y < ScreenHeight; y++ {
+		if onLine != nil {
+			onLine(y)
+		}
+		if counter == 0 {
+			counter = int(bus.regs[10])
+			if (bus.regs[0] & VDPReg0HIntBit) != 0 {
+				isrLines = append(isrLines, y+1)
+				HBlankISR()
+			}
+		} else {
+			counter--
+		}
+	}
+	return isrLines
 }
 
 func TestHIntPrimitivesReg0AndReg10(t *testing.T) {
@@ -66,7 +96,8 @@ func TestHBlankISRSplitsAndDeltaChaining(t *testing.T) {
 		pal1[i] = PackBGR333(uint8(i&7), 2, 5)
 	}
 
-	// Provide splits out of order to verify insertion sort by Line.
+	// Provide splits out of order to verify insertion sort by Line AND real YM7101 Reg 10
+	// reload timing across [40, 100, 180].
 	splits := []HBlankSplit{
 		{Line: 180, Kind: HBlankSplitScroll, HScrollA: -24, HScrollB: 12},
 		{Line: 40, Kind: HBlankSplitPalette, Pal: 2, PaletteIdx: 0},
@@ -80,8 +111,36 @@ func TestHBlankISRSplitsAndDeltaChaining(t *testing.T) {
 			bus.regs[0], bus.regs[10], VDPReg0HIntEnable)
 	}
 
-	// ISR 1 at line 40: writes CRAM pal 2 (byte offset 64) and programs delta = 100-40-1 = 59.
-	HBlankISR()
+	palSeenLine, backdropSeenLine, scrollSeenLine := -1, -1, -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if palSeenLine < 0 {
+			off := 2 * 32
+			got := (uint16(bus.cram[off]) << 8) | uint16(bus.cram[off+1])
+			if got == (pal1[0] & 0x0EEE) {
+				palSeenLine = visLine
+			}
+		}
+		if backdropSeenLine < 0 && bus.regs[7] == ((1<<4)|9) {
+			backdropSeenLine = visLine
+		}
+		if scrollSeenLine < 0 {
+			gotHA := int16((uint16(bus.vram[VRAMHScrollBase]) << 8) | uint16(bus.vram[VRAMHScrollBase+1]))
+			gotHB := int16((uint16(bus.vram[VRAMHScrollBase+2]) << 8) | uint16(bus.vram[VRAMHScrollBase+3]))
+			if gotHA == -24 && gotHB == 12 {
+				scrollSeenLine = visLine
+			}
+		}
+	})
+
+	if palSeenLine != 40 {
+		t.Fatalf("palette split took effect on line %d, want 40", palSeenLine)
+	}
+	if backdropSeenLine != 100 {
+		t.Fatalf("backdrop split took effect on line %d, want 100", backdropSeenLine)
+	}
+	if scrollSeenLine != 180 {
+		t.Fatalf("scroll split took effect on line %d, want 180", scrollSeenLine)
+	}
 	for i := 0; i < 16; i++ {
 		off := 2*32 + i*2
 		got := (uint16(bus.cram[off]) << 8) | uint16(bus.cram[off+1])
@@ -89,30 +148,172 @@ func TestHBlankISRSplitsAndDeltaChaining(t *testing.T) {
 			t.Fatalf("CRAM pal 2 idx %d = 0x%04X, want 0x%04X", i, got, pal1[i]&0x0EEE)
 		}
 	}
-	if bus.regs[10] != 59 || bus.regs[0] != VDPReg0HIntEnable {
-		t.Fatalf("after ISR 1: Reg0=0x%02X Reg10=%d, want Reg0=0x%02X Reg10=59",
-			bus.regs[0], bus.regs[10], VDPReg0HIntEnable)
+	if bus.regs[0] != VDPReg0Default || bus.regs[10] != 0xFF {
+		t.Fatalf("after final ISR: Reg0=0x%02X Reg10=0x%02X, want Reg0=0x%02X Reg10=0xFF",
+			bus.regs[0], bus.regs[10], VDPReg0Default)
+	}
+}
+
+func TestHBlankYM7101ReloadEdgeSchedules(t *testing.T) {
+	bus := newMDTestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer resetHintStateForTest()
+
+	// Case 1: [160, 180] where 2*160 > 180 (would completely drop line 180 under naive Reg 10 reload).
+	SetHBlankSplits([]HBlankSplit{
+		{Line: 160, Kind: HBlankSplitBackdrop, Pal: 1, Idx: 3},
+		{Line: 180, Kind: HBlankSplitBackdrop, Pal: 2, Idx: 7},
+	}, nil)
+	ArmHBlankFrame()
+	line160At, line180At := -1, -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if line160At < 0 && bus.regs[7] == ((1<<4)|3) {
+			line160At = visLine
+		}
+		if line180At < 0 && bus.regs[7] == ((2<<4)|7) {
+			line180At = visLine
+		}
+	})
+	if line160At != 160 || line180At != 180 {
+		t.Fatalf("[160, 180] splits fired at (%d, %d), want (160, 180)", line160At, line180At)
 	}
 
-	// ISR 2 at line 100: writes Reg 7 backdrop and programs delta = 180-100-1 = 79.
-	HBlankISR()
-	if bus.regs[7] != ((1 << 4) | 9) {
-		t.Fatalf("Reg 7 backdrop = 0x%02X, want 0x%02X", bus.regs[7], (1<<4)|9)
-	}
-	if bus.regs[10] != 79 || bus.regs[0] != VDPReg0HIntEnable {
-		t.Fatalf("after ISR 2: Reg0=0x%02X Reg10=%d, want Reg0=0x%02X Reg10=79",
-			bus.regs[0], bus.regs[10], VDPReg0HIntEnable)
+	// Case 2: Odd coprime schedule [161, 180, 181] + SetExtendedVBlank(32) (line 192).
+	bus.regs[1] = VDPReg1Default
+	bus.regs[7] = 0
+	SetHBlankSplits([]HBlankSplit{
+		{Line: 161, Kind: HBlankSplitBackdrop, Pal: 1, Idx: 1},
+		{Line: 180, Kind: HBlankSplitBackdrop, Pal: 1, Idx: 2},
+		{Line: 181, Kind: HBlankSplitBackdrop, Pal: 1, Idx: 3},
+	}, nil)
+	SetExtendedVBlank(32) // display off at line 192
+	ArmHBlankFrame()
+	at161, at180, at181, atExt := -1, -1, -1, -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if at161 < 0 && bus.regs[7] == ((1<<4)|1) {
+			at161 = visLine
+		}
+		if at180 < 0 && bus.regs[7] == ((1<<4)|2) {
+			at180 = visLine
+		}
+		if at181 < 0 && bus.regs[7] == ((1<<4)|3) {
+			at181 = visLine
+		}
+		if atExt < 0 && bus.regs[1] == VDPReg1Blank {
+			atExt = visLine
+		}
+	})
+	if at161 != 161 || at180 != 180 || at181 != 181 || atExt != 192 {
+		t.Fatalf("[161, 180, 181] + extVBlank(192) fired at (%d, %d, %d, %d), want (161, 180, 181, 192)",
+			at161, at180, at181, atExt)
 	}
 
-	// ISR 3 at line 180: writes VRAMHScrollBase A/B and disables HInt.
-	HBlankISR()
-	gotHA := int16((uint16(bus.vram[VRAMHScrollBase]) << 8) | uint16(bus.vram[VRAMHScrollBase+1]))
-	gotHB := int16((uint16(bus.vram[VRAMHScrollBase+2]) << 8) | uint16(bus.vram[VRAMHScrollBase+3]))
-	if gotHA != -24 || gotHB != 12 {
-		t.Fatalf("VRAM HScroll = (%d,%d), want (-24,12)", gotHA, gotHB)
+	// Case 3: Combined interval callback (every 32 lines) + split at line 40 + extVBlank at 192.
+	resetHintStateForTest()
+	bus.regs[1] = VDPReg1Default
+	bus.regs[7] = 0
+	testCallbackCount = 0
+	testCallbackLines = [8]uint8{}
+	SetHBlankCallback(32, testHBlankCb)
+	SetHBlankSplits([]HBlankSplit{
+		{Line: 40, Kind: HBlankSplitScroll, HScrollA: 77, HScrollB: -33},
+	}, nil)
+	SetExtendedVBlank(32) // line 192
+	ArmHBlankFrame()
+	scrollAt, extAt := -1, -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if scrollAt < 0 {
+			gotHA := int16((uint16(bus.vram[VRAMHScrollBase]) << 8) | uint16(bus.vram[VRAMHScrollBase+1]))
+			if gotHA == 77 {
+				scrollAt = visLine
+			}
+		}
+		if extAt < 0 && bus.regs[1] == VDPReg1Blank {
+			extAt = visLine
+		}
+	})
+	if scrollAt != 40 || extAt != 192 {
+		t.Fatalf("combined cb+split+extVBlank got scroll=%d ext=%d, want 40 and 192", scrollAt, extAt)
 	}
-	if bus.regs[0] != VDPReg0Default {
-		t.Fatalf("after final ISR: Reg0=0x%02X, want 0x%02X (HInt disabled)", bus.regs[0], VDPReg0Default)
+	wantCb := []uint8{32, 64, 96, 128, 160, 192}
+	if testCallbackCount != len(wantCb) {
+		t.Fatalf("combined callback count = %d, want %d", testCallbackCount, len(wantCb))
+	}
+	for i, wl := range wantCb {
+		if testCallbackLines[i] != wl {
+			t.Fatalf("combined callback[%d] = %d, want %d", i, testCallbackLines[i], wl)
+		}
+	}
+
+	// Case 4: Boundary lines [1, 2, 223].
+	resetHintStateForTest()
+	bus.regs[7] = 0
+	SetHBlankSplits([]HBlankSplit{
+		{Line: 1, Kind: HBlankSplitBackdrop, Pal: 0, Idx: 1},
+		{Line: 2, Kind: HBlankSplitBackdrop, Pal: 0, Idx: 2},
+		{Line: 223, Kind: HBlankSplitBackdrop, Pal: 0, Idx: 3},
+	}, nil)
+	ArmHBlankFrame()
+	at1, at2, at223 := -1, -1, -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if at1 < 0 && bus.regs[7] == 1 {
+			at1 = visLine
+		}
+		if at2 < 0 && bus.regs[7] == 2 {
+			at2 = visLine
+		}
+		if at223 < 0 && bus.regs[7] == 3 {
+			at223 = visLine
+		}
+	})
+	if at1 != 1 || at2 != 2 || at223 != 223 {
+		t.Fatalf("boundary splits [1, 2, 223] fired at (%d, %d, %d), want (1, 2, 223)", at1, at2, at223)
+	}
+}
+
+func TestApplyLine0HBlankSplitsAfterBaseFlush(t *testing.T) {
+	bus := newMDTestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer resetHintStateForTest()
+
+	SetHBlankSplits([]HBlankSplit{
+		{Line: 0, Kind: HBlankSplitBackdrop, Pal: 3, Idx: 5},
+		{Line: 60, Kind: HBlankSplitBackdrop, Pal: 1, Idx: 2},
+	}, nil)
+
+	seqBefore := HBlankFrameSeq()
+	ArmHBlankFrame()
+	if HBlankFrameSeq() == seqBefore {
+		t.Fatalf("ArmHBlankFrame did not advance HBlankFrameSeq")
+	}
+
+	// Simulate flushScreenWithSAT overwriting base backdrop during VBlank.
+	SetBackdrop(0, 0)
+	if bus.regs[7] != 0 {
+		t.Fatalf("expected base backdrop 0, got 0x%02X", bus.regs[7])
+	}
+
+	// Re-applying Line-0 splits restores the Line-0 split without firing Line-60 or changing Reg 10.
+	reg10Before := bus.regs[10]
+	ApplyLine0HBlankSplits()
+	if bus.regs[7] != ((3 << 4) | 5) {
+		t.Fatalf("after ApplyLine0HBlankSplits Reg7=0x%02X, want 0x%02X", bus.regs[7], (3<<4)|5)
+	}
+	if bus.regs[10] != reg10Before {
+		t.Fatalf("ApplyLine0HBlankSplits clobbered Reg10: got %d, want %d", bus.regs[10], reg10Before)
+	}
+
+	// Line 60 split still fires on exact scanline 60 under YM7101 reload timing.
+	at60 := -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if at60 < 0 && bus.regs[7] == ((1<<4)|2) {
+			at60 = visLine
+		}
+	})
+	if at60 != 60 {
+		t.Fatalf("line 60 split fired at %d, want 60", at60)
 	}
 }
 
@@ -180,9 +381,10 @@ func TestHBlankCallbackInterval(t *testing.T) {
 			bus.regs[0], bus.regs[10], VDPReg0HIntEnable)
 	}
 
-	// Lines: 32, 64, 96, 128, 160, 192 -> 6 triggers before 224.
-	for i := 0; i < 6; i++ {
-		HBlankISR()
+	// Lines: 32, 64, 96, 128, 160, 192 -> 6 triggers before 224 under real YM7101 reload timing.
+	isrLines := simulateYM7101Frame(bus, nil)
+	if len(isrLines) != 6 {
+		t.Fatalf("YM7101 ISR count = %d (%v), want 6 (zero wasted ISRs)", len(isrLines), isrLines)
 	}
 
 	if testCallbackCount != 6 {

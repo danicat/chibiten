@@ -321,6 +321,7 @@ func TestDesktopSubFrameTimerInterleavingHighTempo(t *testing.T) {
 			high := true
 			for z80.Running() {
 				if z80.PendingCmd() == 1 {
+					z80.YMWrite(1, 0xB6, 0xC0) // Enable Ch6 L+R pan (required on real YM2612 hardware)
 					z80.YMWrite(0, 0x2B, 0x80) // Enable Ch6 DAC
 					z80.YMWrite(0, 0x2A, 0xF0) // Start positive
 					z80.YMWrite(0, 0x26, timerBVal)

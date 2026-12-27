@@ -117,6 +117,15 @@ var ymEGIncPatterns = [4][8]uint8{
 	{0, 1, 1, 1, 1, 1, 1, 1},
 }
 
+// ymEGIncHighPatterns encodes exact OPN2 silicon increments for rateQ == 12 (rates 48..51);
+// rateQ == 13 and rateQ == 14 shift left by 1 and 2 respectively, and rateQ == 15 is constant 8.
+var ymEGIncHighPatterns = [4][8]uint8{
+	{1, 1, 1, 1, 1, 1, 1, 1},
+	{1, 1, 1, 2, 1, 1, 1, 2},
+	{1, 2, 1, 2, 1, 2, 1, 2},
+	{1, 2, 2, 2, 1, 2, 2, 2},
+}
+
 var ymLFODividers = [8]uint16{108, 77, 71, 67, 62, 44, 8, 5}
 
 var ymPMTable = [8][8]uint8{
@@ -170,7 +179,6 @@ type YM2612Synth struct {
 	dacSample       uint8
 	dacFloatEnabled bool
 	dacFloat        float64
-	dacPanExplicit  bool
 
 	egDiv   uint8
 	egClock uint32
@@ -247,7 +255,6 @@ func (s *YM2612Synth) Silence() {
 	s.dacSample = 0x80
 	s.dacFloatEnabled = false
 	s.dacFloat = 0
-	s.dacPanExplicit = false
 	s.lfoEnabled = false
 	s.lfoFreq = 0
 	s.lfoDiv = 0
@@ -296,9 +303,6 @@ func (s *YM2612Synth) SetPatch(ch uint8, patch YMPatch) {
 	c.alg = patch.ALG & 0x07
 	c.fb = patch.FB & 0x07
 	c.pan = patch.PAN
-	if ch == 5 {
-		s.dacPanExplicit = true
-	}
 	for op := 0; op < ymOperators; op++ {
 		p := patch.Ops[op]
 		p.DT &= 0x07
@@ -419,9 +423,6 @@ func (s *YM2612Synth) SetPan(ch uint8, pan uint8) {
 	defer s.mu.Unlock()
 	s.writeCount++
 	s.ch[ch].pan = pan
-	if ch == 5 {
-		s.dacPanExplicit = true
-	}
 }
 
 // KeyOn triggers key-on for all 4 operators on channel ch (0..5).
@@ -653,9 +654,6 @@ func (s *YM2612Synth) WriteReg(part uint8, regAddr uint8, val uint8) {
 		c.alg = val & 0x07
 	case 0xB4:
 		c.pan = val
-		if ch == 5 {
-			s.dacPanExplicit = true
-		}
 	}
 }
 
@@ -694,7 +692,7 @@ func ymEGIncrement(rate6 int, egClock uint32) uint16 {
 		rateR = 0
 	}
 	if rateQ < 12 {
-		shift := uint(12 - rateQ)
+		shift := uint(11 - rateQ)
 		if (egClock & ((1 << shift) - 1)) != 0 {
 			return 0
 		}
@@ -704,11 +702,11 @@ func ymEGIncrement(rate6 int, egClock uint32) uint16 {
 	step := egClock & 7
 	switch rateQ {
 	case 12:
-		return 1 + uint16(ymEGIncPatterns[rateR][step])
+		return uint16(ymEGIncHighPatterns[rateR][step])
 	case 13:
-		return 2 + 2*uint16(ymEGIncPatterns[rateR][step])
+		return uint16(ymEGIncHighPatterns[rateR][step]) << 1
 	case 14:
-		return 4 + 4*uint16(ymEGIncPatterns[rateR][step])
+		return uint16(ymEGIncHighPatterns[rateR][step]) << 2
 	default:
 		return 8
 	}
@@ -962,9 +960,6 @@ func (s *YM2612Synth) stepNativeSampleLocked() (float64, float64) {
 			c.lastOut = chOut
 			chOut *= ymMasterGain
 			pan := c.pan
-			if !s.dacPanExplicit {
-				pan = 0xC0
-			}
 			if (pan & 0x80) != 0 {
 				outL += chOut
 			}

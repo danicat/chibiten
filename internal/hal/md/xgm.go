@@ -203,7 +203,8 @@ func XGMVIntProcess() {
 	}
 
 	var num uint8
-	cnt := xgmTempoCnt
+	prevCnt := xgmTempoCnt
+	cnt := prevCnt
 	if cnt <= 0 {
 		for {
 			num++
@@ -213,16 +214,21 @@ func XGMVIntProcess() {
 			}
 		}
 	}
-	xgmTempoCnt = cnt - int16(xgmTempo)
+	nextCnt := cnt - int16(xgmTempo)
 
+	busHeldByOuter := z80BusPinDepth > 0 || ymBusLockDepth > 0 || xgmBusLockDepth > 0
 	acquired := false
 	for try := 0; try < xgmModifyingRetries; try++ {
-		reg.Write16(Z80BusReq, 0x0100)
-		reg.Write16(Z80Reset, 0x0100)
 		pauseZ80Bus()
 		if reg.Read8(Z80DrvParams+xgmParamModifyingF) == 0 {
 			acquired = true
 			break
+		}
+		// Never release Z80 BUSREQ out from under an outer Z80BusPin / YM2612LockBus / XGMLockBus
+		// holder (e.g. during a Sega CD 2M Word RAM handoff); defer the tick cleanly instead.
+		if busHeldByOuter {
+			xgmTempoCnt = prevCnt - int16(xgmTempo)
+			return
 		}
 		reg.Write16(Z80BusReq, 0x0000)
 		for w := 0; w < 8; w++ {
@@ -234,9 +240,10 @@ func XGMVIntProcess() {
 		panic("internal/hal/md: Z80 XGM MODIFYING_F contention timeout")
 	}
 
+	xgmTempoCnt = nextCnt
 	pending := reg.Read8(Z80DrvParams + xgmParamPendingFrm)
 	reg.Write8(Z80DrvParams+xgmParamPendingFrm, pending+num)
-	reg.Write16(Z80BusReq, 0x0000)
+	resumeZ80Bus()
 }
 
 // XGMMusicPlay loads the 63-entry XGC sample table into Z80 RAM and triggers music playback

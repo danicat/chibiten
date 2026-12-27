@@ -674,3 +674,88 @@ func TestAudioPCM8UAndPSGPlayback(t *testing.T) {
 		t.Fatalf("expected PSG SFX to stop after PauseAudio")
 	}
 }
+
+func TestDrawPlaneExitsHScrollLineCleanly(t *testing.T) {
+	dir := t.TempDir()
+	planeB := image.NewNRGBA(image.Rect(0, 0, 512, 224))
+	for y := 32; y < 40; y++ {
+		for x := 16; x < 24; x++ {
+			planeB.SetNRGBA(x, y, color.NRGBA{R: 0, G: 224, B: 64, A: 255})
+		}
+	}
+	planeBPath := mustWritePNG(t, dir, "bg_exit_line.png", planeB)
+
+	set, err := bake.BakeDirectiveAssets([]bake.DirectiveAssetInput{
+		{
+			VarName:  "bgLine",
+			FilePath: planeBPath,
+			Spec:     bake.DirectiveSpec{Kind: bake.DirectivePlane, Plane: bake.PlaneRoleB, Palette: 0, HScroll: md.HScrollLine},
+		},
+	}, int(md.MaxTiles))
+	if err != nil {
+		t.Fatalf("BakeDirectiveAssets failed: %v", err)
+	}
+	assets, tileBytes, palettes := bakeToRuntimeAssets(t, set)
+	Boot(assets, tileBytes, palettes)
+	bgH := DecodeAsset(set.ByVar["bgLine"].Cookie[:])
+
+	useSubBand := true
+	adapter := NewHeadlessAdapter(
+		nil,
+		func(screen ImageHandle) {
+			if useSubBand {
+				band := SubImage(bgH, 0, 32, 512, 40)
+				var op DrawImageOptions
+				op.GeoM.Translate(-16, 32)
+				DrawImage(band, &op)
+			} else {
+				var op DrawImageOptions
+				op.GeoM.Translate(0, 0)
+				DrawImage(bgH, &op)
+			}
+		},
+		nil,
+	)
+
+	host := chibiten.NewHeadlessHost(adapter)
+	if err := host.Step(0, 0); err != nil {
+		t.Fatalf("Step 1 (HScrollLine): %v", err)
+	}
+	if host.VDP.HScrollMode != ebitenhost.HScrollLine {
+		t.Fatalf("Step 1 HScrollMode = %v, want HScrollLine", host.VDP.HScrollMode)
+	}
+	if r, g, b, _ := pixelAt(host.VDP, 4, 36); r > 20 || g < 200 || b > 90 {
+		t.Fatalf("Step 1 scrolled green pixel at (4,36) = (%d,%d,%d)", r, g, b)
+	}
+
+	// Switch back to full-plane draw: must call ClearHScrollLines and exit HScrollLine mode!
+	useSubBand = false
+	if err := host.Step(0, 0); err != nil {
+		t.Fatalf("Step 2 (full plane): %v", err)
+	}
+	if host.VDP.HScrollMode != ebitenhost.HScrollFull {
+		t.Fatalf("Step 2 HScrollMode = %v, want HScrollFull after exiting HScrollLine", host.VDP.HScrollMode)
+	}
+	// Green block is now back at un-scrolled x=16..23, NOT stuck at x=0..7.
+	if r, g, b, _ := pixelAt(host.VDP, 4, 36); g > 50 {
+		t.Fatalf("Step 2 stale HScrollLine pixel at (4,36) = (%d,%d,%d), want cleared", r, g, b)
+	}
+	if r, g, b, _ := pixelAt(host.VDP, 20, 36); r > 20 || g < 200 || b > 90 {
+		t.Fatalf("Step 2 un-scrolled green pixel at (20,36) = (%d,%d,%d)", r, g, b)
+	}
+}
+
+func TestEnsureUploadedOver1536TilesFailsFastWithoutOverlap(t *testing.T) {
+	// 1536 tiles + locked tile 0 = 1537 > 1536: would overlap Plane A at 0xC000.
+	oversized := make([]byte, int(chibiten.MaxTiles)*32)
+	Boot([]AssetDesc{{Role: RoleNone}}, oversized, nil)
+
+	var scr chibiten.Screen
+	SetActiveScreen(&scr)
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatalf("expected panic when 1+tileCount > 1536 overlaps Plane A, got none")
+		}
+	}()
+	BeginDraw()
+}

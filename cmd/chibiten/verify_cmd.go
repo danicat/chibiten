@@ -19,10 +19,17 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/danicat/chibiten/internal/mdtest/libretro"
 )
+
+type verifyJSONOutput struct {
+	*libretro.Report
+	GoldenDiffs []libretro.GoldenDiff `json:"golden_diffs,omitempty"`
+	VerifyError string                `json:"verify_error,omitempty"`
+}
 
 func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
@@ -35,6 +42,14 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	inputSpec := fs.String("input", "", "scripted joypad inputs (e.g. 220:start,260:right+b or 220-230:start)")
 	asJSON := fs.Bool("json", false, "emit verification report as JSON")
 
+	minNonBlack := fs.Int("min-non-black", 0, "fail if non-black frame count is below N")
+	minColors := fs.Int("min-colors", 0, "fail if peak unique color count is below N")
+	minUniqueFrames := fs.Int("min-unique-frames", 0, "fail if distinct frame hash count is below N (catches frozen screens)")
+	minAudioRMS := fs.Float64("min-audio-rms", 0, "fail if normalized audio RMS is below F")
+	maxAudioDropouts := fs.Int("max-audio-dropouts", -1, "fail if silent audio dropout frames after audio starts exceed N (-1 disables, 0 enforces zero dropouts)")
+	goldenDir := fs.String("golden-dir", "", "directory of reference PNGs compared against -shot frames using RGB333 quantization")
+	maxDiffPct := fs.Float64("max-diff-pct", 0, "maximum allowed percentage (0..100) of RGB333-differing pixels against -golden-dir")
+
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -44,7 +59,7 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 
 	pos := fs.Args()
 	if len(pos) != 1 {
-		writeln(stderr, "chibiten verify: expected single <rom-or-cue-path> (usage: chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot 60,180] [-out DIR] [-input SPEC] [-json] <rom-or-cue-path>)")
+		writeln(stderr, "chibiten verify: expected single <rom-or-cue-path> (usage: chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot 60,180] [-out DIR] [-input SPEC] [-min-non-black N] [-min-colors N] [-min-unique-frames N] [-min-audio-rms F] [-max-audio-dropouts N] [-golden-dir DIR] [-max-diff-pct F] [-json] <rom-or-cue-path>)")
 		return 1
 	}
 
@@ -52,10 +67,39 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 		writeln(stderr, "chibiten verify: -frames must be >= 1")
 		return 1
 	}
+	if *minNonBlack < 0 {
+		writeln(stderr, "chibiten verify: -min-non-black must be >= 0")
+		return 1
+	}
+	if *minColors < 0 {
+		writeln(stderr, "chibiten verify: -min-colors must be >= 0")
+		return 1
+	}
+	if *minUniqueFrames < 0 {
+		writeln(stderr, "chibiten verify: -min-unique-frames must be >= 0")
+		return 1
+	}
+	if *minAudioRMS < 0 {
+		writeln(stderr, "chibiten verify: -min-audio-rms must be >= 0")
+		return 1
+	}
+	if *maxAudioDropouts < -1 {
+		writeln(stderr, "chibiten verify: -max-audio-dropouts must be >= -1 (-1 disables)")
+		return 1
+	}
+	if *maxDiffPct < 0 || *maxDiffPct > 100 {
+		writeln(stderr, "chibiten verify: -max-diff-pct must be in [0, 100]")
+		return 1
+	}
 
 	shots, err := libretro.ParseShotFrames(*shotSpec)
 	if err != nil {
 		writef(stderr, "chibiten verify: %v\n", err)
+		return 1
+	}
+	trimmedGoldenDir := strings.TrimSpace(*goldenDir)
+	if trimmedGoldenDir != "" && len(shots) == 0 {
+		writeln(stderr, "chibiten verify: -golden-dir requires -shot to specify captured frames to compare")
 		return 1
 	}
 
@@ -79,24 +123,61 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	th := libretro.VerifyThresholds{
+		MinNonBlack:        *minNonBlack,
+		MinColors:          *minColors,
+		MinUniqueFrames:    *minUniqueFrames,
+		MinAudioRMS:        *minAudioRMS,
+		MaxAudioDropouts:   *maxAudioDropouts,
+		CheckAudioDropouts: *maxAudioDropouts >= 0,
+		GoldenDir:          trimmedGoldenDir,
+		MaxDiffPct:         *maxDiffPct,
+	}
+	goldenDiffs, checkErr := libretro.CheckThresholds(rep, th)
+
 	if *asJSON {
+		out := verifyJSONOutput{
+			Report:      rep,
+			GoldenDiffs: goldenDiffs,
+		}
+		if checkErr != nil {
+			out.VerifyError = checkErr.Error()
+		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := enc.Encode(out); err != nil {
 			writef(stderr, "chibiten verify: encode JSON: %v\n", err)
+			return 1
+		}
+		if checkErr != nil {
+			writef(stderr, "chibiten verify: threshold check failed: %v\n", checkErr)
 			return 1
 		}
 		return 0
 	}
 
-	writef(stdout, "Verify OK: %s\n", rep.ContentPath)
+	if checkErr != nil {
+		writef(stdout, "Verify FAILED: %s\n", rep.ContentPath)
+	} else {
+		writef(stdout, "Verify OK: %s\n", rep.ContentPath)
+	}
 	writef(stdout, "  Core:        %s\n", rep.CorePath)
-	writef(stdout, "  Frames:      %d (elapsed %s, %.1f fps core)\n", rep.FramesRun, rep.Elapsed.Round(1000000), rep.FPS)
+	writef(stdout, "  Frames:      %d (elapsed %s, %.1f fps core, unique=%d)\n",
+		rep.FramesRun, rep.Elapsed.Round(1000000), rep.FPS, rep.UniqueFrames)
 	writef(stdout, "  Video:       %dx%d, non-black=%d/%d, peak unique colors=%d\n",
 		rep.Width, rep.Height, rep.NonBlackFrames, rep.FramesRun, rep.UniqueColorsPeak)
-	writef(stdout, "  Audio RMS:   %.5f (%.0f Hz)\n", rep.AudioRMS, rep.SampleRate)
+	writef(stdout, "  Audio:       RMS=%.5f, peak=%.5f, active=%d, dropouts=%d (%.0f Hz)\n",
+		rep.AudioRMS, rep.AudioPeak, rep.AudioActiveFrames, rep.AudioDropoutFrames, rep.SampleRate)
 	if len(rep.Screenshots) > 0 {
 		writef(stdout, "  Screenshots: %s\n", strings.Join(rep.Screenshots, ", "))
+	}
+	for _, gd := range goldenDiffs {
+		writef(stdout, "  Golden:      %s diff=%.3f%% (%d/%d RGB333 pixels, max delta=%d)\n",
+			filepath.Base(gd.ScreenshotPath), gd.DiffPct, gd.DiffPixels, gd.TotalPixels, gd.MaxChannelDelta)
+	}
+	if checkErr != nil {
+		writef(stderr, "chibiten verify: threshold check failed: %v\n", checkErr)
+		return 1
 	}
 	return 0
 }

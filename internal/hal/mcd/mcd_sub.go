@@ -31,8 +31,8 @@ const (
 	cdBIOSMSCStop     uint16 = 0x0002
 	cdBIOSMSCPauseOn  uint16 = 0x0003
 	cdBIOSMSCPauseOff uint16 = 0x0004
-	cdBIOSFDRSet      uint16 = 0x0008
-	cdBIOSFDRChg      uint16 = 0x0009
+	cdBIOSFDRSet      uint16 = 0x0085
+	cdBIOSFDRChg      uint16 = 0x0086
 	cdBIOSMSCPlay1    uint16 = 0x0012
 	cdBIOSMSCPlayR    uint16 = 0x0013
 	cdBIOSROMReadN    uint16 = 0x0020
@@ -42,9 +42,10 @@ const (
 	cdBIOSCDCAck      uint16 = 0x008D
 
 	// _BURAM function codes ($005F16).
-	buramInitFn  uint16 = 0x0000
-	buramReadFn  uint16 = 0x0003
-	buramWriteFn uint16 = 0x0004
+	buramInitFn   uint16 = 0x0000
+	buramReadFn   uint16 = 0x0003
+	buramWriteFn  uint16 = 0x0004
+	buramFormatFn uint16 = 0x0006
 )
 
 var (
@@ -54,7 +55,7 @@ var (
 	// dead-code eliminated when SubReadBURAM / SubWriteBURAM are unused).
 	subBURAMInited  bool
 	subBURAMWorkBuf [0x640]byte
-	subBURAMBuf     [BackupRAMSize]byte
+	subBURAMBuf     [BackupRAMUsableSize]byte
 )
 
 // callSubCDBIOSAsm invokes _CDBIOS ($005F22) using arguments stored in SubBIOSCallBlockAddr ($008050).
@@ -172,18 +173,22 @@ func SubWordRAMBase() uint32 {
 }
 
 // SubSetWordRAMMode sets Word RAM to 2M (0) or 1M (1) mode via MODE bit 2 of $FF8003.
+// If hardware is already in the requested mode, returns immediately without touching
+// $FF8003 so concurrent Main DMNA=1 (RET=0) handoffs are never clobbered.
 // When transitioning from 1M -> 2M, RET is set to 1 so hardware settles deterministically
 // in Main-owned 2M mode before Main asserts DMNA=1.
 func SubSetWordRAMMode(mode WordRAMMode) error {
 	cur := reg.Read8(SubRegMemModeByte)
 	if mode == WordRAM1M {
+		if (cur & uint8(MemMode1M)) != 0 {
+			return nil
+		}
 		cur |= uint8(MemMode1M)
 	} else if mode == WordRAM2M {
-		if (cur & uint8(MemMode1M)) != 0 {
-			cur = (cur &^ uint8(MemMode1M)) | uint8(MemModeRET)
-		} else {
-			cur &^= uint8(MemMode1M)
+		if (cur & uint8(MemMode1M)) == 0 {
+			return nil
 		}
+		cur = (cur &^ uint8(MemMode1M)) | uint8(MemModeRET)
 	} else {
 		return ErrInvalidArg
 	}
@@ -484,9 +489,18 @@ func ensureSubBURAMInit() error {
 		return nil
 	}
 	workAddr := uint32(uintptr(unsafe.Pointer(&subBURAMWorkBuf[0])))
-	_, _, carry := subCallBURAM(buramInitFn, workAddr, SubScratchParamsAddr)
+	_, d1, carry := subCallBURAM(buramInitFn, workAddr, SubScratchParamsAddr)
 	if carry {
-		return ErrIPCCommandFailed
+		// D1.W == 0 means no Backup RAM hardware present; non-zero means unformatted.
+		if (d1 & 0xFFFF) == 0 {
+			return ErrIPCCommandFailed
+		}
+		if _, _, fcarry := subCallBURAM(buramFormatFn, 0, 0); fcarry {
+			return ErrIPCCommandFailed
+		}
+		if _, _, rcarry := subCallBURAM(buramInitFn, workAddr, SubScratchParamsAddr); rcarry {
+			return ErrIPCCommandFailed
+		}
 	}
 	subBURAMInited = true
 	return nil
@@ -499,7 +513,7 @@ func SubReadBURAM(offset uint16, dst []byte) error {
 	if n == 0 {
 		return nil
 	}
-	if uint32(offset)+n > BackupRAMSize {
+	if uint32(offset)+n > BackupRAMUsableSize {
 		return ErrInvalidArg
 	}
 	if err := ensureSubBURAMInit(); err != nil {
@@ -509,17 +523,21 @@ func SubReadBURAM(offset uint16, dst []byte) error {
 	bufAddr := uint32(uintptr(unsafe.Pointer(&subBURAMBuf[0])))
 	d0, d1, carry := subCallBURAM(buramReadFn, SubScratchParamsAddr, bufAddr)
 	if carry {
-		return ErrIPCCommandFailed
+		// Formatted BRAM with no "CHIBISAV   " record yet: return zeroed bytes cleanly.
+		for i := uint32(0); i < n; i++ {
+			dst[i] = 0
+		}
+		return nil
 	}
 	blkSize := uint32(64)
 	if (d1 & 0xFF) != 0 {
 		blkSize = 32
 	}
 	readBytes := (d0 & 0xFFFF) * blkSize
-	if readBytes > BackupRAMSize {
-		readBytes = BackupRAMSize
+	if readBytes > BackupRAMUsableSize {
+		readBytes = BackupRAMUsableSize
 	}
-	for i := readBytes; i < BackupRAMSize; i++ {
+	for i := readBytes; i < BackupRAMUsableSize; i++ {
 		subBURAMBuf[i] = 0
 	}
 	for i := uint32(0); i < n; i++ {
@@ -536,7 +554,7 @@ func SubWriteBURAM(offset uint16, src []byte) error {
 		return nil
 	}
 	endOff := uint32(offset) + n
-	if endOff > BackupRAMSize {
+	if endOff > BackupRAMUsableSize {
 		return ErrInvalidArg
 	}
 	if err := ensureSubBURAMInit(); err != nil {
@@ -547,7 +565,7 @@ func SubWriteBURAM(offset uint16, src []byte) error {
 	d0, d1, carry := subCallBURAM(buramReadFn, SubScratchParamsAddr, bufAddr)
 	var existingBytes uint32
 	if carry {
-		for i := uint32(0); i < BackupRAMSize; i++ {
+		for i := uint32(0); i < BackupRAMUsableSize; i++ {
 			subBURAMBuf[i] = 0
 		}
 	} else {
@@ -556,10 +574,10 @@ func SubWriteBURAM(offset uint16, src []byte) error {
 			blkSize = 32
 		}
 		existingBytes = (d0 & 0xFFFF) * blkSize
-		if existingBytes > BackupRAMSize {
-			existingBytes = BackupRAMSize
+		if existingBytes > BackupRAMUsableSize {
+			existingBytes = BackupRAMUsableSize
 		}
-		for i := existingBytes; i < BackupRAMSize; i++ {
+		for i := existingBytes; i < BackupRAMUsableSize; i++ {
 			subBURAMBuf[i] = 0
 		}
 	}
@@ -803,21 +821,22 @@ func SubASICWait() error {
 func writeSubDualStatus(st DualStatus) {
 	reg.Write16(SubRegCOMSTATBase+0, st.Status)
 	reg.Write16(SubRegCOMSTATBase+2, st.Flags)
-	reg.Write16(SubRegCOMSTATBase+4, st.TileStageUsed)
-	reg.Write16(SubRegCOMSTATBase+6, st.MirroredCSBLen)
+	reg.Write16(SubRegCOMSTATBase+4, uint16(st.TileStageUsed))
+	reg.Write16(SubRegCOMSTATBase+6, uint16(st.MirroredCSBLen))
 	reg.Write16(SubRegCOMSTATBase+8, st.AudioCueCmd)
 	reg.Write16(SubRegCOMSTATBase+10, st.AudioCueArg)
 	reg.Write16(SubRegCOMSTATBase+12, st.FrameSeqAck)
+	reg.Write16(SubRegCOMSTATBase+14, PackDualStatusHi(st.TileStageUsed, st.MirroredCSBLen))
 }
 
-// DualSubSignalReady publishes initial boot status in COMSTAT0..6 and sets SubFlag = DualFlagReady (0xFF).
+// DualSubSignalReady publishes initial boot status in COMSTAT0..7 and sets SubFlag = DualFlagReady (0xFF).
 func DualSubSignalReady(st DualStatus) {
 	writeSubDualStatus(st)
 	reg.Write8(SubRegCommSubFlag, DualFlagReady)
 }
 
 // DualSubWaitCommand blocks until Main-68K writes a new Dual-CPU sequence byte (!= 0 && != lastSeq)
-// to RegCommMainFlag ($FF800E), then reads COMCMD0..4 into DualCommand.
+// to RegCommMainFlag ($FF800E), then reads COMCMD0..5 into DualCommand.
 func DualSubWaitCommand(lastSeq uint8) (uint8, DualCommand) {
 	var seq uint8
 	for {
@@ -833,7 +852,7 @@ func DualSubWaitCommand(lastSeq uint8) (uint8, DualCommand) {
 	cmd.Pad0 = reg.Read16(SubRegCOMCMDBase + 2)
 	cmd.Pad1 = reg.Read16(SubRegCOMCMDBase + 4)
 	cmd.FrameSeq = reg.Read16(SubRegCOMCMDBase + 6)
-	cmd.FrameSize = reg.Read16(SubRegCOMCMDBase + 8)
+	cmd.FrameSize = UnpackDualFrameSize(reg.Read16(SubRegCOMCMDBase+8), reg.Read16(SubRegCOMCMDBase+10))
 	return seq, cmd
 }
 

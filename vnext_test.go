@@ -735,3 +735,91 @@ func main() {
 		}
 	}
 }
+
+func TestSprite9BitMaskingAndNonMutatingSortFlicker(t *testing.T) {
+	vdp := ebitenhost.NewVDPRenderer()
+	attachDesktopVDP(vdp)
+	t.Cleanup(func() { attachDesktopVDP(nil) })
+
+	var s Screen
+	s.resetAll()
+	s.SetPaletteColor(0, 0, 0, 0, 0)
+	s.SetPaletteColor(0, 1, 7, 0, 0) // Red
+	s.SetPaletteColor(0, 2, 0, 7, 0) // Green
+	s.SetPaletteColor(0, 3, 0, 0, 7) // Blue
+
+	var t1, t2, t3 [32]byte
+	for i := range t1 {
+		t1[i] = 0x11
+		t2[i] = 0x22
+		t3[i] = 0x33
+	}
+	s.LoadTile(1, t1)
+	s.LoadTile(2, t2)
+	s.LoadTile(3, t3)
+
+	// P1-V4: Non-interlaced sprite X and Y mask to 9 bits (0x01FF): x=384 -> rawX=0, y=384 -> rawY=0.
+	s.SetSprite(0, 384, 384, 1, 1, 1, 0, false, false, true)
+	if s.sat[0].X != 0 || s.sat[0].Y != 0 {
+		t.Fatalf("non-interlaced SetSprite(384,384) got raw (%d,%d), want (0,0)", s.sat[0].X, s.sat[0].Y)
+	}
+	s.SetDisplayMode(false, true)
+	s.SetSprite(0, 384, 320, 1, 1, 1, 0, false, false, true)
+	if s.sat[0].X != 0 || s.sat[0].Y != 320+256 {
+		t.Fatalf("Interlace2 SetSprite(384,320) got raw (%d,%d), want (0,%d)", s.sat[0].X, s.sat[0].Y, 320+256)
+	}
+	s.SetDisplayMode(false, false)
+
+	// P1-V8: SetSpritePrioritySort must NOT mutate caller-addressed s.sat[0] / spriteZ[0] in place.
+	s.ClearSprites()
+	s.SetSpritePrioritySort(true)
+	s.SetSprite(0, 20, 20, 1, 1, 1, 0, false, false, true) // slot 0 = Red, Z=10
+	s.SetSpriteZ(0, 10)
+	s.SetSprite(1, 20, 20, 2, 1, 1, 0, false, false, true) // slot 1 = Green, Z=50
+	s.SetSpriteZ(1, 50)
+	flushScreen(&s)
+	vdp.RenderFrame()
+
+	// Frame 1: Green (Z=50) wins at (20,20).
+	if r, g, b := readVRAMPixel(vdp, 20, 20); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("sort frame 1 at (20,20) got (%d,%d,%d), want Green", r, g, b)
+	}
+	// Frame 2: Caller updates ONLY slot 0 (moving Red to (60,20) as Blue, Z=100) without ClearSprites.
+	// If s.sat[0] had been swapped in place with slot 1, this would erase Green!
+	s.beginFrame()
+	s.SetSprite(0, 60, 20, 3, 1, 1, 0, false, false, true)
+	s.SetSpriteZ(0, 100)
+	flushScreen(&s)
+	vdp.RenderFrame()
+
+	if r, g, b := readVRAMPixel(vdp, 20, 20); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("sort frame 2 slot 1 Green corrupted at (20,20): got (%d,%d,%d), want Green", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 60, 20); r != 0 || g != 0 || b != 255 {
+		t.Fatalf("sort frame 2 slot 0 Blue at (60,20): got (%d,%d,%d), want Blue", r, g, b)
+	}
+
+	// P1-V8 with SetSpriteFlickerRotation: rotating across frames must also preserve caller slots.
+	s.ClearSprites()
+	s.SetSpritePrioritySort(false)
+	s.SetSpriteFlickerRotation(true)
+	s.SetSprite(0, 100, 100, 1, 1, 1, 0, false, false, true) // Red
+	s.SetSprite(1, 100, 100, 2, 1, 1, 0, false, false, true) // Green
+	for f := 0; f < 2; f++ {
+		s.beginFrame()
+		flushScreen(&s)
+		vdp.RenderFrame()
+	}
+	// Move ONLY slot 0 to (140, 100): slot 1 (Green) must stay intact at (100, 100).
+	s.beginFrame()
+	s.SetSprite(0, 140, 100, 1, 1, 1, 0, false, false, true)
+	flushScreen(&s)
+	vdp.RenderFrame()
+
+	if r, g, b := readVRAMPixel(vdp, 100, 100); r != 0 || g != 255 || b != 0 {
+		t.Fatalf("flicker slot 1 Green corrupted at (100,100): got (%d,%d,%d), want Green", r, g, b)
+	}
+	if r, g, b := readVRAMPixel(vdp, 140, 100); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("flicker slot 0 Red at (140,100): got (%d,%d,%d), want Red", r, g, b)
+	}
+}

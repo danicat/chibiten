@@ -335,6 +335,7 @@ func (s *Scroller) Sync(scr *chibiten.Screen, m *Map, animTick uint16) bool {
 	if cnt > MaxParallaxBands {
 		cnt = MaxParallaxBands
 	}
+	bandBit := uint8(1)
 	for i := 0; i < cnt; i++ {
 		b := &s.parallax.Bands[i]
 		var v int16
@@ -354,10 +355,11 @@ func (s *Scroller) Sync(scr *chibiten.Screen, m *Map, animTick uint16) bool {
 		}
 		if !wasInited || v != s.prevBandVal[i] {
 			bandsChanged = true
-			bandDirty |= 1 << uint(i)
+			bandDirty |= bandBit
 			s.prevBandVal[i] = v
 		}
 		planeBX = v
+		bandBit <<= 1
 	}
 
 	if !wasInited || s.CamX != s.prevCamX || s.ScrollYA != s.prevScrollYA || s.ScrollYB != s.prevScrollYB || bandsChanged {
@@ -381,10 +383,13 @@ func (s *Scroller) Sync(scr *chibiten.Screen, m *Map, animTick uint16) bool {
 				}
 				scr.SetHScrollStripRange(chibiten.PlaneB, 0, 28, 0)
 			}
+			bandBit = uint8(1)
 			for i := 0; i < cnt; i++ {
-				if wasInited && (bandDirty&(1<<uint(i))) == 0 {
+				if wasInited && (bandDirty&bandBit) == 0 {
+					bandBit <<= 1
 					continue
 				}
+				bandBit <<= 1
 				b := &s.parallax.Bands[i]
 				val := s.prevBandVal[i]
 				sr := int(b.StartRow)

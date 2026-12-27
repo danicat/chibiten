@@ -187,6 +187,7 @@ func CompileUnit(unit *ir.CPUUnit) (*CompiledUnit, error) {
 	// runtime helpers) can safely tail-call through a frameless `POP BC; RET` epilogue.
 	noStackArg := make(map[string]bool, len(unit.Funcs)+8)
 	ret32Funcs := make(map[string]bool)
+	noRetHLFuncs := make(map[string]bool)
 	for _, fn := range unit.Funcs {
 		if fn != nil {
 			if len(fn.Results) < 2 && (len(fn.Params) == 0 || fastCall[fn.Name]) {
@@ -195,13 +196,16 @@ func CompileUnit(unit *ir.CPUUnit) (*CompiledUnit, error) {
 			if len(fn.Results) == 1 && z80ValSize(fn.Results[0]) == 4 {
 				ret32Funcs[fn.Name] = true
 			}
+			if len(fn.Results) == 0 || (len(fn.Results) == 1 && z80ValSize(fn.Results[0]) == 1) {
+				noRetHLFuncs[fn.Name] = true
+			}
 		}
 	}
 	for _, rt := range []string{"__z80_set_bank", "__z80_ym_write0", "__z80_ym_write1", "__z80_ym_write_d", "__z80_ym_write_t", "__z80_ym_op_run", "__z80_ym_fill"} {
 		noStackArg[rt] = true
 	}
 
-	codeBytes, localSyms, relocs, hotRST, err := b.FinalizeWithRST("", true, noStackArg, ret32Funcs)
+	codeBytes, localSyms, relocs, hotRST, err := b.FinalizeWithRST("", true, noStackArg, ret32Funcs, noRetHLFuncs)
 	if err != nil {
 		return nil, err
 	}

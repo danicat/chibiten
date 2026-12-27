@@ -25,6 +25,6 @@ import (
 // binary (requires cgo on darwin or linux).
 func Supported() bool { return false }
 
-func runCore(_ Config, _ map[int]struct{}) (*Report, error) {
+func runCore(_ Config, _, _ map[int]struct{}) (*Report, error) {
 	return nil, fmt.Errorf("libretro: headless core runner requires cgo on darwin or linux (current: %s/%s)", runtime.GOOS, runtime.GOARCH)
 }

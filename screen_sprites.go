@@ -26,11 +26,23 @@ const (
 	satFlagKeepNoLinkMask uint16 = satFlagActive | satFlagUncleanTail | 0x0F00
 )
 
+var (
+	satUploadBuf    [md.MaxSprites]md.SATEntry
+	satUploadUseBuf bool
+)
+
+func (s *Screen) satUploadTable() *[md.MaxSprites]md.SATEntry {
+	if spriteOrderUsed && satUploadUseBuf {
+		return &satUploadBuf
+	}
+	return &s.sat
+}
+
 func (s *Screen) spriteYWord(y int16) uint16 {
 	if s.interlace2 {
 		return uint16(y+256) & 0x03FF
 	}
-	return uint16(y+128) & 0x03FF
+	return uint16(y+128) & 0x01FF
 }
 
 // markSpriteSparse scrubs any lazily skipped tail slots from a prior O(1) ClearSprites
@@ -85,18 +97,15 @@ func (s *Screen) SetSprite(slot uint8, x, y int16, tileIdx uint16, wTiles, hTile
 	if slot == 0 {
 		sizeLink |= s.sat[0].SizeLink & satFlagPreserveMask
 	}
-	yAdj := y + 128
-	if s.interlace2 {
-		yAdj += 128
-	}
 	e := &s.sat[slot]
-	e.Y = uint16(yAdj) & 0x03FF
+	if !s.interlace2 {
+		e.Y = uint16(y+128) & 0x01FF
+	} else {
+		e.Y = uint16(y+256) & 0x03FF
+	}
 	e.SizeLink = sizeLink
 	e.Attr = attr
-	e.X = uint16(x+128) & 0x03FF
-	if spriteOrderUsed {
-		spriteResubmitted = true
-	}
+	e.X = uint16(x+128) & 0x01FF
 	s.satDirty = true
 }
 
@@ -138,18 +147,15 @@ func (s *Screen) SetSpriteRaw(slot uint8, x, y int16, sizeBits uint8, attr uint1
 	if slot == 0 {
 		sizeLink |= s.sat[0].SizeLink & satFlagPreserveMask
 	}
-	yAdj := y + 128
-	if s.interlace2 {
-		yAdj += 128
-	}
 	e := &s.sat[slot]
-	e.Y = uint16(yAdj) & 0x03FF
+	if !s.interlace2 {
+		e.Y = uint16(y+128) & 0x01FF
+	} else {
+		e.Y = uint16(y+256) & 0x03FF
+	}
 	e.SizeLink = sizeLink
 	e.Attr = attr
-	e.X = uint16(x+128) & 0x03FF
-	if spriteOrderUsed {
-		spriteResubmitted = true
-	}
+	e.X = uint16(x+128) & 0x01FF
 	s.satDirty = true
 }
 
@@ -183,9 +189,6 @@ func (s *Screen) SetSpriteMask(slot uint8, y int16, hTiles uint8) {
 	e.SizeLink = sizeLink
 	e.Attr = 0
 	e.X = 0
-	if spriteOrderUsed {
-		spriteResubmitted = true
-	}
 	s.satDirty = true
 }
 
@@ -224,9 +227,6 @@ func (s *Screen) ClearSprites() {
 	s.sat[0] = md.SATEntry{}
 	if hasTail {
 		s.sat[0].SizeLink = satFlagUncleanTail
-	}
-	if spriteOrderUsed {
-		spriteResubmitted = true
 	}
 	s.satDirty = true
 }
@@ -287,19 +287,16 @@ func (s *Screen) AddSprite(x, y int16, tileIdx uint16, wTiles, hTiles, pal uint8
 	if slot == 0 {
 		sizeLink |= s.sat[0].SizeLink & satFlagPreserveMask
 	}
-	yAdj := y + 128
-	if s.interlace2 {
-		yAdj += 128
-	}
 	e := &s.sat[slot]
-	e.Y = uint16(yAdj) & 0x03FF
+	if !s.interlace2 {
+		e.Y = uint16(y+128) & 0x01FF
+	} else {
+		e.Y = uint16(y+256) & 0x03FF
+	}
 	e.SizeLink = sizeLink
 	e.Attr = attr
-	e.X = uint16(x+128) & 0x03FF
+	e.X = uint16(x+128) & 0x01FF
 	s.satCursor = next
-	if spriteOrderUsed {
-		spriteResubmitted = true
-	}
 	s.satDirty = true
 	return true
 }
@@ -351,19 +348,16 @@ func (s *Screen) AddSpriteRaw(x, y int16, sizeBits uint8, attr uint16) bool {
 	if slot == 0 {
 		sizeLink |= s.sat[0].SizeLink & satFlagPreserveMask
 	}
-	yAdj := y + 128
-	if s.interlace2 {
-		yAdj += 128
-	}
 	e := &s.sat[slot]
-	e.Y = uint16(yAdj) & 0x03FF
+	if !s.interlace2 {
+		e.Y = uint16(y+128) & 0x01FF
+	} else {
+		e.Y = uint16(y+256) & 0x03FF
+	}
 	e.SizeLink = sizeLink
 	e.Attr = attr
-	e.X = uint16(x+128) & 0x03FF
+	e.X = uint16(x+128) & 0x01FF
 	s.satCursor = next
-	if spriteOrderUsed {
-		spriteResubmitted = true
-	}
 	s.satDirty = true
 	return true
 }
@@ -411,12 +405,18 @@ func (s *Screen) buildSATLinks() uint8 {
 		n = maxSprites
 	}
 	if n == 0 {
+		if spriteOrderUsed {
+			satUploadUseBuf = false
+		}
 		tail := s.sat[0].SizeLink & satFlagUncleanTail
 		s.sat[0] = md.SATEntry{SizeLink: tail}
 		return 0
 	}
 
 	if !spriteOrderUsed || (!spriteSortEnabled && !spriteFlickerOn) {
+		if spriteOrderUsed {
+			satUploadUseBuf = false
+		}
 		// O(1) dense sequential fast path: slots 0..n-1 were written sequentially
 		// with pre-chained next links (slot+1) and no gaps.
 		if (s.sat[0].SizeLink & satFlagSparse) == 0 {
@@ -448,29 +448,14 @@ func (s *Screen) buildSATLinks() uint8 {
 	}
 
 	activeCount := uint8(0)
-	if !spriteResubmitted && (s.sat[0].SizeLink&satFlagActive) != 0 {
-		cur := uint8(0)
-		for visited := uint8(0); visited < n; visited++ {
-			if (s.sat[cur].SizeLink & satFlagActive) == 0 {
-				break
-			}
-			spriteOrderBuf[activeCount] = cur
+	for i := uint8(0); i < n; i++ {
+		if (s.sat[i].SizeLink & satFlagActive) != 0 {
+			spriteOrderBuf[activeCount] = i
 			activeCount++
-			next := uint8(s.sat[cur].SizeLink & 0x7F)
-			if next == 0 || next >= n {
-				break
-			}
-			cur = next
-		}
-	} else {
-		for i := uint8(0); i < n; i++ {
-			if (s.sat[i].SizeLink & satFlagActive) != 0 {
-				spriteOrderBuf[activeCount] = i
-				activeCount++
-			}
 		}
 	}
 	if activeCount == 0 {
+		satUploadUseBuf = false
 		s.sat[0] = md.SATEntry{}
 		return 0
 	}
@@ -496,10 +481,7 @@ func (s *Screen) buildSATLinks() uint8 {
 				}
 				span := end - start
 				if span > 1 {
-					rot := uint8(1)
-					if spriteResubmitted {
-						rot = spriteFlickerPhase % span
-					}
+					rot := spriteFlickerPhase % span
 					rotateSpriteOrderLeft(start, end, rot)
 				}
 				start = end
@@ -507,46 +489,23 @@ func (s *Screen) buildSATLinks() uint8 {
 			spriteFlickerPhase++
 		}
 	} else if spriteFlickerOn && activeCount > 1 {
-		rot := uint8(1)
-		if spriteResubmitted {
-			rot = spriteFlickerPhase % activeCount
-		}
+		rot := spriteFlickerPhase % activeCount
 		rotateSpriteOrderLeft(0, activeCount, rot)
 		spriteFlickerPhase++
 	}
-	spriteResubmitted = false
 
-	// Mega Drive VDP hardware always starts SAT traversal at entry 0.
-	// Swap the highest-priority head into slot 0 in place so we avoid a
-	// second 640-byte shadow SAT buffer in WRAM.
-	head := spriteOrderBuf[0]
-	if head != 0 {
-		s.sat[0], s.sat[head] = s.sat[head], s.sat[0]
-		spriteZ[0], spriteZ[head] = spriteZ[head], spriteZ[0]
-		spriteOrderBuf[0] = 0
-		for k := uint8(1); k < activeCount; k++ {
-			if spriteOrderBuf[k] == 0 {
-				spriteOrderBuf[k] = head
-				break
-			}
+	// Pack the ordered sprite chain into satUploadBuf starting at hardware entry 0
+	// so caller-addressed s.sat[slot] and spriteZ[slot] are never mutated in place.
+	const sizeMask uint16 = 0x0F00
+	for k := uint8(0); k < activeCount; k++ {
+		e := s.sat[spriteOrderBuf[k]]
+		next := uint16(0)
+		if k+1 < activeCount {
+			next = uint16(k + 1)
 		}
+		e.SizeLink = (e.SizeLink & sizeMask) | next
+		satUploadBuf[k] = e
 	}
-
-	const sizeMask uint16 = satFlagActive | 0x0F00
-	maxSlot := uint8(0)
-	for k := uint8(0); k+1 < activeCount; k++ {
-		cur := spriteOrderBuf[k]
-		next := spriteOrderBuf[k+1]
-		if next > maxSlot {
-			maxSlot = next
-		}
-		s.sat[cur].SizeLink = (s.sat[cur].SizeLink & sizeMask) | uint16(next)
-	}
-	last := spriteOrderBuf[activeCount-1]
-	if last > maxSlot {
-		maxSlot = last
-	}
-	s.sat[last].SizeLink &= sizeMask
-	s.sat[0].SizeLink |= satFlagSparse
-	return maxSlot + 1
+	satUploadUseBuf = true
+	return activeCount
 }

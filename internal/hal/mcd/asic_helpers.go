@@ -120,17 +120,18 @@ func EncodeASICTraceAffineRect(dst []byte, offset uint32, width, height uint16, 
 	return nil
 }
 
-// EncodeASICTracePerspective writes lines 8-byte big-endian ASIC trace entries
-// for a Silpheed/Mode-7 perspective floor. Scanline 0 is the far horizon and
-// scanline lines-1 is the near foreground, with monotonically decreasing Z
-// scale (DeltaX) and centered horizontal vanishing point at camX.
-// camZ must be non-zero when lines > 0.
-func EncodeASICTracePerspective(dst []byte, offset uint32, lines uint16, camX, camY int16, camZ, scrollY uint16) error {
-	need := uint32(lines) * 8
+// EncodeASICTracePerspective writes height 8-byte big-endian ASIC trace entries
+// for a Silpheed/Mode-7 perspective floor across a width x height viewport.
+// Scanline 0 is the far horizon and scanline height-1 is the near foreground,
+// with monotonically decreasing Z scale (DeltaX) and horizontal vanishing point
+// centered at width/2 mapping to camX (matching Sub-CPU CmdASICPerspective).
+// camZ must be non-zero when height > 0.
+func EncodeASICTracePerspective(dst []byte, offset uint32, width, height uint16, camX, camY int16, camZ, scrollY uint16) error {
+	need := uint32(height) * 8
 	if offset > uint32(len(dst)) || need > uint32(len(dst))-offset {
 		return ErrInvalidArg
 	}
-	if lines == 0 {
+	if height == 0 {
 		return nil
 	}
 	if camZ == 0 {
@@ -139,12 +140,12 @@ func EncodeASICTracePerspective(dst []byte, offset uint32, lines uint16, camX, c
 
 	const horizonOffset uint32 = 16
 	num := uint32(camZ) << 8
-	halfW := int32(lines)
+	halfW := int32(width) >> 1
 	baseX := int32(camX) << 3
 	baseY := (int32(camY) << 3) + (int32(scrollY) << 3)
 
 	pos := offset
-	for i := uint16(0); i < lines; i++ {
+	for i := uint16(0); i < height; i++ {
 		denom := uint32(i) + horizonOffset
 		step511 := num / denom
 		if step511 > 0x7FFF {

@@ -99,6 +99,16 @@ func (l *lowerer) lowerGlobalsAndInits() error {
 
 		for _, init := range initOrder {
 			if len(init.Lhs) != 1 {
+				for _, v := range init.Lhs {
+					if g := l.globals[v]; g != nil {
+						if g.ForceRodata {
+							return fmt.Errorf("ir: //chibiten:rodata variable %s requires a compile-time constant initializer", g.Name)
+						}
+						if g.OverlayGroup != "" {
+							return fmt.Errorf("ir: //chibiten:overlay variable %s must not have a runtime initializer", g.Name)
+						}
+					}
+				}
 				runtimeInitVars = append(runtimeInitVars, init)
 				continue
 			}
@@ -170,10 +180,70 @@ func (l *lowerer) lowerGlobalsAndInits() error {
 				if len(item.Lhs) == 1 {
 					v := item.Lhs[0]
 					g := l.globals[v]
+					if g == nil {
+						continue
+					}
 					addr := fb.cur.NewValue(OpAddrGlobal, PtrType(g.Type))
 					addr.AuxSymbol = g.Name
 					if err := fb.assignExprToAddr(addr, g.Type, item.Rhs, v.Type()); err != nil {
 						return err
+					}
+					continue
+				}
+				rhs := unwrapASTParen(item.Rhs)
+				if idx, ok := rhs.(*ast.IndexExpr); ok {
+					if xT := p.TypesInfo.TypeOf(idx.X); xT != nil {
+						if mt, isMap := xT.Underlying().(*types.Map); isMap {
+							val, okVal, valIR, err := fb.lowerMapGetCall(idx, mt)
+							if err != nil {
+								return err
+							}
+							if len(item.Lhs) >= 1 && item.Lhs[0] != nil && item.Lhs[0].Name() != "_" {
+								if g := l.globals[item.Lhs[0]]; g != nil {
+									addr0 := fb.cur.NewValue(OpAddrGlobal, PtrType(g.Type))
+									addr0.AuxSymbol = g.Name
+									if valIR.IsAggregate() {
+										cp := fb.cur.NewValue(OpMemCopy, VoidType, addr0, val)
+										cp.AuxInt = int64(g.Type.Size)
+									} else {
+										fb.cur.NewValue(OpStore, VoidType, addr0, fb.convertIfNeeded(val, g.Type))
+									}
+								}
+							}
+							if len(item.Lhs) >= 2 && item.Lhs[1] != nil && item.Lhs[1].Name() != "_" {
+								if g := l.globals[item.Lhs[1]]; g != nil {
+									addr1 := fb.cur.NewValue(OpAddrGlobal, PtrType(g.Type))
+									addr1.AuxSymbol = g.Name
+									fb.cur.NewValue(OpStore, VoidType, addr1, fb.convertIfNeeded(okVal, g.Type))
+								}
+							}
+							continue
+						}
+					}
+				}
+				call, ok := rhs.(*ast.CallExpr)
+				if !ok {
+					return fmt.Errorf("ir: unsupported multi-variable global initializer %T", item.Rhs)
+				}
+				vals, _, err := fb.lowerCallValues(call)
+				if err != nil {
+					return err
+				}
+				for i, v := range item.Lhs {
+					if v == nil || v.Name() == "_" || i >= len(vals) {
+						continue
+					}
+					g := l.globals[v]
+					if g == nil {
+						continue
+					}
+					addr := fb.cur.NewValue(OpAddrGlobal, PtrType(g.Type))
+					addr.AuxSymbol = g.Name
+					if g.Type.IsAggregate() {
+						cp := fb.cur.NewValue(OpMemCopy, VoidType, addr, vals[i])
+						cp.AuxInt = int64(g.Type.Size)
+					} else {
+						fb.cur.NewValue(OpStore, VoidType, addr, fb.convertIfNeeded(vals[i], g.Type))
 					}
 				}
 			}

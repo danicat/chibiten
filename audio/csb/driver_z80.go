@@ -759,7 +759,7 @@ func execOp(op uint8) {
 		if v := nextROM8(); (curHW & 0x40) == 0 {
 			ch.pan = v
 			if canWrite() {
-				ymCh(0xB4, ch.pan)
+				ymCh(0xB4, v)
 			}
 		}
 	case OpSlide:
@@ -770,18 +770,19 @@ func execOp(op uint8) {
 	case OpDetune:
 		ch.detune = int8(nextROM8())
 	case OpVibrato, OpVibratoEx:
+		ex := op == OpVibratoEx
 		ch.flags &^= flagVibModeEx
-		if op == OpVibratoEx {
+		if ex {
 			ch.flags |= flagVibModeEx
 		}
 		ch.vibDelay = nextROM8()
 		ch.vibRate = nextROM8()
 		ch.vibHalf = 2
-		if (ch.flags & flagVibModeEx) != 0 {
+		if ex {
 			ch.vibHalf = nextROM8()
 		}
 		d := int8(nextROM8())
-		if (ch.flags & flagVibModeEx) == 0 {
+		if !ex {
 			d <<= 1
 		}
 		ch.vibDelta = d
@@ -982,7 +983,8 @@ func applyMacro() {
 		return
 	}
 	v := macVal
-	if macTgt == MacroPSGVol {
+	t := macTgt
+	if t == MacroPSGVol {
 		if v < 0 {
 			v = 0
 		}
@@ -994,7 +996,7 @@ func applyMacro() {
 		writeVol()
 		return
 	}
-	if macTgt == MacroPitch {
+	if t == MacroPitch {
 		ch.flags &^= flagSweeping
 		ch.bend = int16(v) << 2
 		calcFreq()
@@ -1003,18 +1005,19 @@ func applyMacro() {
 	if (curHW & 0x40) != 0 {
 		return
 	}
-	if macTgt < MacroModTL {
-		ymCh(0x40+opSlotOff[macTgt&3], uint8(v)&0x7F)
-	} else if macTgt == MacroModTL {
-		macVal = int8(uint8(v) & 0x7F)
+	op := t - MacroOp1TL
+	if op < 4 {
+		ymCh(0x40+opSlotOff[op&3], uint8(v)&0x7F)
+	} else if op == MacroModTL-MacroOp1TL {
+		tl := uint8(v) & 0x7F
 		cm := fmCarrier[curHW&7]
 		for reg := uint8(0x40); reg < 0x50; reg += 4 {
 			if (cm & 1) == 0 {
-				ymCh(reg, uint8(macVal))
+				ymCh(reg, tl)
 			}
 			cm >>= 1
 		}
-	} else if macTgt == MacroCarrier {
+	} else if op == MacroCarrier-MacroOp1TL {
 		if v < 0 {
 			v = 0
 		}

@@ -52,6 +52,10 @@ func IsValidISO83Name(name string) bool {
 			return false
 		}
 		if c == ';' {
+			// Only the canonical ISO-9660 version suffix ";1" is valid.
+			if i+2 != n || name[i+1] != '1' {
+				return false
+			}
 			end = i
 			break
 		}
@@ -71,7 +75,8 @@ func IsValidISO83Name(name string) bool {
 			inExt = true
 			continue
 		}
-		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+		// ISO-9660 Level 1 d-characters: A-Z, 0-9, '_' (case-insensitive on input).
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
 		if !isAlphaNum {
 			return false
 		}

@@ -16,19 +16,25 @@ package mcd
 
 // PackFilename12 encodes up to 12 ASCII characters of an ISO-9660 8.3 filename
 // into six big-endian 16-bit words for Gate Array COMCMD1..6.
-// Lowercase ASCII letters are normalized to uppercase; unused trailing bytes are zero-padded.
+// A leading '/' and any trailing ';1' version suffix are stripped, lowercase
+// ASCII letters are normalized to uppercase, and unused trailing bytes are zero-padded.
 func PackFilename12(name string) [6]uint16 {
 	var buf [12]byte
-	n := len(name)
-	if n > 12 {
-		n = 12
+	start := 0
+	if len(name) > 0 && name[0] == '/' {
+		start = 1
 	}
-	for i := 0; i < n; i++ {
+	w := 0
+	for i := start; i < len(name) && w < 12; i++ {
 		c := name[i]
+		if c == ';' {
+			break
+		}
 		if c >= 'a' && c <= 'z' {
 			c -= 'a' - 'A'
 		}
-		buf[i] = c
+		buf[w] = c
+		w++
 	}
 	var out [6]uint16
 	for i := 0; i < 6; i++ {
@@ -259,4 +265,29 @@ func EncodeASIC2MCmd7(wordRAMBase uint32, repeat bool) uint16 {
 		v |= 0x8000
 	}
 	return v
+}
+
+// PackDualFrameSize splits a 32-bit FrameState byte size into COMCMD4 (lo16) and COMCMD5 (hi16).
+func PackDualFrameSize(frameSize uint32) (lo, hi uint16) {
+	return uint16(frameSize), uint16(frameSize >> 16)
+}
+
+// UnpackDualFrameSize reconstructs a 32-bit FrameState byte size from COMCMD4 (lo16) and COMCMD5 (hi16).
+func UnpackDualFrameSize(lo, hi uint16) uint32 {
+	return (uint32(hi) << 16) | uint32(lo)
+}
+
+// PackDualStatusHi packs the upper 8 bits of 24-bit TileStageUsed and MirroredCSBLen
+// into COMSTAT7 (bits 0..7 = TileStageUsed>>16, bits 8..15 = MirroredCSBLen>>16)
+// so 2M Word RAM regions >= 64 KB (up to 256 KB) never silently wrap uint16.
+func PackDualStatusHi(tileStageUsed, mirroredCSBLen uint32) uint16 {
+	return uint16((tileStageUsed>>16)&0xFF) | (uint16((mirroredCSBLen>>16)&0xFF) << 8)
+}
+
+// UnpackDualStatusHi reconstructs 24-bit TileStageUsed and MirroredCSBLen from
+// COMSTAT7 (hi), COMSTAT2 (tileLo), and COMSTAT3 (csbLo).
+func UnpackDualStatusHi(hi, tileLo, csbLo uint16) (tileStageUsed, mirroredCSBLen uint32) {
+	tileStageUsed = (uint32(hi&0xFF) << 16) | uint32(tileLo)
+	mirroredCSBLen = (uint32((hi>>8)&0xFF) << 16) | uint32(csbLo)
+	return tileStageUsed, mirroredCSBLen
 }

@@ -277,11 +277,32 @@ func (p MemoryPlan) ResolveForMode(mode WordRAMMode, frameSize uint32) (Resolved
 		return out, plan2MOverflowErr(total2M, out.FrameStateSize, out.TileStageSize, asicTotal, csbSize)
 	}
 	if csbSize > 0 {
-		// When running in Mode1M with dynamic 1M <-> 2M transitions, pin MirroredCSB2MOffset
-		// to the exact same Main-68K / Z80 offset as MirroredCSBOffset whenever 2M regions
-		// fit below it so Z80 playback continues seamlessly at the same address across 1M <-> 2M.
-		if mode == Mode1M && cursor2M <= out.MirroredCSBOffset {
+		// Whenever the plan supports 1M <-> 2M switching (starting in Mode1M OR Mode2M),
+		// pin MirroredCSB2MOffset to the exact same Main-68K / Z80 offset as MirroredCSBOffset
+		// so Z80 playback stays at one invariant address across every runtime 1M <-> 2M switch.
+		if out.CanSwitch1M && cursor2M <= out.MirroredCSBOffset {
 			out.MirroredCSB2MOffset = out.MirroredCSBOffset
+		} else if out.CanSwitch1M && out.HasASIC && cursor2M > out.MirroredCSBOffset {
+			// Place ASIC buffers in the upper 128 KB ($20000..$3FFFF, 512B-aligned) above
+			// the 1M-compatible lower 128 KB ([FrameState, TileStage, MirroredCSB]) whenever
+			// they fit so MirroredCSB2MOffset still equals MirroredCSBOffset.
+			rStampsOff := WordRAM1MBankBytes
+			rMapOff := alignUpU32(rStampsOff+out.ASICStampsSize, AlignASICStampBytes)
+			rTraceOff := alignUpU32(rMapOff+out.ASICMapSize, AlignCDCDMABytes)
+			rImgOff := alignUpU32(rTraceOff+out.ASICTraceSize, AlignCDCDMABytes)
+			rEnd := rImgOff + out.ASICImageSize
+			if rEnd <= WordRAM2MTotalBytes {
+				out.ASICStampsOffset = rStampsOff
+				out.ASICMapOffset = rMapOff
+				out.ASICTraceOffset = rTraceOff
+				out.ASICImageOffset = rImgOff
+				out.MirroredCSB2MOffset = out.MirroredCSBOffset
+			} else {
+				out.MirroredCSB2MOffset = (WordRAM2MTotalBytes - csbSize) &^ (AlignCDCDMABytes - 1)
+				if cursor2M > out.MirroredCSB2MOffset {
+					return out, plan2MOverflowErr(total2M, out.FrameStateSize, out.TileStageSize, asicTotal, csbSize)
+				}
+			}
 		} else {
 			out.MirroredCSB2MOffset = (WordRAM2MTotalBytes - csbSize) &^ (AlignCDCDMABytes - 1)
 			if cursor2M > out.MirroredCSB2MOffset {

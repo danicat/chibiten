@@ -280,13 +280,13 @@ func (b *Builder) Resolve(baseOffset uint16) ([]byte, []Reloc, error) {
 // Finalize relaxes short 3-byte local JP/JP cc instructions to 2-byte JR/JR cc,
 // resolves all relative branches, and converts remaining local absolute fixups into SecCode relocations.
 func (b *Builder) Finalize(localPrefix string) ([]byte, map[string]uint16, []Reloc, error) {
-	code, syms, rels, _, err := b.FinalizeWithRST(localPrefix, false, nil, nil)
+	code, syms, rels, _, err := b.FinalizeWithRST(localPrefix, false, nil, nil, nil)
 	return code, syms, rels, err
 }
 
 // FinalizeWithRST runs peephole optimization, optional hot-call RST promotion (slots 0x20/0x28/0x30),
 // and iterative JP->JR relaxation.
-func (b *Builder) FinalizeWithRST(localPrefix string, promoteHotCalls bool, noStackArg map[string]bool, ret32Funcs map[string]bool) ([]byte, map[string]uint16, []Reloc, [3]string, error) {
+func (b *Builder) FinalizeWithRST(localPrefix string, promoteHotCalls bool, noStackArg map[string]bool, ret32Funcs map[string]bool, noRetHLFuncs map[string]bool) ([]byte, map[string]uint16, []Reloc, [3]string, error) {
 	// Iterative JP -> JR relaxation pass: shrink any relaxable JP/JP cc within [-128, +127] bytes.
 	buf := append([]byte(nil), b.buf...)
 	labels := make(map[string]uint32, len(b.labels))
@@ -299,7 +299,7 @@ func (b *Builder) FinalizeWithRST(localPrefix string, promoteHotCalls bool, noSt
 	var hotRST [3]string
 
 	// Run bytecode peephole optimization before RST promotion and JP->JR relaxation.
-	buf, labels, fixups, rels, spans = peepholeOptimize(buf, labels, fixups, rels, spans)
+	buf, labels, fixups, rels, spans = peepholeOptimize(buf, labels, fixups, rels, spans, noRetHLFuncs, hotRST)
 
 	if promoteHotCalls {
 		buf, labels, fixups, rels, spans, hotRST = promoteHotCallsToRST(buf, labels, fixups, rels, spans)
@@ -391,7 +391,7 @@ func (b *Builder) FinalizeWithRST(localPrefix string, promoteHotCalls bool, noSt
 			return nil, nil, nil, hotRST, err
 		}
 		prevLen := len(buf)
-		buf, labels, fixups, rels, spans = peepholeOptimize(buf, labels, fixups, rels, spans)
+		buf, labels, fixups, rels, spans = peepholeOptimize(buf, labels, fixups, rels, spans, noRetHLFuncs, hotRST)
 		if promoteHotCalls {
 			buf, labels, fixups, rels, spans = promoteIXScratchToDE(buf, labels, fixups, rels, spans, ret32Funcs)
 			buf, labels, fixups, rels, spans = tailCallThroughPopBC(buf, labels, fixups, rels, spans, noStackArg)

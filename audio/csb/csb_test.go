@@ -816,3 +816,64 @@ func TestEncodeSweepRegFMAndPSG(t *testing.T) {
 		t.Fatalf("PSG sweep end out of 10-bit range: %d", psgEnd)
 	}
 }
+
+func TestZ80DriverApplyMacroIgnoresNoneAndArpInSlot0(t *testing.T) {
+	// Regression P0-A4: applyMacro() in driver_z80.go must never fall through for
+	// MacroNone (0) or MacroArp (2) and corrupt YM2612 Op1/Op3 TL registers (0x40/0x44).
+	brassSpec, _ := LookupFMPreset("ym2612_brass")
+	fmPatch := PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	const sentinelTL = 0x55
+	bank := &Bank{
+		Flags:     FlagOPN8MHz,
+		FMPatches: []FMPatch{fmPatch},
+		Macros: []Macro{
+			{Name: "none", Target: MacroNone, Rate: 1, LoopPoint: 0, Steps: []int8{sentinelTL}},
+			{Name: "arp", Target: MacroArp, Rate: 1, LoopPoint: 0, Steps: []int8{sentinelTL}},
+		},
+		Songs: []Song{{
+			Name:         "macro_guard",
+			ClockMode:    ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [ChannelCount][]byte{
+				// Deliberately assign MacroNone (id 0) on ch0 and MacroArp (id 1) on ch1 via OpMacro (slot 0).
+				0: {OpSetPatch, 0, OpMacro, 0, OpDurMin + 6, 48, OpEnd},
+				1: {OpSetPatch, 0, OpMacro, 1, OpDurMin + 6, 48, OpEnd},
+			},
+		}},
+	}
+	raw, err := bank.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+
+	var mu sync.Mutex
+	var badWrites [][3]uint8
+	z80.SetDesktopWriteObserver(
+		func(part, reg, val uint8) {
+			if part == 0 && (reg == 0x40 || reg == 0x41 || reg == 0x44 || reg == 0x45) && val == sentinelTL {
+				mu.Lock()
+				badWrites = append(badWrites, [3]uint8{part, reg, val})
+				mu.Unlock()
+			}
+		},
+		nil,
+	)
+	defer z80.SetDesktopWriteObserver(nil, nil)
+
+	Start(string(raw))
+	defer Stop()
+	PlayBGM(0)
+	for i := 0; i < 8; i++ {
+		engine.SyncYM2612Desktop(nil, nil)
+	}
+
+	mu.Lock()
+	got := append([][3]uint8(nil), badWrites...)
+	mu.Unlock()
+	if len(got) != 0 {
+		t.Fatalf("Z80 applyMacro corrupted YM2612 TL registers for MacroNone/MacroArp: %v", got)
+	}
+}

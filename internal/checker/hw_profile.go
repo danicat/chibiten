@@ -178,8 +178,11 @@ func (c *checkerState) populateHWProfile(pkgs []*packages.Package) {
 		hp.ROM.RawInputBytes = nonDirectiveEmbedBytes
 	}
 
-	totalROM := hp.ROM.AssetROMBytes + rodataBytes
-	if c.res.DirectiveBake == nil {
+	var totalROM uint64
+	if c.res.DirectiveBake != nil {
+		// AssetROMBytes already includes nonDirectiveEmbedBytes, which is also counted in rodataBytes.
+		totalROM = hp.ROM.AssetROMBytes + (rodataBytes - nonDirectiveEmbedBytes)
+	} else {
 		// For traditional games, AssetROMBytes already equals rodataBytes.
 		totalROM = rodataBytes
 	}

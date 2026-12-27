@@ -61,13 +61,21 @@ func buildCleanRoomMainBIOS() ([]byte, uint32, error) {
 	_ = e.Move(m68k.SizeB, m68k.Imm(0xDF), m68k.AbsL(scdBIOSMainPSG))
 	_ = e.Move(m68k.SizeB, m68k.Imm(0xFF), m68k.AbsL(scdBIOSMainPSG))
 
-	// 4. Reset Z80 and hold bus cleanly.
+	// 4. Reset Z80, wait for bus grant, and install safe idle loop (DI; JR -2) at $A00000
+	//    so Z80 RAM never executes uninitialized garbage if the bus is later released.
+	lblZ80BusGrant := e.NewLabel()
 	_ = e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(scdBIOSMainZ80Bus))
 	_ = e.Move(m68k.SizeW, m68k.Imm(0x0000), m68k.AbsL(scdBIOSMainZ80Reset))
 	_ = e.MoveQ(15, m68k.D0)
 	_ = e.Bind(lblZ80Wait)
 	_ = e.DBcc(m68k.CondRA, m68k.D0, lblZ80Wait)
 	_ = e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(scdBIOSMainZ80Reset))
+	_ = e.Bind(lblZ80BusGrant)
+	_ = e.BtstImm(0, m68k.AbsL(scdBIOSMainZ80Bus))
+	_ = e.BccS(m68k.CondNE, lblZ80BusGrant)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0xF3), m68k.AbsL(0x00A00000)) // DI
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x18), m68k.AbsL(0x00A00001)) // JR -2
+	_ = e.Move(m68k.SizeB, m68k.Imm(0xFE), m68k.AbsL(0x00A00002))
 
 	// 5. Initialize Main RAM interrupt/TRAP jump table ($FFFD00..$FFFD77 -> JMP mainRTE)
 	//    and Gate Array H-Int vector low word ($A12006 = $FD0C).
@@ -243,6 +251,7 @@ func buildBIOSUIHelpers(origResetPC, defaultRTE, origHInt, origVInt uint32) ([]b
 	// commercial Mega-CD IPs that use _SETVINT to drive Sub-CPU INT2), set backdrop
 	// CRAM[0] to black, silence PSG, and reset/hold Z80 cleanly.
 	lblBootZ80Wait := be.NewLabel()
+	lblBootZ80Grant := be.NewLabel()
 	_ = be.Tst(m68k.SizeW, m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Move(m68k.SizeW, m68k.Imm(0x8004), m68k.AbsL(scdBIOSMainVDPCtrl))
 	_ = be.Move(m68k.SizeW, m68k.Imm(0x8124), m68k.AbsL(scdBIOSMainVDPCtrl))
@@ -260,6 +269,12 @@ func buildBIOSUIHelpers(origResetPC, defaultRTE, origHInt, origVInt uint32) ([]b
 	_ = be.Bind(lblBootZ80Wait)
 	_ = be.DBcc(m68k.CondRA, m68k.D0, lblBootZ80Wait)
 	_ = be.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(scdBIOSMainZ80Reset))
+	_ = be.Bind(lblBootZ80Grant)
+	_ = be.BtstImm(0, m68k.AbsL(scdBIOSMainZ80Bus))
+	_ = be.BccS(m68k.CondNE, lblBootZ80Grant)
+	_ = be.Move(m68k.SizeB, m68k.Imm(0xF3), m68k.AbsL(0x00A00000)) // DI
+	_ = be.Move(m68k.SizeB, m68k.Imm(0x18), m68k.AbsL(0x00A00001)) // JR -2
+	_ = be.Move(m68k.SizeB, m68k.Imm(0xFE), m68k.AbsL(0x00A00002))
 
 	// Point $FFFD00..$FFFD77 (Ext/VInt/HInt/TRAP #0..#15) to safe RTE stub and set H-Int vector.
 	lblInitVecBoot := be.NewLabel()

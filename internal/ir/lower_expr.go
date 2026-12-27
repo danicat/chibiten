@@ -1080,7 +1080,7 @@ func (fb *funcBuilder) lowerCompare(ex *ast.BinaryExpr) (*Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		return fb.lowerStringEq(xp, yp, ex.Op == token.NEQ), nil
+		return fb.lowerStringCmp(xp, yp, ex.Op), nil
 	}
 
 	// Struct / array equality.
@@ -1166,6 +1166,92 @@ func (fb *funcBuilder) lowerSliceNilCompare(sliceExpr ast.Expr, op token.Token) 
 		cmp.AuxCond = CondNE
 	}
 	return cmp, nil
+}
+
+func (fb *funcBuilder) lowerStringCmp(xp, yp *Value, op token.Token) *Value {
+	if op == token.EQL || op == token.NEQ {
+		return fb.lowerStringEq(xp, yp, op == token.NEQ)
+	}
+	st := StringType()
+	xData := fb.loadStructField(xp, st, 0)
+	xLen := fb.loadStructField(xp, st, 1)
+	yData := fb.loadStructField(yp, st, 0)
+	yLen := fb.loadStructField(yp, st, 1)
+
+	// Compute minLen = min(xLen, yLen).
+	xLtY := fb.cur.NewValue(OpCmp, BoolType, xLen, yLen)
+	xLtY.AuxCond = CondLT
+	minXBlk := fb.fn.NewBlock("strcmp_minx")
+	minYBlk := fb.fn.NewBlock("strcmp_miny")
+	loopInit := fb.fn.NewBlock("strcmp_init")
+	minLenParam := loopInit.NewParam(I32Type)
+	loopCond := fb.fn.NewBlock("strcmp_cond")
+	loopBody := fb.fn.NewBlock("strcmp_body")
+	diffBlk := fb.fn.NewBlock("strcmp_diff")
+	loopNext := fb.fn.NewBlock("strcmp_next")
+	lenCmpBlk := fb.fn.NewBlock("strcmp_len")
+	mergeBlk := fb.fn.NewBlock("strcmp_merge")
+	resParam := mergeBlk.NewParam(BoolType)
+
+	fb.cur.Term = Terminator{Kind: TermIf, Cond: xLtY, Then: minXBlk, Else: minYBlk}
+
+	fb.cur = minXBlk
+	fb.cur.Term = Terminator{Kind: TermJump, Target: loopInit, Args: []*Value{xLen}}
+
+	fb.cur = minYBlk
+	fb.cur.Term = Terminator{Kind: TermJump, Target: loopInit, Args: []*Value{yLen}}
+
+	fb.cur = loopInit
+	idxSlot, idxAddr := fb.allocTemp("__str_i", I32Type)
+	fb.cur.NewValue(OpStore, VoidType, idxAddr, fb.cur.ConstInt(I32Type, 0))
+	fb.cur.Term = Terminator{Kind: TermJump, Target: loopCond}
+
+	fb.cur = loopCond
+	curI := fb.cur.NewValue(OpLoad, I32Type, fb.addrOfLocal(idxSlot, I32Type))
+	doneCmp := fb.cur.NewValue(OpCmp, BoolType, curI, minLenParam)
+	doneCmp.AuxCond = CondLT
+	fb.cur.Term = Terminator{Kind: TermIf, Cond: doneCmp, Then: loopBody, Else: lenCmpBlk}
+
+	fb.cur = loopBody
+	curIB := fb.cur.NewValue(OpLoad, I32Type, fb.addrOfLocal(idxSlot, I32Type))
+	xb := fb.cur.NewValue(OpLoad, U8Type, fb.cur.NewValue(OpPtrAdd, PtrType(U8Type), xData, curIB))
+	yb := fb.cur.NewValue(OpLoad, U8Type, fb.cur.NewValue(OpPtrAdd, PtrType(U8Type), yData, curIB))
+	bEq := fb.cur.NewValue(OpCmp, BoolType, xb, yb)
+	bEq.AuxCond = CondEQ
+	fb.cur.Term = Terminator{Kind: TermIf, Cond: bEq, Then: loopNext, Else: diffBlk}
+
+	fb.cur = diffBlk
+	byteCmp := fb.cur.NewValue(OpCmp, BoolType, xb, yb)
+	if op == token.LSS || op == token.LEQ {
+		byteCmp.AuxCond = CondULT
+	} else {
+		byteCmp.AuxCond = CondUGT
+	}
+	fb.cur.Term = Terminator{Kind: TermJump, Target: mergeBlk, Args: []*Value{byteCmp}}
+
+	fb.cur = loopNext
+	nextI := fb.cur.NewValue(OpAdd, I32Type,
+		fb.cur.NewValue(OpLoad, I32Type, fb.addrOfLocal(idxSlot, I32Type)),
+		fb.cur.ConstInt(I32Type, 1))
+	fb.cur.NewValue(OpStore, VoidType, fb.addrOfLocal(idxSlot, I32Type), nextI)
+	fb.cur.Term = Terminator{Kind: TermJump, Target: loopCond}
+
+	fb.cur = lenCmpBlk
+	lenCmp := fb.cur.NewValue(OpCmp, BoolType, xLen, yLen)
+	switch op {
+	case token.LSS:
+		lenCmp.AuxCond = CondLT
+	case token.LEQ:
+		lenCmp.AuxCond = CondLE
+	case token.GTR:
+		lenCmp.AuxCond = CondGT
+	case token.GEQ:
+		lenCmp.AuxCond = CondGE
+	}
+	fb.cur.Term = Terminator{Kind: TermJump, Target: mergeBlk, Args: []*Value{lenCmp}}
+
+	fb.cur = mergeBlk
+	return resParam
 }
 
 func (fb *funcBuilder) lowerStringEq(xp, yp *Value, invert bool) *Value {

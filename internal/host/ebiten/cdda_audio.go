@@ -198,9 +198,6 @@ func (p *CDDAPlayer) PlayPCM16(samples []int16, srcSampleRate int, loop bool) er
 	p.playing = true
 	p.paused = false
 	p.loop = loop
-	p.vol = 1.0
-	p.targetVol = 1.0
-	p.fadeStepPerSample = 0
 	return nil
 }
 

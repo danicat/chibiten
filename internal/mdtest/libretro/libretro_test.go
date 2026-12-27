@@ -16,6 +16,8 @@ package libretro
 
 import (
 	"errors"
+	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -344,4 +346,221 @@ func TestRunExplicitSystemDirValidation(t *testing.T) {
 			t.Fatalf("unexpected error when SystemDir is a regular file: %v", err)
 		}
 	})
+}
+
+func TestRunCaptureFramesValidation(t *testing.T) {
+	dir := t.TempDir()
+	romPath := filepath.Join(dir, "game.md")
+	corePath := filepath.Join(dir, "dummy_core.dylib")
+	for _, p := range []string{romPath, corePath} {
+		if err := os.WriteFile(p, []byte("placeholder"), 0o644); err != nil {
+			t.Fatalf("write %q: %v", p, err)
+		}
+	}
+
+	for _, frame := range []int{0, -1, 11} {
+		_, err := Run(Config{
+			ContentPath:   romPath,
+			CorePath:      corePath,
+			SystemDir:     dir,
+			SaveDir:       dir,
+			Frames:        10,
+			CaptureFrames: []int{frame},
+		})
+		if err == nil {
+			t.Fatalf("expected out-of-range error for CaptureFrames=%d, got nil", frame)
+		}
+		if !strings.Contains(err.Error(), "capture frame") {
+			t.Fatalf("unexpected error for CaptureFrames=%d: %v", frame, err)
+		}
+	}
+}
+
+func TestQuantizeRGB333(t *testing.T) {
+	// Linear Chibiten desktop VDP expansion: (c<<5)|(c<<2)|(c>>1)
+	linear := [8]uint8{0, 36, 73, 109, 146, 182, 219, 255}
+	// Real Mega Drive YM7101 non-linear DAC curve
+	ym7101 := [8]uint8{0, 52, 87, 116, 144, 172, 206, 255}
+
+	for i := uint8(0); i < 8; i++ {
+		lr, lg, lb := QuantizeRGB333(linear[i], linear[i], linear[i])
+		yr, yg, yb := QuantizeRGB333(ym7101[i], ym7101[i], ym7101[i])
+		if lr != i || lg != i || lb != i {
+			t.Errorf("QuantizeRGB333(linear[%d]=%d) = (%d,%d,%d), want (%d,%d,%d)", i, linear[i], lr, lg, lb, i, i, i)
+		}
+		if yr != i || yg != i || yb != i {
+			t.Errorf("QuantizeRGB333(ym7101[%d]=%d) = (%d,%d,%d), want (%d,%d,%d)", i, ym7101[i], yr, yg, yb, i, i, i)
+		}
+	}
+}
+
+func TestComparePNGsRGB333(t *testing.T) {
+	dir := t.TempDir()
+	imgA := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	imgB := image.NewRGBA(image.Rect(0, 0, 4, 4))
+
+	// Fill imgA with linear RGB333 (1,3,6) -> (36,109,219) and imgB with YM7101 (52,116,206).
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			imgA.SetRGBA(x, y, color.RGBA{R: 36, G: 109, B: 219, A: 255})
+			imgB.SetRGBA(x, y, color.RGBA{R: 52, G: 116, B: 206, A: 255})
+		}
+	}
+	pathA := filepath.Join(dir, "frame_0001.png")
+	pathB := filepath.Join(dir, "golden_match.png")
+	if err := savePNG(pathA, imgA); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePNG(pathB, imgB); err != nil {
+		t.Fatal(err)
+	}
+
+	diff, err := ComparePNGsRGB333(pathA, pathB)
+	if err != nil {
+		t.Fatalf("ComparePNGsRGB333 matching curves: %v", err)
+	}
+	if diff.DiffPixels != 0 || diff.DiffPct != 0 || diff.MaxChannelDelta != 0 {
+		t.Fatalf("expected 0 diff across linear vs YM7101 curves, got %+v", diff)
+	}
+
+	// Mutate 2 of 16 pixels (12.5%) with a real RGB333 color jump (1->5 = delta 4).
+	imgB.SetRGBA(0, 0, color.RGBA{R: 182, G: 109, B: 219, A: 255})
+	imgB.SetRGBA(3, 3, color.RGBA{R: 36, G: 0, B: 219, A: 255})
+	pathC := filepath.Join(dir, "golden_diff.png")
+	if err := savePNG(pathC, imgB); err != nil {
+		t.Fatal(err)
+	}
+
+	diff2, err := ComparePNGsRGB333(pathA, pathC)
+	if err != nil {
+		t.Fatalf("ComparePNGsRGB333 differing images: %v", err)
+	}
+	if diff2.DiffPixels != 2 || diff2.TotalPixels != 16 || diff2.DiffPct != 12.5 || diff2.MaxChannelDelta != 4 {
+		t.Fatalf("unexpected diff2 metrics: %+v", diff2)
+	}
+
+	// Dimension mismatch fails fast.
+	imgSmall := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	pathSmall := filepath.Join(dir, "small.png")
+	if err := savePNG(pathSmall, imgSmall); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ComparePNGsRGB333(pathA, pathSmall); err == nil {
+		t.Fatal("expected dimension mismatch error, got nil")
+	}
+}
+
+func TestCheckThresholds(t *testing.T) {
+	dir := t.TempDir()
+	shotDir := filepath.Join(dir, "shots")
+	goldenDir := filepath.Join(dir, "golden")
+	if err := os.MkdirAll(shotDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(goldenDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 73, G: 146, B: 219, A: 255})
+		}
+	}
+	shotPath := filepath.Join(shotDir, "frame_0060.png")
+	goldenPath := filepath.Join(goldenDir, "frame_0060.png")
+	if err := savePNG(shotPath, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePNG(goldenPath, img); err != nil {
+		t.Fatal(err)
+	}
+
+	rep := &Report{
+		FramesRun:          120,
+		NonBlackFrames:     100,
+		UniqueColorsPeak:   24,
+		UniqueFrames:       30,
+		AudioRMS:           0.08,
+		AudioPeak:          0.45,
+		AudioActiveFrames:  110,
+		AudioDropoutFrames: 2,
+		Screenshots:        []string{shotPath},
+	}
+
+	// Passing case.
+	diffs, err := CheckThresholds(rep, VerifyThresholds{
+		MinNonBlack:        60,
+		MinColors:          16,
+		MinUniqueFrames:    10,
+		MinAudioRMS:        0.05,
+		MaxAudioDropouts:   2,
+		CheckAudioDropouts: true,
+		GoldenDir:          goldenDir,
+		MaxDiffPct:         0.0,
+	})
+	if err != nil {
+		t.Fatalf("CheckThresholds expected pass, got error: %v", err)
+	}
+	if len(diffs) != 1 || diffs[0].DiffPixels != 0 {
+		t.Fatalf("unexpected golden diffs: %+v", diffs)
+	}
+
+	// Zero-dropout enforcement must fail when AudioDropoutFrames == 2.
+	if _, err := CheckThresholds(rep, VerifyThresholds{
+		CheckAudioDropouts: true,
+		MaxAudioDropouts:   0,
+	}); err == nil || !strings.Contains(err.Error(), "audio dropout frames") {
+		t.Fatalf("expected audio dropout failure, got %v", err)
+	}
+
+	// Blank/frozen/silent ROM failure aggregation.
+	blank := &Report{
+		FramesRun:          60,
+		NonBlackFrames:     0,
+		UniqueColorsPeak:   1,
+		UniqueFrames:       1,
+		AudioRMS:           0,
+		AudioDropoutFrames: 5,
+	}
+	_, err = CheckThresholds(blank, VerifyThresholds{
+		MinNonBlack:        10,
+		MinColors:          4,
+		MinUniqueFrames:    2,
+		MinAudioRMS:        0.01,
+		MaxAudioDropouts:   0,
+		CheckAudioDropouts: true,
+		GoldenDir:          goldenDir,
+	})
+	if err == nil {
+		t.Fatal("expected aggregated failure for blank/frozen/silent report")
+	}
+	for _, wantSub := range []string{
+		"non-black frames",
+		"peak unique colors",
+		"unique frames",
+		"audio RMS",
+		"audio dropout frames",
+		"golden-dir comparison requires",
+	} {
+		if !strings.Contains(err.Error(), wantSub) {
+			t.Errorf("error missing %q: %v", wantSub, err)
+		}
+	}
+
+	// Golden pixel mismatch exceeding MaxDiffPct fails fast.
+	img.SetRGBA(0, 0, color.RGBA{R: 255, G: 0, B: 0, A: 255}) // 1/16 = 6.25%
+	if err := savePNG(goldenPath, img); err != nil {
+		t.Fatal(err)
+	}
+	diffs, err = CheckThresholds(rep, VerifyThresholds{
+		GoldenDir:  goldenDir,
+		MaxDiffPct: 1.0,
+	})
+	if err == nil || !strings.Contains(err.Error(), "golden mismatch") {
+		t.Fatalf("expected golden mismatch error, got %v", err)
+	}
+	if len(diffs) != 1 || diffs[0].DiffPixels != 1 {
+		t.Fatalf("unexpected mismatch diffs: %+v", diffs)
+	}
 }

@@ -1245,13 +1245,13 @@ func (r *VDPRenderer) RenderFrame() {
 				sy = int(w0&0x03FF) - 256
 				tileH = 16
 			} else {
-				sy = int(w0&0x03FF) - 128
+				sy = int(w0&0x01FF) - 128
 				tileH = 8
 			}
 			wTiles := int((w1>>10)&0x03) + 1
 			hTiles := int((w1>>8)&0x03) + 1
 			link := uint8(w1 & 0x7F)
-			rawX := w3 & 0x03FF
+			rawX := w3 & 0x01FF
 			sx := int(rawX) - 128
 
 			if y >= sy && y < sy+hTiles*tileH {
@@ -1328,16 +1328,27 @@ func (r *VDPRenderer) RenderFrame() {
 			rowOut = y * ScreenWidth * 4
 		}
 
+		fineA := hScrollA & 15
+		fineB := hScrollB & 15
 		for x := 0; x < activeW; x++ {
-			vCol := 0
+			vColA := 0
+			vColB := 0
 			if r.PerColVScroll {
-				vCol = x >> 4
-				if vCol >= 20 {
-					vCol = 19
+				if x >= fineA {
+					vColA = (x - fineA) >> 4
+					if vColA >= 20 {
+						vColA = 19
+					}
+				}
+				if x >= fineB {
+					vColB = (x - fineB) >> 4
+					if vColB >= 20 {
+						vColB = 19
+					}
 				}
 			}
-			vScrollA := int(int16(r.VSRAM[vCol*2]))
-			vScrollB := int(int16(r.VSRAM[vCol*2+1]))
+			vScrollA := int(int16(r.VSRAM[vColA*2]))
+			vScrollB := int(int16(r.VSRAM[vColB*2+1]))
 
 			// Sample Plane B.
 			pxB := (x - hScrollB) & pwMask

@@ -387,3 +387,48 @@ func TestXGMFailFastChecks(t *testing.T) {
 	mustPanic("XGMPCMSet short len", func() { XGMPCMSet(0x40, 0x100000, 128) })
 	mustPanic("XGMPCMPlay bad channel", func() { XGMPCMPlay(0x40, 1, 4) })
 }
+
+func TestXGMVIntProcessRespectsZ80BusPin(t *testing.T) {
+	// Regression P0-A3: XGMVIntProcess must never release Z80 BUSREQ while an outer
+	// caller holds Z80BusPin (normal path or MODIFYING_F contention path).
+	resetXGMTestState()
+	defer func() {
+		z80BusPinDepth = 0
+		resetXGMTestState()
+	}()
+
+	bus := newXGMBusMock()
+	driver := loadSyntheticXGMAsset(t, "z80_xgm.bin")
+	bus.loadROM(0x080000, driver)
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+
+	XGMInit(0x080000, uint16(len(driver)), 0)
+
+	// 1. Normal path while pinned: increments PENDING_FRM and keeps Z80BusReq == 0x0100.
+	Z80BusPin()
+	XGMVIntProcess()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("XGMVIntProcess released Z80BusReq while Z80BusPin held: got 0x%04X", bus.z80BusReq)
+	}
+	if got := bus.z80RAM[0x0104+xgmParamPendingFrm]; got != 1 {
+		t.Fatalf("PENDING_FRM = %d, want 1", got)
+	}
+
+	// 2. Contention path (MODIFYING_F != 0) while pinned: defers tick cleanly without releasing BUSREQ.
+	bus.modifyingTicks = 1
+	XGMVIntProcess()
+	if bus.z80BusReq != 0x0100 {
+		t.Fatalf("XGMVIntProcess released Z80BusReq on MODIFYING_F contention while pinned: got 0x%04X", bus.z80BusReq)
+	}
+
+	// 3. Unpin releases BUSREQ cleanly, and next VBlank catches up the deferred frame.
+	Z80BusUnpin()
+	if bus.z80BusReq != 0x0000 {
+		t.Fatalf("Z80BusUnpin did not release Z80BusReq: got 0x%04X", bus.z80BusReq)
+	}
+	XGMVIntProcess()
+	if got := bus.z80RAM[0x0104+xgmParamPendingFrm]; got != 3 {
+		t.Fatalf("PENDING_FRM after catch-up = %d, want 3 (1 + 2 deferred/current)", got)
+	}
+}

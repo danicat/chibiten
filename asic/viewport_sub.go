@@ -122,7 +122,7 @@ func (v *Viewport) platformRenderPerspectiveDirect(p Perspective) error {
 		camZ = 48
 	}
 	if err := halmcd.EncodeASICTracePerspective(
-		subASICTraceBuf[:], 0, v.height,
+		subASICTraceBuf[:], 0, v.width, v.height,
 		p.CamX, p.CamY, camZ, p.ScrollY,
 	); err != nil {
 		return err

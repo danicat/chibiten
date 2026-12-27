@@ -22,7 +22,7 @@ import (
 // peepholeOptimize shrinks redundant adjacent Z80 instruction patterns inside b.buf
 // while keeping all labels, localFixups, external Relocs, and inline dataSpans byte-exact.
 // Runs before JP->JR relaxation so shrunk code enables even more 2-byte JR branches.
-func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup, rels []Reloc, spans []dataSpan) ([]byte, map[string]uint32, []localFixup, []Reloc, []dataSpan) {
+func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup, rels []Reloc, spans []dataSpan, noRetHLFuncs map[string]bool, hotRST [3]string) ([]byte, map[string]uint32, []localFixup, []Reloc, []dataSpan) {
 	dataSpanEnd := func(pos uint32) (uint32, bool) {
 		for _, ds := range spans {
 			if pos >= ds.start && pos < ds.end {
@@ -149,6 +149,13 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 		}
 		return binary.LittleEndian.Uint16(buf[p1:p1+2]) == binary.LittleEndian.Uint16(buf[p2:p2+2])
 	}
+	// sameSymOperand matches only symbol-relocated Z80 RAM operands; raw immediate
+	// addresses without relocations may refer to volatile hardware MMIO ports.
+	sameSymOperand := func(p1, p2 int) bool {
+		r1, ok1 := relocAt(uint32(p1))
+		r2, ok2 := relocAt(uint32(p2))
+		return ok1 && ok2 && r1.Target == r2.Target && r1.Addend == r2.Addend
+	}
 
 	deleteSpan := func(pos, count int) {
 		prevDirty = true
@@ -269,12 +276,9 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 			}
 
 			// Pattern 3: LD (sym), A [32 xx yy] followed by LD A, (sym) [3A xx yy] -> delete reload (3 B).
+			// Only fold symbol-relocated RAM variables; never eliminate raw immediate MMIO loads.
 			if i+6 <= len(buf) && !prot[i+3] && buf[i] == 0x32 && buf[i+3] == 0x3A {
-				r1, ok1 := relocAt(uint32(i + 1))
-				r2, ok2 := relocAt(uint32(i + 4))
-				sameImm := !ok1 && !ok2 && binary.LittleEndian.Uint16(buf[i+1:i+3]) == binary.LittleEndian.Uint16(buf[i+4:i+6])
-				sameSym := ok1 && ok2 && r1.Target == r2.Target && r1.Addend == r2.Addend
-				if sameImm || sameSym {
+				if sameSymOperand(i+1, i+4) {
 					deleteSpan(i+3, 3)
 					prot = rebuildProtected(len(buf))
 					changed = true
@@ -283,12 +287,9 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 			}
 
 			// Pattern 4: LD (sym), HL [22 xx yy] followed by LD HL, (sym) [2A xx yy] -> delete reload (3 B).
+			// Only fold symbol-relocated RAM variables; never eliminate raw immediate MMIO loads.
 			if i+6 <= len(buf) && !prot[i+3] && buf[i] == 0x22 && buf[i+3] == 0x2A {
-				r1, ok1 := relocAt(uint32(i + 1))
-				r2, ok2 := relocAt(uint32(i + 4))
-				sameImm := !ok1 && !ok2 && binary.LittleEndian.Uint16(buf[i+1:i+3]) == binary.LittleEndian.Uint16(buf[i+4:i+6])
-				sameSym := ok1 && ok2 && r1.Target == r2.Target && r1.Addend == r2.Addend
-				if sameImm || sameSym {
+				if sameSymOperand(i+1, i+4) {
 					deleteSpan(i+3, 3)
 					prot = rebuildProtected(len(buf))
 					changed = true
@@ -380,10 +381,11 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 			}
 
 			// Pattern 10: LD A, (sym); INC/DEC A; LD (sym), A [3A xx yy 3C/3D 32 xx yy] ->
-			//             LD HL, sym; INC/DEC (HL) [21 xx yy 34/35] (saves 3 B) when next instr overwrites A.
+			//             LD HL, sym; INC/DEC (HL) [21 xx yy 34/35] (saves 3 B) when next instr overwrites A and HL is dead.
 			if i+8 <= len(buf) && !prot[i+3] && !prot[i+4] && !prot[i+7] &&
 				buf[i] == 0x3A && (buf[i+3] == 0x3C || buf[i+3] == 0x3D) && buf[i+4] == 0x32 &&
-				overwritesAOrJumpsToOverwriteA(buf, i+7, labels, fixups) {
+				overwritesAOrJumpsToOverwriteA(buf, i+7, labels, fixups) &&
+				isHLDeadAt(buf, i+7, labels, fixups, relocAt, noRetHLFuncs, hotRST) {
 				r1, ok1 := relocAt(uint32(i + 1))
 				r2, ok2 := relocAt(uint32(i + 5))
 				sameImm := !ok1 && !ok2 && binary.LittleEndian.Uint16(buf[i+1:i+3]) == binary.LittleEndian.Uint16(buf[i+5:i+7])
@@ -529,11 +531,7 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 					brLen = 3
 				}
 				if brLen > 0 && i+6+brLen+3 <= len(buf) && !prot[i+6+brLen] && buf[i+6+brLen] == 0x2A {
-					r1, ok1 := relocAt(uint32(i + 1))
-					r2, ok2 := relocAt(uint32(i + 6 + brLen + 1))
-					sameImm := !ok1 && !ok2 && binary.LittleEndian.Uint16(buf[i+1:i+3]) == binary.LittleEndian.Uint16(buf[i+6+brLen+1:i+6+brLen+3])
-					sameSym := ok1 && ok2 && r1.Target == r2.Target && r1.Addend == r2.Addend
-					if sameImm || sameSym {
+					if sameSymOperand(i+1, i+6+brLen+1) {
 						deleteSpan(i+6+brLen, 3)
 						prot = rebuildProtected(len(buf))
 						changed = true
@@ -555,11 +553,7 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 					brLen = 3
 				}
 				if brLen > 0 && i+5+brLen+3 <= len(buf) && !prot[i+5+brLen] && buf[i+5+brLen] == 0x2A {
-					r1, ok1 := relocAt(uint32(i + 1))
-					r2, ok2 := relocAt(uint32(i + 5 + brLen + 1))
-					sameImm := !ok1 && !ok2 && binary.LittleEndian.Uint16(buf[i+1:i+3]) == binary.LittleEndian.Uint16(buf[i+5+brLen+1:i+5+brLen+3])
-					sameSym := ok1 && ok2 && r1.Target == r2.Target && r1.Addend == r2.Addend
-					if sameImm || sameSym {
+					if sameSymOperand(i+1, i+5+brLen+1) {
 						deleteSpan(i+5+brLen, 3)
 						prot = rebuildProtected(len(buf))
 						changed = true
@@ -909,11 +903,7 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 							}
 						case srcSym:
 							if p3+3 <= len(buf) && buf[p3] == 0x3A {
-								r1, ok1 := relocAt(uint32(i + 1))
-								r2, ok2 := relocAt(uint32(p3 + 1))
-								sameImm := !ok1 && !ok2 && binary.LittleEndian.Uint16(buf[i+1:i+3]) == binary.LittleEndian.Uint16(buf[p3+1:p3+3])
-								sameSym := ok1 && ok2 && r1.Target == r2.Target && r1.Addend == r2.Addend
-								if sameImm || sameSym {
+								if sameSymOperand(i+1, p3+1) {
 									delLen = 3
 								}
 							}
@@ -1026,7 +1016,8 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 							st2 := p2 + l2
 							end2 := st2 + 3
 							if end2 <= len(buf) && (l2 == 0 || !prot[st2]) && buf[st2] == 0x32 &&
-								isADeadSkip(buf, end2, labels, fixups) {
+								isADeadSkip(buf, end2, labels, fixups) &&
+								isHLDeadAt(buf, end2, labels, fixups, relocAt, noRetHLFuncs, hotRST) {
 								ri1 := relocIdxAt(uint32(st1 + 1))
 								ri2 := relocIdxAt(uint32(st2 + 1))
 								if ri1 >= 0 && ri2 >= 0 && rels[ri1].Target == rels[ri2].Target {
@@ -1079,7 +1070,7 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 					vals = append(vals, buf[endPos+1])
 					endPos += 5
 				}
-				if isADeadSkip(buf, endPos, labels, fixups) {
+				if isADeadSkip(buf, endPos, labels, fixups) && isHLDeadAt(buf, endPos, labels, fixups, relocAt, noRetHLFuncs, hotRST) {
 					oldLen := endPos - i
 					newLen := 3 + 2*len(vals)
 					buf[i] = 0x21
@@ -1158,7 +1149,7 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 								if buf[i] == 0xDD {
 									same = buf[tt+1] == 0x7E && buf[tt+2] == buf[i+2]
 								} else {
-									same = sameAbsOperand(i+1, tt+1)
+									same = sameSymOperand(i+1, tt+1)
 								}
 							}
 							if same && labelRefCount(lbl) == 1 && predNoFallthrough(tt) {
@@ -1486,7 +1477,8 @@ func peepholeOptimize(buf []byte, labels map[string]uint32, fixups []localFixup,
 			// -> LD HL,(s1+min1); LD (s2+min2),HL [6 B, 32 T] (saves 6 B, 20 T) when A dead after.
 			if i+12 <= len(buf) && !prot[i+3] && !prot[i+6] && !prot[i+9] &&
 				buf[i] == 0x3A && buf[i+3] == 0x32 && buf[i+6] == 0x3A && buf[i+9] == 0x32 &&
-				isADeadSkip(buf, i+12, labels, fixups) {
+				isADeadSkip(buf, i+12, labels, fixups) &&
+				isHLDeadAt(buf, i+12, labels, fixups, relocAt, noRetHLFuncs, hotRST) {
 				ri1 := relocIdxAt(uint32(i + 1))
 				ri2 := relocIdxAt(uint32(i + 4))
 				ri3 := relocIdxAt(uint32(i + 7))
@@ -1782,29 +1774,293 @@ func hlOverwrittenAt(buf []byte, p int) bool {
 	isLoadHFromSafe := func(b byte) bool { return b >= 0x60 && b <= 0x63 || b == 0x67 }
 	isLoadLFromSafe := func(b byte) bool { return b >= 0x68 && b <= 0x6B || b == 0x6F }
 	if p+1 < len(buf) {
-		if isLoadHFromSafe(op) && isLoadLFromSafe(buf[p+1]) {
+		if isLoadHFromSafe(op) && (isLoadLFromSafe(buf[p+1]) || (buf[p+1] == 0x2E && p+2 < len(buf))) {
 			return true
 		}
-		if isLoadLFromSafe(op) && (isLoadHFromSafe(buf[p+1]) || buf[p+1] == 0x26) {
+		if isLoadLFromSafe(op) && (isLoadHFromSafe(buf[p+1]) || (buf[p+1] == 0x26 && p+2 < len(buf))) {
 			return true
 		}
-		if op == 0x26 && p+2 < len(buf) && isLoadLFromSafe(buf[p+2]) {
+		if op == 0x26 && p+2 < len(buf) && (isLoadLFromSafe(buf[p+2]) || (buf[p+2] == 0x2E && p+3 < len(buf))) {
+			return true
+		}
+		if op == 0x2E && p+2 < len(buf) && (isLoadHFromSafe(buf[p+2]) || (buf[p+2] == 0x26 && p+3 < len(buf))) {
 			return true
 		}
 	}
-	if op == 0xDD && p+6 <= len(buf) {
-		a, b := buf[p+1], buf[p+4]
-		if buf[p+3] == 0xDD && ((a == 0x6E && b == 0x66) || (a == 0x66 && b == 0x6E)) {
-			return true
+	if op == 0xDD && p+4 <= len(buf) {
+		a := buf[p+1]
+		if a == 0x6E {
+			if p+6 <= len(buf) && buf[p+3] == 0xDD && buf[p+4] == 0x66 {
+				return true
+			}
+			if isLoadHFromSafe(buf[p+3]) || (buf[p+3] == 0x26 && p+5 <= len(buf)) {
+				return true
+			}
 		}
-		if a == 0x6E && buf[p+3] == 0x26 {
-			return true
+		if a == 0x66 {
+			if p+6 <= len(buf) && buf[p+3] == 0xDD && buf[p+4] == 0x6E {
+				return true
+			}
+			if isLoadLFromSafe(buf[p+3]) || (buf[p+3] == 0x2E && p+5 <= len(buf)) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// bcSafeRuntimeHelpers lists runtime helpers that preserve B and C.
+// isHLDeadAt reports whether HL is completely overwritten before being read along all
+// reachable paths starting at next (bounded lookahead, following unconditional JR/JP,
+// verifying both arms of conditional branches, and checking CALL targets whose entry
+// overwrites HL before reading it).
+func isHLDeadAt(buf []byte, next int, labels map[string]uint32, fixups []localFixup, relocAt func(uint32) (Reloc, bool), noRetHLFuncs map[string]bool, hotRST [3]string) bool {
+	return isHLDeadAtDepth(buf, next, labels, fixups, relocAt, noRetHLFuncs, hotRST, 0)
+}
+
+func enclosingFuncNoRetHL(p int, labels map[string]uint32, noRetHLFuncs map[string]bool) bool {
+	if len(noRetHLFuncs) == 0 {
+		return false
+	}
+	bestName := ""
+	bestOff := -1
+	for name, off := range labels {
+		if len(name) == 0 || name[0] == '.' {
+			continue
+		}
+		ioff := int(off)
+		if ioff <= p && ioff > bestOff {
+			bestOff = ioff
+			bestName = name
+		}
+	}
+	return bestName != "" && noRetHLFuncs[bestName]
+}
+
+func isHLDeadAtDepth(buf []byte, next int, labels map[string]uint32, fixups []localFixup, relocAt func(uint32) (Reloc, bool), noRetHLFuncs map[string]bool, hotRST [3]string, depth int) bool {
+	p := next
+	jumps := 0
+	hDead, lDead := false, false
+	for step := 0; step < 24 && p < len(buf); step++ {
+		if hlOverwrittenAt(buf, p) {
+			return true
+		}
+		op := buf[p]
+		// Track independent overwrites of H and L (possibly interleaved with HL-independent ops).
+		if (op >= 0x60 && op <= 0x63) || op == 0x67 {
+			hDead = true
+			if hDead && lDead {
+				return true
+			}
+			p++
+			continue
+		}
+		if op == 0x26 && p+2 <= len(buf) {
+			hDead = true
+			if hDead && lDead {
+				return true
+			}
+			p += 2
+			continue
+		}
+		if (op >= 0x68 && op <= 0x6B) || op == 0x6F {
+			lDead = true
+			if hDead && lDead {
+				return true
+			}
+			p++
+			continue
+		}
+		if op == 0x2E && p+2 <= len(buf) {
+			lDead = true
+			if hDead && lDead {
+				return true
+			}
+			p += 2
+			continue
+		}
+		if op == 0xDD && p+3 <= len(buf) && (buf[p+1] == 0x66 || buf[p+1] == 0x6E) {
+			if buf[p+1] == 0x66 {
+				hDead = true
+			} else {
+				lDead = true
+			}
+			if hDead && lDead {
+				return true
+			}
+			p += 3
+			continue
+		}
+		if op == 0xC9 || op == 0xD7 || op == 0xDF {
+			return enclosingFuncNoRetHL(p, labels, noRetHLFuncs)
+		}
+		if op == 0xC0 || op == 0xC8 || op == 0xD0 || op == 0xD8 {
+			// Conditional RET: if enclosing func does not return HL, taken arm kills HL; check fallthrough.
+			if !enclosingFuncNoRetHL(p, labels, noRetHLFuncs) {
+				return false
+			}
+			p++
+			continue
+		}
+		if (op == 0xC3 || op == 0x18) && jumps < 2 {
+			followed := false
+			for _, f := range fixups {
+				if f.offset == uint32(p+1) {
+					if tgt, ok := labels[f.label]; ok {
+						p = int(tgt)
+						jumps++
+						followed = true
+					}
+					break
+				}
+			}
+			if followed {
+				continue
+			}
+			if op == 0xC3 && p+3 <= len(buf) {
+				if r, ok := relocAt(uint32(p + 1)); ok {
+					switch r.Target {
+					case "__z80_ym_write0", "__z80_ym_write1", "__z80_ym_write_d":
+						return true
+					}
+					if depth < 2 {
+						if tgt, okT := labels[r.Target]; okT {
+							return isHLDeadAtDepth(buf, int(tgt), labels, fixups, relocAt, noRetHLFuncs, hotRST, depth+1)
+						}
+					}
+				}
+			}
+			return false
+		}
+		if op == 0xE7 || op == 0xEF || op == 0xF7 {
+			slot := int((op - 0xE7) / 8)
+			target := hotRST[slot]
+			switch target {
+			case "__z80_ym_write0", "__z80_ym_write1", "__z80_ym_write_d":
+				return true
+			}
+			if target != "" && depth < 2 {
+				if tgt, okT := labels[target]; okT {
+					return isHLDeadAtDepth(buf, int(tgt), labels, fixups, relocAt, noRetHLFuncs, hotRST, depth+1)
+				}
+			}
+			return false
+		}
+		if op == 0xCD && p+3 <= len(buf) {
+			if r, ok := relocAt(uint32(p + 1)); ok {
+				switch r.Target {
+				case "__z80_ym_write0", "__z80_ym_write1", "__z80_ym_write_d":
+					return true
+				case "__z80_enter":
+					// Frame setup prologue preserves HL (only touches IX/SP/stack), skip it.
+					p += 3
+					continue
+				}
+				if depth < 2 {
+					if tgt, okT := labels[r.Target]; okT {
+						return isHLDeadAtDepth(buf, int(tgt), labels, fixups, relocAt, noRetHLFuncs, hotRST, depth+1)
+					}
+				}
+			}
+			return false
+		}
+		if depth < 2 && (op == 0x10 || op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38 || op == 0xC2 || op == 0xCA || op == 0xD2 || op == 0xDA) {
+			brLen := 2
+			if op >= 0xC0 {
+				brLen = 3
+			}
+			for _, f := range fixups {
+				if f.offset == uint32(p+1) {
+					if tgt, ok := labels[f.label]; ok {
+						return isHLDeadAtDepth(buf, p+brLen, labels, fixups, relocAt, noRetHLFuncs, hotRST, depth+1) &&
+							isHLDeadAtDepth(buf, int(tgt), labels, fixups, relocAt, noRetHLFuncs, hotRST, depth+1)
+					}
+					break
+				}
+			}
+			return false
+		}
+		if !instrIndependentOfHL(buf, p) {
+			return false
+		}
+		p += z80InstrLen(buf, p)
+	}
+	return false
+}
+
+// instrIndependentOfHL reports whether the instruction at p neither reads nor writes H, L, or (HL)
+// and does not transfer control.
+func instrIndependentOfHL(buf []byte, p int) bool {
+	if p >= len(buf) {
+		return false
+	}
+	op := buf[p]
+	switch op {
+	case 0x00, // NOP
+		0x02, 0x0A, 0x12, 0x1A, // LD (BC/DE),A / LD A,(BC/DE)
+		0x03, 0x0B, 0x13, 0x1B, // INC/DEC BC/DE
+		0x04, 0x05, 0x0C, 0x0D, 0x14, 0x15, 0x1C, 0x1D, 0x3C, 0x3D, // INC/DEC B/C/D/E/A
+		0x07, 0x0F, 0x17, 0x1F, 0x2F, 0x37, 0x3F, // A rotates, CPL, SCF, CCF
+		0xC1, 0xC5, 0xD1, 0xD5, 0xF1, 0xF5, // POP/PUSH BC/DE/AF
+		0xF3, 0xFB: // DI, EI
+		return true
+	case 0x06, 0x0E, 0x16, 0x1E, 0x3E, // LD B/C/D/E/A, n
+		0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE: // ALU A, n
+		return p+2 <= len(buf)
+	case 0x01, 0x11, 0x32, 0x3A: // LD BC/DE,nn, LD (nn),A, LD A,(nn)
+		return p+3 <= len(buf)
+	case 0xCB:
+		if p+2 > len(buf) {
+			return false
+		}
+		r := buf[p+1] & 7
+		return r != 4 && r != 5 && r != 6
+	case 0xDD:
+		if p+2 > len(buf) {
+			return false
+		}
+		op2 := buf[p+1]
+		switch {
+		case op2 == 0xE5 || op2 == 0xE1 || op2 == 0x39 || op2 == 0xF9: // PUSH IX, POP IX, ADD IX, SP, LD SP, IX
+			return true
+		case op2 == 0x21: // LD IX, nn
+			return p+4 <= len(buf)
+		case op2 == 0x36 || op2 == 0xCB:
+			return p+4 <= len(buf)
+		case op2 == 0x34 || op2 == 0x35:
+			return p+3 <= len(buf)
+		case op2 == 0x70 || op2 == 0x71 || op2 == 0x72 || op2 == 0x73 || op2 == 0x77: // LD (IX+d), B/C/D/E/A
+			return p+3 <= len(buf)
+		case op2 == 0x46 || op2 == 0x4E || op2 == 0x56 || op2 == 0x5E || op2 == 0x7E: // LD B/C/D/E/A, (IX+d)
+			return p+3 <= len(buf)
+		case (op2 & 0xC7) == 0x86: // ALU (IX+d)
+			return p+3 <= len(buf)
+		}
+		return false
+	case 0xED:
+		if p+2 > len(buf) {
+			return false
+		}
+		switch buf[p+1] {
+		case 0x44: // NEG
+			return true
+		case 0x43, 0x4B, 0x53, 0x5B: // LD (nn),BC/DE, LD BC/DE,(nn)
+			return p+4 <= len(buf)
+		}
+		return false
+	}
+	if op >= 0x40 && op <= 0x7F {
+		if op == 0x76 {
+			return false
+		}
+		dst, src := (op>>3)&7, op&7
+		return dst != 4 && dst != 5 && dst != 6 && src != 4 && src != 5 && src != 6
+	}
+	if op >= 0x80 && op <= 0xBF {
+		src := op & 7
+		return src != 4 && src != 5 && src != 6
+	}
+	return false
+}
 var bcSafeRuntimeHelpers = map[string]bool{
 	"__z80_trap": true, "__z80_enter": true, "__z80_switch8": true, "__z80_set_bank": true,
 	"__z80_ym_write0": true, "__z80_ym_write1": true, "__z80_ym_write_d": true, "__z80_ym_write_t": true,

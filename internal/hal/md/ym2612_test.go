@@ -142,3 +142,31 @@ func TestYM2612LFOCh3ModeOpFreqAndKeyMask(t *testing.T) {
 		}()
 	}
 }
+
+func TestYM2612SetCh3ModePreservesTimerBits(t *testing.T) {
+	// Regression P2-A2: YM2612SetCh3Mode must preserve Timer A/B load & enable bits (0..3) in reg 0x27.
+	bus := newMDTestBus()
+	prev := reg.SetTestBus(bus)
+	defer func() {
+		ymReg27TimerBits = 0
+		reg.SetTestBus(prev)
+	}()
+
+	YM2612SilenceAll()
+	YM2612WritePart(0, 0x27, 0x3F) // timer bits 0x0F + reset bits 0x30 (shadow stores 0x0F only)
+	bus.ymWrites = nil
+	YM2612SetCh3Mode(true)
+	YM2612SetCh3Mode(false)
+	if len(bus.ymWrites) != 2 ||
+		bus.ymWrites[0] != (ymWriteRecord{part: 0, reg: 0x27, val: 0x4F}) ||
+		bus.ymWrites[1] != (ymWriteRecord{part: 0, reg: 0x27, val: 0x0F}) {
+		t.Fatalf("YM2612SetCh3Mode timer preservation = %+v, want [0x4F, 0x0F]", bus.ymWrites)
+	}
+
+	YM2612SilenceAll()
+	bus.ymWrites = nil
+	YM2612SetCh3Mode(true)
+	if len(bus.ymWrites) != 1 || bus.ymWrites[0] != (ymWriteRecord{part: 0, reg: 0x27, val: 0x40}) {
+		t.Fatalf("YM2612SetCh3Mode after SilenceAll = %+v, want [0x40]", bus.ymWrites)
+	}
+}

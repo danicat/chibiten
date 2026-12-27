@@ -101,6 +101,7 @@ func (p *Prefetcher) startNextStream() {
 	for i := 0; i < int(p.count); i++ {
 		e := &p.entries[i]
 		if e.state == prefetchQueued {
+			audio.NotifyDiscAccess()
 			if err := halmcd.StartStreamPRG(e.lba, e.sectors, e.prgAddr); err == nil {
 				e.state = prefetchStreaming
 				p.activeIdx = int8(i)

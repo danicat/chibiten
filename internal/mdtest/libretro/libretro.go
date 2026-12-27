@@ -15,6 +15,7 @@
 package libretro
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -34,6 +35,16 @@ const DefaultFrames = 180
 // (such as "220:start") holds its buttons down so the game reliably registers
 // the press.
 const DefaultInputHoldFrames = 6
+
+// AudioActivePeakThreshold is the minimum 16-bit PCM sample peak amplitude
+// (~-60 dBFS) for an emulated video frame's audio window to count as active
+// audio rather than silence.
+const AudioActivePeakThreshold = 32
+
+// AudioStartConsecutiveFrames is the number of consecutive active audio frames
+// required before latching audio-started state for dropout detection, avoiding
+// false positives from 1-3 frame YM2612/BIOS power-on clicks during boot.
+const AudioStartConsecutiveFrames = 4
 
 // Button represents a Mega Drive / Sega CD joypad button mapped to the
 // canonical libretro RetroPad button IDs used by Genesis Plus GX, BlastEm,
@@ -89,6 +100,10 @@ type Config struct {
 	// into OutDir.
 	ShotFrames []int
 
+	// CaptureFrames lists 1-based frame numbers to capture in memory as
+	// *image.RGBA inside Report.CapturedFrames (no disk I/O required).
+	CaptureFrames []int
+
 	// OutDir is the directory where PNG screenshots are written. Defaults to
 	// "." when ShotFrames is non-empty and OutDir is empty.
 	OutDir string
@@ -102,19 +117,64 @@ type Config struct {
 
 // Report summarizes a completed headless libretro verification run.
 type Report struct {
-	CorePath         string        `json:"core_path"`
-	ContentPath      string        `json:"content_path"`
-	FramesRun        int           `json:"frames_run"`
-	Width            int           `json:"width"`
-	Height           int           `json:"height"`
-	FPS              float64       `json:"fps"`
-	SampleRate       float64       `json:"sample_rate"`
-	NonBlackFrames   int           `json:"non_black_frames"`
-	UniqueColorsPeak int           `json:"unique_colors_peak"`
-	AudioRMS         float64       `json:"audio_rms"`
-	Elapsed          time.Duration `json:"-"`
-	ElapsedMS        int64         `json:"elapsed_ms"`
-	Screenshots      []string      `json:"screenshots,omitempty"`
+	CorePath           string                 `json:"core_path"`
+	ContentPath        string                 `json:"content_path"`
+	FramesRun          int                    `json:"frames_run"`
+	Width              int                    `json:"width"`
+	Height             int                    `json:"height"`
+	FPS                float64                `json:"fps"`
+	SampleRate         float64                `json:"sample_rate"`
+	NonBlackFrames     int                    `json:"non_black_frames"`
+	UniqueColorsPeak   int                    `json:"unique_colors_peak"`
+	UniqueFrames       int                    `json:"unique_frames"`
+	FrameHashes        map[int]uint32         `json:"frame_hashes,omitempty"`
+	AudioRMS           float64                `json:"audio_rms"`
+	AudioPeak          float64                `json:"audio_peak"`
+	AudioActiveFrames  int                    `json:"audio_active_frames"`
+	AudioDropoutFrames int                    `json:"audio_dropout_frames"`
+	Elapsed            time.Duration          `json:"-"`
+	ElapsedMS          int64                  `json:"elapsed_ms"`
+	Screenshots        []string               `json:"screenshots,omitempty"`
+	CapturedFrames     map[int]*image.RGBA    `json:"-"`
+}
+
+// VerifyThresholds configures strict fail-fast assertions checked against a
+// completed Report via CheckThresholds.
+type VerifyThresholds struct {
+	// MinNonBlack requires Report.NonBlackFrames >= MinNonBlack when > 0.
+	MinNonBlack int
+	// MinColors requires Report.UniqueColorsPeak >= MinColors when > 0.
+	MinColors int
+	// MinUniqueFrames requires Report.UniqueFrames >= MinUniqueFrames when > 0.
+	MinUniqueFrames int
+	// MinAudioRMS requires Report.AudioRMS >= MinAudioRMS when > 0.
+	MinAudioRMS float64
+	// MaxAudioDropouts requires Report.AudioDropoutFrames <= MaxAudioDropouts
+	// when CheckAudioDropouts is true or MaxAudioDropouts > 0.
+	MaxAudioDropouts int
+	// CheckAudioDropouts explicitly enables the MaxAudioDropouts assertion so
+	// MaxAudioDropouts == 0 can enforce zero audio dropouts.
+	CheckAudioDropouts bool
+	// GoldenDir compares each captured PNG in Report.Screenshots against the
+	// matching basename PNG in GoldenDir using canonical Mega Drive RGB333
+	// quantization.
+	GoldenDir string
+	// MaxDiffPct is the maximum allowed percentage of RGB333-differing pixels
+	// (0..100) for each GoldenDir screenshot comparison.
+	MaxDiffPct float64
+}
+
+// GoldenDiff reports canonical Mega Drive RGB333 comparison metrics between a
+// captured screenshot PNG and its golden reference PNG.
+type GoldenDiff struct {
+	ScreenshotPath  string  `json:"screenshot_path"`
+	GoldenPath      string  `json:"golden_path"`
+	Width           int     `json:"width"`
+	Height          int     `json:"height"`
+	TotalPixels     int     `json:"total_pixels"`
+	DiffPixels      int     `json:"diff_pixels"`
+	DiffPct         float64 `json:"diff_pct"`
+	MaxChannelDelta int     `json:"max_channel_delta_rgb333"`
 }
 
 // DefaultCorePath auto-discovers an installed Genesis Plus GX libretro core.
@@ -369,6 +429,14 @@ func Run(cfg Config) (*Report, error) {
 		shotSet[f] = struct{}{}
 	}
 
+	captureSet := make(map[int]struct{}, len(cfg.CaptureFrames))
+	for _, f := range cfg.CaptureFrames {
+		if f < 1 || f > cfg.Frames {
+			return nil, fmt.Errorf("libretro: capture frame %d is out of range [1, %d]", f, cfg.Frames)
+		}
+		captureSet[f] = struct{}{}
+	}
+
 	if len(shotSet) > 0 {
 		if strings.TrimSpace(cfg.OutDir) == "" {
 			cfg.OutDir = "."
@@ -393,7 +461,171 @@ func Run(cfg Config) (*Report, error) {
 		cfg.SaveDir = tempSaveDir
 	}
 
-	return runCore(cfg, shotSet)
+	return runCore(cfg, shotSet, captureSet)
+}
+
+// QuantizeRGB333 quantizes an 8-bit RGB triplet to canonical Mega Drive 9-bit
+// RGB333 channels (0..7 per channel). Both Chibiten's linear VDP levels
+// [0, 36, 73, 109, 146, 182, 219, 255] and the hardware YM7101 non-linear DAC
+// curve [0, 52, 87, 116, 144, 172, 206, 255] map identically onto 0..7.
+func QuantizeRGB333(r, g, b uint8) (r3, g3, b3 uint8) {
+	return uint8((uint16(r)*7 + 127) / 255),
+		uint8((uint16(g)*7 + 127) / 255),
+		uint8((uint16(b)*7 + 127) / 255)
+}
+
+// ComparePNGsRGB333 decodes shotPath and goldenPath and compares every pixel
+// after canonical Mega Drive RGB333 quantization.
+func ComparePNGsRGB333(shotPath, goldenPath string) (GoldenDiff, error) {
+	shotImg, err := loadPNG(shotPath)
+	if err != nil {
+		return GoldenDiff{}, fmt.Errorf("load screenshot %q: %w", shotPath, err)
+	}
+	goldenImg, err := loadPNG(goldenPath)
+	if err != nil {
+		return GoldenDiff{}, fmt.Errorf("load golden %q: %w", goldenPath, err)
+	}
+
+	sb := shotImg.Bounds()
+	gb := goldenImg.Bounds()
+	if sb.Dx() != gb.Dx() || sb.Dy() != gb.Dy() {
+		return GoldenDiff{
+			ScreenshotPath: shotPath,
+			GoldenPath:     goldenPath,
+			Width:          sb.Dx(),
+			Height:         sb.Dy(),
+		}, fmt.Errorf("dimension mismatch between screenshot %q (%dx%d) and golden %q (%dx%d)",
+			shotPath, sb.Dx(), sb.Dy(), goldenPath, gb.Dx(), gb.Dy())
+	}
+
+	w, h := sb.Dx(), sb.Dy()
+	total := w * h
+	diffPixels := 0
+	maxDelta := 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sr, sg, sb8 := rgb8At(shotImg, sb.Min.X+x, sb.Min.Y+y)
+			gr, gg, gb8 := rgb8At(goldenImg, gb.Min.X+x, gb.Min.Y+y)
+			sr3, sg3, sb3 := QuantizeRGB333(sr, sg, sb8)
+			gr3, gg3, gb3 := QuantizeRGB333(gr, gg, gb8)
+			dr := absDiffU8(sr3, gr3)
+			dg := absDiffU8(sg3, gg3)
+			db := absDiffU8(sb3, gb3)
+			if dr != 0 || dg != 0 || db != 0 {
+				diffPixels++
+				if dr > maxDelta {
+					maxDelta = dr
+				}
+				if dg > maxDelta {
+					maxDelta = dg
+				}
+				if db > maxDelta {
+					maxDelta = db
+				}
+			}
+		}
+	}
+
+	var diffPct float64
+	if total > 0 {
+		diffPct = 100.0 * float64(diffPixels) / float64(total)
+	}
+	return GoldenDiff{
+		ScreenshotPath:  shotPath,
+		GoldenPath:      goldenPath,
+		Width:           w,
+		Height:          h,
+		TotalPixels:     total,
+		DiffPixels:      diffPixels,
+		DiffPct:         diffPct,
+		MaxChannelDelta: maxDelta,
+	}, nil
+}
+
+// CheckThresholds evaluates strict pass/fail assertions against rep, returning
+// all GoldenDiff results and an aggregated error if any assertion fails.
+func CheckThresholds(rep *Report, th VerifyThresholds) ([]GoldenDiff, error) {
+	if rep == nil {
+		return nil, errors.New("libretro: report is nil")
+	}
+
+	var errs []error
+	if th.MinNonBlack > 0 && rep.NonBlackFrames < th.MinNonBlack {
+		errs = append(errs, fmt.Errorf("non-black frames %d < required min %d", rep.NonBlackFrames, th.MinNonBlack))
+	}
+	if th.MinColors > 0 && rep.UniqueColorsPeak < th.MinColors {
+		errs = append(errs, fmt.Errorf("peak unique colors %d < required min %d", rep.UniqueColorsPeak, th.MinColors))
+	}
+	if th.MinUniqueFrames > 0 && rep.UniqueFrames < th.MinUniqueFrames {
+		errs = append(errs, fmt.Errorf("unique frames %d < required min %d (screen may be frozen)", rep.UniqueFrames, th.MinUniqueFrames))
+	}
+	if th.MinAudioRMS > 0 && rep.AudioRMS < th.MinAudioRMS {
+		errs = append(errs, fmt.Errorf("audio RMS %.5f < required min %.5f", rep.AudioRMS, th.MinAudioRMS))
+	}
+	if (th.CheckAudioDropouts || th.MaxAudioDropouts > 0) && rep.AudioDropoutFrames > th.MaxAudioDropouts {
+		errs = append(errs, fmt.Errorf("audio dropout frames %d > allowed max %d", rep.AudioDropoutFrames, th.MaxAudioDropouts))
+	}
+
+	var diffs []GoldenDiff
+	goldenDir := strings.TrimSpace(th.GoldenDir)
+	if goldenDir != "" {
+		if len(rep.Screenshots) == 0 {
+			errs = append(errs, errors.New("golden-dir comparison requires at least one captured screenshot (-shot)"))
+		} else {
+			for _, shotPath := range rep.Screenshots {
+				goldenPath := filepath.Join(goldenDir, filepath.Base(shotPath))
+				diff, err := ComparePNGsRGB333(shotPath, goldenPath)
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				diffs = append(diffs, diff)
+				if diff.DiffPct > th.MaxDiffPct {
+					errs = append(errs, fmt.Errorf("golden mismatch for %s: %.3f%% RGB333 pixels differ (%d/%d, max channel delta=%d) > allowed %.3f%%",
+						filepath.Base(shotPath), diff.DiffPct, diff.DiffPixels, diff.TotalPixels, diff.MaxChannelDelta, th.MaxDiffPct))
+				}
+			}
+		}
+	}
+
+	if len(errs) > 0 {
+		return diffs, errors.Join(errs...)
+	}
+	return diffs, nil
+}
+
+func loadPNG(path string) (image.Image, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	img, err := png.Decode(f)
+	if err != nil {
+		return nil, err
+	}
+	return img, nil
+}
+
+func rgb8At(img image.Image, x, y int) (uint8, uint8, uint8) {
+	switch src := img.(type) {
+	case *image.RGBA:
+		off := src.PixOffset(x, y)
+		return src.Pix[off], src.Pix[off+1], src.Pix[off+2]
+	case *image.NRGBA:
+		off := src.PixOffset(x, y)
+		return src.Pix[off], src.Pix[off+1], src.Pix[off+2]
+	default:
+		r, g, b, _ := img.At(x, y).RGBA()
+		return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)
+	}
+}
+
+func absDiffU8(a, b uint8) int {
+	if a >= b {
+		return int(a - b)
+	}
+	return int(b - a)
 }
 
 func savePNG(path string, img *image.RGBA) error {

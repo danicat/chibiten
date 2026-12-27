@@ -172,17 +172,17 @@ func TestEncodeASICTraceAffineZoom(t *testing.T) {
 }
 
 func TestEncodeASICTracePerspectiveMonotonicity(t *testing.T) {
-	const lines = 96
+	const width, lines = 192, 96
 	var bufA [lines * 8]byte
 	var bufB [lines * 8]byte
 
 	const camX, camY int16 = 128, 32
 	const camZ uint16 = 256
 
-	if err := EncodeASICTracePerspective(bufA[:], 0, lines, camX, camY, camZ, 0); err != nil {
+	if err := EncodeASICTracePerspective(bufA[:], 0, width, lines, camX, camY, camZ, 0); err != nil {
 		t.Fatalf("EncodeASICTracePerspective failed: %v", err)
 	}
-	if err := EncodeASICTracePerspective(bufB[:], 0, lines, camX, camY, camZ, 20); err != nil {
+	if err := EncodeASICTracePerspective(bufB[:], 0, width, lines, camX, camY, camZ, 20); err != nil {
 		t.Fatalf("EncodeASICTracePerspective scrolled failed: %v", err)
 	}
 
@@ -261,14 +261,14 @@ func TestASICHelpersBoundsAndErrors(t *testing.T) {
 	if err := EncodeASICTraceAffine(small[:], 0, 2, 0, 0, 0x0100, 0x0100, 0); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("affine small dst got %v, want ErrInvalidArg", err)
 	}
-	if err := EncodeASICTracePerspective(small[:], 0, 2, 0, 0, 128, 0); !errors.Is(err, ErrInvalidArg) {
+	if err := EncodeASICTracePerspective(small[:], 0, 16, 2, 0, 0, 128, 0); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("perspective small dst got %v, want ErrInvalidArg", err)
 	}
 	// Overflow-safe offset check (offset near uint32 max).
 	if err := EncodeASICTraceAffine(small[:], 0xFFFFFFFF, 1, 0, 0, 0x0100, 0x0100, 0); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("affine huge offset got %v, want ErrInvalidArg", err)
 	}
-	if err := EncodeASICTracePerspective(small[:], 0xFFFFFFFF, 1, 0, 0, 128, 0); !errors.Is(err, ErrInvalidArg) {
+	if err := EncodeASICTracePerspective(small[:], 0xFFFFFFFF, 16, 1, 0, 0, 128, 0); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("perspective huge offset got %v, want ErrInvalidArg", err)
 	}
 	// Offset past len(dst) even with lines == 0.
@@ -279,12 +279,12 @@ func TestASICHelpersBoundsAndErrors(t *testing.T) {
 	if err := EncodeASICTraceAffine(small[:], 15, 0, 0, 0, 0x0100, 0x0100, 0); err != nil {
 		t.Fatalf("affine zero lines got %v, want nil", err)
 	}
-	if err := EncodeASICTracePerspective(small[:], 15, 0, 0, 0, 0, 0); err != nil {
+	if err := EncodeASICTracePerspective(small[:], 15, 16, 0, 0, 0, 0, 0); err != nil {
 		t.Fatalf("perspective zero lines got %v, want nil", err)
 	}
 	// camZ == 0 with lines > 0 fails fast.
 	var okBuf [16]byte
-	if err := EncodeASICTracePerspective(okBuf[:], 0, 2, 0, 0, 0, 0); !errors.Is(err, ErrInvalidArg) {
+	if err := EncodeASICTracePerspective(okBuf[:], 0, 16, 2, 0, 0, 0, 0); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("perspective camZ==0 got %v, want ErrInvalidArg", err)
 	}
 
@@ -326,7 +326,7 @@ func TestASICHelpersZeroAllocs(t *testing.T) {
 		t.Fatalf("EncodeASICTraceAffine allocated %v times, want 0", allocs)
 	}
 	if allocs := testing.AllocsPerRun(20, func() {
-		_ = EncodeASICTracePerspective(traceBuf[:], 0, 64, 128, 0, 256, 10)
+		_ = EncodeASICTracePerspective(traceBuf[:], 0, 128, 64, 128, 0, 256, 10)
 	}); allocs != 0 {
 		t.Fatalf("EncodeASICTracePerspective allocated %v times, want 0", allocs)
 	}
@@ -356,6 +356,26 @@ func TestEncodeASICTraceAffineRectCentering(t *testing.T) {
 		vCenter := int32(mid.StartY) + (int32(width/2)*int32(mid.DeltaY))>>8
 		if uCenter != int32(centerX)<<3 || vCenter != int32(centerY)<<3 {
 			t.Fatalf("angle=%d: center (40,32) mapped to (%d,%d), want (%d,%d)", angle, uCenter, vCenter, int32(centerX)<<3, int32(centerY)<<3)
+		}
+	}
+}
+
+func TestEncodeASICTracePerspectiveRectangularWidth(t *testing.T) {
+	// Regression P1-S8: perspective vanishing point must center at width/2, not height.
+	const width, height = 256, 96
+	const camX, camY int16 = 128, 32
+	const camZ uint16 = 256
+	var buf [height * 8]byte
+
+	if err := EncodeASICTracePerspective(buf[:], 0, width, height, camX, camY, camZ, 0); err != nil {
+		t.Fatalf("EncodeASICTracePerspective: %v", err)
+	}
+	const halfW = width / 2 // 128 != height (96)
+	for y := uint16(0); y < height; y++ {
+		e := decodeASICTraceEntry(buf[:], y)
+		uCenter := int32(e.StartX) + (int32(halfW)*int32(e.DeltaX))>>8
+		if uCenter != int32(camX)<<3 {
+			t.Fatalf("line %d: center x=%d mapped to u=%d, want %d (camX<<3)", y, halfW, uCenter, int32(camX)<<3)
 		}
 	}
 }

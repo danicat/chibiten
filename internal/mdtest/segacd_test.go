@@ -98,3 +98,73 @@ func main() {
 		t.Fatalf("CUE missing Track 01 declaration:\n%s", string(cueBytes))
 	}
 }
+
+func TestStageCleanRoomSegaCDBIOS(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bios")
+	if err := StageCleanRoomSegaCDBIOS(dir); err != nil {
+		t.Fatalf("StageCleanRoomSegaCDBIOS: %v", err)
+	}
+	for _, name := range []string{"bios_CD_U.bin", "bios_CD_E.bin", "bios_CD_J.bin"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("missing staged BIOS %q: %v", name, err)
+		}
+		if info.Size() != 128*1024 {
+			t.Fatalf("staged BIOS %q size = %d, want 131072", name, info.Size())
+		}
+	}
+}
+
+func TestBuildSegaCDProjectDualCPU(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Dir(filepath.Dir(wd))
+	avDir := filepath.Join(repoRoot, "examples", "aethervanguard")
+
+	res := BuildSegaCDProject(t, avDir)
+	if res.Mode != "dual-cpu" || res.WordRAM != "1m" {
+		t.Fatalf("unexpected build mode=%q wordRAM=%q, want dual-cpu / 1m", res.Mode, res.WordRAM)
+	}
+	if res.MainBinSize == 0 || res.SubBinSize == 0 {
+		t.Fatalf("expected non-zero MAIN.BIN (%d) and SUB.BIN (%d)", res.MainBinSize, res.SubBinSize)
+	}
+	if res.MainWRAMUsed == 0 || res.SubPRGRAMUsed == 0 {
+		t.Fatalf("expected populated RAM profiles: MainWRAMUsed=%d SubPRGRAMUsed=%d", res.MainWRAMUsed, res.SubPRGRAMUsed)
+	}
+	if _, err := res.ISO.ReadFile("MAIN.BIN"); err != nil {
+		t.Fatalf("ReadFile(MAIN.BIN): %v", err)
+	}
+	if _, err := res.ISO.ReadFile("SUB.BIN"); err != nil {
+		t.Fatalf("ReadFile(SUB.BIN): %v", err)
+	}
+}
+
+func TestBuildSegaCDDualConfig(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Dir(filepath.Dir(wd))
+	avDir := filepath.Join(repoRoot, "examples", "aethervanguard")
+
+	res := BuildSegaCDDual(t, SegaCDDualBuildConfig{
+		Dir:         avDir,
+		Title:       "AETHER VANGUARD",
+		Region:      "us",
+		WordRAM:     "1m",
+		MainPackage: "./view/cmd",
+		SubPackage:  "./sim/cmd",
+		DataDir:     filepath.Join(avDir, "data"),
+	})
+	if res.Mode != "dual-cpu" || res.WordRAM != "1m" {
+		t.Fatalf("BuildSegaCDDual mode=%q wordRAM=%q, want dual-cpu/1m", res.Mode, res.WordRAM)
+	}
+	if res.MainBinSize == 0 || res.SubBinSize == 0 {
+		t.Fatalf("expected non-zero MAIN.BIN (%d) and SUB.BIN (%d)", res.MainBinSize, res.SubBinSize)
+	}
+	if _, err := res.ISO.ReadFile("BOOT.PAK"); err != nil {
+		t.Fatalf("expected data file BOOT.PAK in ISO: %v", err)
+	}
+}

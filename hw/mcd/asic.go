@@ -61,10 +61,10 @@ func EncodeASICTraceAffine(dst []byte, offset uint32, lines uint16, centerX, cen
 	return halmcd.EncodeASICTraceAffine(dst, offset, lines, centerX, centerY, scaleX, scaleY, angle)
 }
 
-// EncodeASICTracePerspective writes lines 8-byte big-endian ASIC trace entries for a
-// Silpheed/Mode-7 perspective floor (near-to-far Z scaling per scanline).
-func EncodeASICTracePerspective(dst []byte, offset uint32, lines uint16, camX, camY int16, camZ, scrollY uint16) error {
-	return halmcd.EncodeASICTracePerspective(dst, offset, lines, camX, camY, camZ, scrollY)
+// EncodeASICTracePerspective writes height 8-byte big-endian ASIC trace entries for a
+// Silpheed/Mode-7 perspective floor (near-to-far Z scaling per scanline) centered on width/2.
+func EncodeASICTracePerspective(dst []byte, offset uint32, width, height uint16, camX, camY int16, camZ, scrollY uint16) error {
+	return halmcd.EncodeASICTracePerspective(dst, offset, width, height, camX, camY, camZ, scrollY)
 }
 
 // BuildASICColumnNametable populates a row-major VDP nametable slice of cols*rows entries

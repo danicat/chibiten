@@ -227,9 +227,13 @@ func TestCDDAMixingFadeAndSingleLaserPolicy(t *testing.T) {
 		t.Fatalf("expected gradual fade to reach 0.0, got %f", got)
 	}
 
-	// Restart track and verify honest-by-default single-laser policy stops CD-DA on disc access.
+	// Restart track and verify hardware fader persistence (volume stays 0.0 across PlayTrack)
+	// and honest-by-default single-laser policy stops CD-DA on disc access.
 	if err := audio.PlayTrack(2, true); err != nil {
 		t.Fatalf("PlayTrack restart: %v", err)
+	}
+	if got := mixer.CDDA().Volume(); got != 0 {
+		t.Fatalf("expected hardware fader volume to persist at 0.0 across PlayTrack, got %f", got)
 	}
 	audio.NotifyDiscAccess()
 	if audio.GetTrackState() != audio.TrackStopped || mixer.CDDA().IsPlaying() {
@@ -241,7 +245,10 @@ func TestCDDAMixingFadeAndSingleLaserPolicy(t *testing.T) {
 		t.Fatalf("expected silent CD-DA after NotifyDiscAccess, got L=%d R=%d", stopL, stopR)
 	}
 
-	// Opt-in unrestricted Steam/desktop bypass keeps CD-DA playing across disc access.
+	// Restore fader to full volume and verify opt-in unrestricted Steam/desktop bypass keeps CD-DA playing.
+	if err := audio.FadeTrack(0x0400, 0); err != nil {
+		t.Fatalf("FadeTrack restore full: %v", err)
+	}
 	ebitenhost.SetUnrestrictedDesktop(true)
 	if err := audio.PlayTrack(2, true); err != nil {
 		t.Fatalf("PlayTrack unrestricted: %v", err)

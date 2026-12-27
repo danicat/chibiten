@@ -242,22 +242,68 @@ func TestSRAMDesktopSegaCDClampAndUnrestricted(t *testing.T) {
 	}
 	target.SetUnrestricted(false)
 
-	if got := Size(); got != 8192 {
-		t.Fatalf("Sega CD desktop Size() = %d, want 8192", got)
+	if got := Size(); got != 8000 {
+		t.Fatalf("Sega CD desktop Size() = %d, want 8000", got)
 	}
 	var scratch [4]byte
-	if err := Write(8192, scratch[:1]); err == nil {
-		t.Fatal("expected Write at offset 8192 to fail on Sega CD desktop")
+	if err := Write(8000, scratch[:1]); err == nil {
+		t.Fatal("expected Write at offset 8000 to fail on Sega CD desktop")
 	}
-	if err := Read(8191, scratch[:2]); err == nil {
-		t.Fatal("expected Read crossing 8192 to fail on Sega CD desktop")
+	if err := Read(7999, scratch[:2]); err == nil {
+		t.Fatal("expected Read crossing 8000 to fail on Sega CD desktop")
 	}
-	if err := Write(8188, scratch[:]); err != nil {
-		t.Fatalf("Write within 8192 failed: %v", err)
+	if err := Write(7996, scratch[:]); err != nil {
+		t.Fatalf("Write within 8000 failed: %v", err)
+	}
+	if err := Clear(); err != nil {
+		t.Fatalf("Clear() on Sega CD desktop failed: %v", err)
 	}
 
 	target.SetUnrestricted(true)
 	if got := Size(); got != engine.SRAMSize() {
 		t.Fatalf("Unrestricted Sega CD desktop Size() = %d, want %d", got, engine.SRAMSize())
+	}
+}
+
+func TestSRAMSlotStoreFirstBootAndOffsetZeroPreserve(t *testing.T) {
+	// Regression P0-S2: fresh Sega CD SRAM returns (0, false, nil) on first boot,
+	// and writing a SlotStore header at offset 0 preserves slots stored >= offset 64.
+	t.Cleanup(func() {
+		_ = target.SetDesktopTarget("md")
+		target.SetUnrestricted(false)
+		engine.ResetDefaultDesktopSRAM()
+	})
+	engine.ResetDefaultDesktopSRAM()
+	if err := target.SetDesktopTarget("scd"); err != nil {
+		t.Fatalf("SetDesktopTarget(scd): %v", err)
+	}
+	target.SetUnrestricted(false)
+
+	store := SlotStore{
+		BaseOffset:  0,
+		SlotStride:  80,
+		PayloadSize: 64,
+		SlotCount:   4,
+		Version:     1,
+		Magic:       [4]byte{'C', 'H', 'B', '1'},
+	}
+	var out [64]byte
+	if _, ok, err := store.Load(0, out[:]); err != nil || ok {
+		t.Fatalf("first-boot Load = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+	var payload0, payload1 [64]byte
+	for i := range payload0 {
+		payload0[i] = byte(0x10 + i)
+		payload1[i] = byte(0xA0 + i)
+	}
+	// Save slot 1 (offset 80 >= 64), then save slot 0 (offset 0) and confirm slot 1 stays intact.
+	if err := store.Save(1, payload1[:]); err != nil {
+		t.Fatalf("Save slot 1: %v", err)
+	}
+	if err := store.Save(0, payload0[:]); err != nil {
+		t.Fatalf("Save slot 0: %v", err)
+	}
+	if _, ok, err := store.Load(1, out[:]); err != nil || !ok || out[0] != 0xA0 || out[63] != byte(0xA0+63) {
+		t.Fatalf("Load slot 1 after offset-0 save = (ok=%v, err=%v, b0=0x%02X, b63=0x%02X)", ok, err, out[0], out[63])
 	}
 }

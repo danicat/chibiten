@@ -90,3 +90,37 @@ func TestMCDPureGoHelpers(t *testing.T) {
 		t.Fatalf("EncodeASIC2MCmd7(0x28000, false) = 0x%04X, want 0x8280", got)
 	}
 }
+
+func TestDualTransport32BitPackingNoWrap(t *testing.T) {
+	// Regression P0-S5: FrameSize, TileStageUsed, and MirroredCSBLen >= 64 KB must never wrap uint16.
+	for _, fs := range []uint32{0, 64, 65535, 65536, 131072, 262144} {
+		lo, hi := PackDualFrameSize(fs)
+		if got := UnpackDualFrameSize(lo, hi); got != fs {
+			t.Fatalf("FrameSize roundtrip(%d) = %d", fs, got)
+		}
+	}
+	cases := [][2]uint32{
+		{0, 0},
+		{65535, 32768},
+		{65536, 65536},
+		{131072, 98304},
+		{262144, 131072},
+	}
+	for _, tc := range cases {
+		hi := PackDualStatusHi(tc[0], tc[1])
+		gotTile, gotCSB := UnpackDualStatusHi(hi, uint16(tc[0]), uint16(tc[1]))
+		if gotTile != tc[0] || gotCSB != tc[1] {
+			t.Fatalf("DualStatusHi roundtrip(%d, %d) = (%d, %d)", tc[0], tc[1], gotTile, gotCSB)
+		}
+	}
+}
+
+func TestPackFilename12NormalizationParity(t *testing.T) {
+	// Regression P1-S9: leading '/' and trailing ';1' must normalize identically on hardware and desktop.
+	want := PackFilename12("LEVEL1.DAT")
+	for _, in := range []string{"level1.dat", "/LEVEL1.DAT", "LEVEL1.DAT;1", "/level1.dat;1"} {
+		if got := PackFilename12(in); got != want {
+			t.Fatalf("PackFilename12(%q) = %x, want %x", in, got, want)
+		}
+	}
+}

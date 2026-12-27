@@ -27,8 +27,9 @@ type hblankState struct {
 }
 
 var (
-	hblank     hblankState
-	hblankUsed bool
+	hblank           hblankState
+	hblankUsed       bool
+	hblankSplitsUsed bool
 )
 
 // ResetHBlankState clears all staged HBlank splits, callbacks, and platform ISR hooks.
@@ -39,6 +40,7 @@ func ResetHBlankState() {
 	hblank = hblankState{}
 	resetHBlankPlatform()
 	hblankUsed = false
+	hblankSplitsUsed = false
 }
 
 // HasHBlankDirty reports whether HBlank effects have pending changes to flush.
@@ -52,6 +54,11 @@ func HasHBlankDirty() bool {
 // HBlankUsed reports whether any HBlank effect has been configured in this run.
 func HBlankUsed() bool {
 	return hblankUsed
+}
+
+// HBlankSplitsUsed reports whether any scanline HBlank split has been configured in this run.
+func HBlankSplitsUsed() bool {
+	return hblankSplitsUsed
 }
 
 // ActiveHBlankRestoreMask returns a bitmask of CRAM palettes, backdrop, and scroll modified by HBlank.
@@ -87,6 +94,7 @@ func ClearHBlankEffects() {
 // SetHBlankPaletteSplit schedules a 16-color CRAM palette replacement starting at visible scanline line (0..223).
 func SetHBlankPaletteSplit(line uint8, pal uint8, colors [16]uint16) {
 	hblankUsed = true
+	hblankSplitsUsed = true
 	if int(line) >= md.ScreenHeight {
 		panic("chibiten: HBlank split line out of range")
 	}
@@ -117,6 +125,7 @@ func SetHBlankPaletteSplit(line uint8, pal uint8, colors [16]uint16) {
 // SetHBlankBackdropSplit schedules a backdrop palette/index change starting at visible scanline line (0..223).
 func SetHBlankBackdropSplit(line uint8, pal, idx uint8) {
 	hblankUsed = true
+	hblankSplitsUsed = true
 	if int(line) >= md.ScreenHeight {
 		panic("chibiten: HBlank split line out of range")
 	}
@@ -139,6 +148,7 @@ func SetHBlankBackdropSplit(line uint8, pal, idx uint8) {
 // SetHBlankScrollSplit schedules an active HScroll override starting at visible scanline line (0..223).
 func SetHBlankScrollSplit(line uint8, hA, hB int16) {
 	hblankUsed = true
+	hblankSplitsUsed = true
 	if int(line) >= md.ScreenHeight {
 		panic("chibiten: HBlank split line out of range")
 	}

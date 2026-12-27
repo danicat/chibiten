@@ -161,13 +161,19 @@ typedef struct {
 	unsigned width;
 	unsigned height;
 
-	int last_frame_non_black;
-	int last_frame_unique_colors;
-	int non_black_frames;
-	int unique_colors_peak;
+	int      last_frame_non_black;
+	int      last_frame_unique_colors;
+	uint32_t last_frame_hash;
+	int      non_black_frames;
+	int      unique_colors_peak;
 
 	double   audio_sum_sq;
 	uint64_t audio_samples;
+	int32_t  audio_peak;
+
+	double   frame_audio_sum_sq;
+	uint64_t frame_audio_samples;
+	int32_t  frame_audio_peak;
 
 	uint16_t joypad_mask;
 
@@ -316,6 +322,7 @@ static void chibiten_video_cb(const void *data, unsigned width, unsigned height,
 	memset(g_state.color_table, 0xFF, sizeof(g_state.color_table));
 	int non_black = 0;
 	int unique_colors = 0;
+	uint32_t frame_hash = 2166136261u;
 
 	const uint8_t *src_bytes = (const uint8_t *)data;
 	uint8_t *dst = g_state.rgba_buf;
@@ -333,6 +340,9 @@ static void chibiten_video_cb(const void *data, unsigned width, unsigned height,
 				*dst++ = g;
 				*dst++ = b;
 				*dst++ = 0xFF;
+				frame_hash ^= r; frame_hash *= 16777619u;
+				frame_hash ^= g; frame_hash *= 16777619u;
+				frame_hash ^= b; frame_hash *= 16777619u;
 				uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 				if (rgb != 0) {
 					non_black++;
@@ -353,6 +363,9 @@ static void chibiten_video_cb(const void *data, unsigned width, unsigned height,
 				*dst++ = g;
 				*dst++ = b;
 				*dst++ = 0xFF;
+				frame_hash ^= r; frame_hash *= 16777619u;
+				frame_hash ^= g; frame_hash *= 16777619u;
+				frame_hash ^= b; frame_hash *= 16777619u;
 				uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 				if (rgb != 0) {
 					non_black++;
@@ -374,6 +387,9 @@ static void chibiten_video_cb(const void *data, unsigned width, unsigned height,
 				*dst++ = g;
 				*dst++ = b;
 				*dst++ = 0xFF;
+				frame_hash ^= r; frame_hash *= 16777619u;
+				frame_hash ^= g; frame_hash *= 16777619u;
+				frame_hash ^= b; frame_hash *= 16777619u;
 				uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 				if (rgb != 0) {
 					non_black++;
@@ -385,6 +401,7 @@ static void chibiten_video_cb(const void *data, unsigned width, unsigned height,
 
 	g_state.last_frame_non_black = non_black;
 	g_state.last_frame_unique_colors = unique_colors;
+	g_state.last_frame_hash = frame_hash;
 	if (non_black > 0) {
 		g_state.non_black_frames++;
 	}
@@ -393,11 +410,26 @@ static void chibiten_video_cb(const void *data, unsigned width, unsigned height,
 	}
 }
 
+static inline void chibiten_record_audio_sample(int16_t sample) {
+	int32_t s = (int32_t)sample;
+	int32_t a = s < 0 ? -s : s;
+	if (a > g_state.audio_peak) {
+		g_state.audio_peak = a;
+	}
+	if (a > g_state.frame_audio_peak) {
+		g_state.frame_audio_peak = a;
+	}
+	double d = (double)s;
+	double sq = d * d;
+	g_state.audio_sum_sq += sq;
+	g_state.frame_audio_sum_sq += sq;
+}
+
 static void chibiten_audio_sample_cb(int16_t left, int16_t right) {
-	double l = (double)left;
-	double r = (double)right;
-	g_state.audio_sum_sq += l * l + r * r;
+	chibiten_record_audio_sample(left);
+	chibiten_record_audio_sample(right);
 	g_state.audio_samples += 2;
+	g_state.frame_audio_samples += 2;
 }
 
 static size_t chibiten_audio_batch_cb(const int16_t *data, size_t frames) {
@@ -406,10 +438,10 @@ static size_t chibiten_audio_batch_cb(const int16_t *data, size_t frames) {
 	}
 	size_t count = frames * 2;
 	for (size_t i = 0; i < count; i++) {
-		double s = (double)data[i];
-		g_state.audio_sum_sq += s * s;
+		chibiten_record_audio_sample(data[i]);
 	}
 	g_state.audio_samples += count;
+	g_state.frame_audio_samples += count;
 	return frames;
 }
 
@@ -557,6 +589,9 @@ static bool chibiten_core_load_game(chibiten_core *c, const char *path, const vo
 
 static void chibiten_core_run_frame(chibiten_core *c, uint16_t joypad_mask) {
 	g_state.joypad_mask = joypad_mask;
+	g_state.frame_audio_sum_sq = 0;
+	g_state.frame_audio_samples = 0;
+	g_state.frame_audio_peak = 0;
 	c->run();
 }
 
@@ -634,7 +669,7 @@ func buttonToRetroMask(b Button) C.uint16_t {
 // binary (requires cgo on darwin or linux).
 func Supported() bool { return true }
 
-func runCore(cfg Config, shotSet map[int]struct{}) (*Report, error) {
+func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -718,11 +753,43 @@ func runCore(cfg Config, shotSet map[int]struct{}) (*Report, error) {
 
 	st := C.chibiten_state_ptr()
 	var screenshots []string
+	var captured map[int]*image.RGBA
+	if len(captureSet) > 0 {
+		captured = make(map[int]*image.RGBA, len(captureSet))
+	}
+	frameHashes := make(map[int]uint32, cfg.Frames)
+	uniqueHashes := make(map[uint32]struct{}, 32)
+	audioStarted := false
+	audioActiveStreak := 0
+	audioActiveFrames := 0
+	audioDropoutFrames := 0
+
 	for frame := 1; frame <= cfg.Frames; frame++ {
 		mask := buttonToRetroMask(buttonsAtFrame(cfg.Inputs, frame))
 		C.chibiten_core_run_frame(&core, mask)
 
-		if _, wantShot := shotSet[frame]; wantShot {
+		if st.width > 0 && st.height > 0 {
+			h := uint32(st.last_frame_hash)
+			frameHashes[frame] = h
+			uniqueHashes[h] = struct{}{}
+		}
+
+		if st.frame_audio_samples > 0 && int(st.frame_audio_peak) >= AudioActivePeakThreshold {
+			audioActiveFrames++
+			audioActiveStreak++
+			if audioActiveStreak >= AudioStartConsecutiveFrames {
+				audioStarted = true
+			}
+		} else {
+			audioActiveStreak = 0
+			if audioStarted {
+				audioDropoutFrames++
+			}
+		}
+
+		_, wantShot := shotSet[frame]
+		_, wantCapture := captureSet[frame]
+		if wantShot || wantCapture {
 			w := int(st.width)
 			h := int(st.height)
 			if w <= 0 || h <= 0 || st.rgba_buf == nil {
@@ -731,11 +798,16 @@ func runCore(cfg Config, shotSet map[int]struct{}) (*Report, error) {
 			img := image.NewRGBA(image.Rect(0, 0, w, h))
 			src := unsafe.Slice((*byte)(unsafe.Pointer(st.rgba_buf)), w*h*4)
 			copy(img.Pix, src)
-			shotPath := filepath.Join(cfg.OutDir, fmt.Sprintf("frame_%04d.png", frame))
-			if err := savePNG(shotPath, img); err != nil {
-				return nil, fmt.Errorf("libretro: %w", err)
+			if wantShot {
+				shotPath := filepath.Join(cfg.OutDir, fmt.Sprintf("frame_%04d.png", frame))
+				if err := savePNG(shotPath, img); err != nil {
+					return nil, fmt.Errorf("libretro: %w", err)
+				}
+				screenshots = append(screenshots, shotPath)
 			}
-			screenshots = append(screenshots, shotPath)
+			if wantCapture {
+				captured[frame] = img
+			}
 		}
 	}
 
@@ -744,20 +816,27 @@ func runCore(cfg Config, shotSet map[int]struct{}) (*Report, error) {
 	if st.audio_samples > 0 {
 		audioRMS = math.Sqrt(float64(st.audio_sum_sq)/float64(st.audio_samples)) / 32768.0
 	}
+	audioPeak := float64(st.audio_peak) / 32768.0
 
 	return &Report{
-		CorePath:         cfg.CorePath,
-		ContentPath:      cfg.ContentPath,
-		FramesRun:        cfg.Frames,
-		Width:            int(st.width),
-		Height:           int(st.height),
-		FPS:              float64(st.av_info.timing.fps),
-		SampleRate:       float64(st.av_info.timing.sample_rate),
-		NonBlackFrames:   int(st.non_black_frames),
-		UniqueColorsPeak: int(st.unique_colors_peak),
-		AudioRMS:         audioRMS,
-		Elapsed:          elapsed,
-		ElapsedMS:        elapsed.Milliseconds(),
-		Screenshots:      screenshots,
+		CorePath:           cfg.CorePath,
+		ContentPath:        cfg.ContentPath,
+		FramesRun:          cfg.Frames,
+		Width:              int(st.width),
+		Height:             int(st.height),
+		FPS:                float64(st.av_info.timing.fps),
+		SampleRate:         float64(st.av_info.timing.sample_rate),
+		NonBlackFrames:     int(st.non_black_frames),
+		UniqueColorsPeak:   int(st.unique_colors_peak),
+		UniqueFrames:       len(uniqueHashes),
+		FrameHashes:        frameHashes,
+		AudioRMS:           audioRMS,
+		AudioPeak:          audioPeak,
+		AudioActiveFrames:  audioActiveFrames,
+		AudioDropoutFrames: audioDropoutFrames,
+		Elapsed:            elapsed,
+		ElapsedMS:          elapsed.Milliseconds(),
+		Screenshots:        screenshots,
+		CapturedFrames:     captured,
 	}, nil
 }

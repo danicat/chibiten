@@ -157,13 +157,17 @@ func MainWordRAMBank() uint8 {
 	return reg.Read8(RegMemModeByte) & uint8(MemModeRET)
 }
 
-// DualMainReadStatus reads Sub-CPU's latest Dual-CPU completion packet from COMSTAT0..6.
+// DualMainReadStatus reads Sub-CPU's latest Dual-CPU completion packet from COMSTAT0..7.
 func DualMainReadStatus() DualStatus {
+	tileLo := reg.Read16(RegCOMSTATBase + 4)
+	csbLo := reg.Read16(RegCOMSTATBase + 6)
+	hi := reg.Read16(RegCOMSTATBase + 14)
+	tileUsed, csbLen := UnpackDualStatusHi(hi, tileLo, csbLo)
 	return DualStatus{
 		Status:         reg.Read16(RegCOMSTATBase + 0),
 		Flags:          reg.Read16(RegCOMSTATBase + 2),
-		TileStageUsed:  reg.Read16(RegCOMSTATBase + 4),
-		MirroredCSBLen: reg.Read16(RegCOMSTATBase + 6),
+		TileStageUsed:  tileUsed,
+		MirroredCSBLen: csbLen,
 		AudioCueCmd:    reg.Read16(RegCOMSTATBase + 8),
 		AudioCueArg:    reg.Read16(RegCOMSTATBase + 10),
 		FrameSeqAck:    reg.Read16(RegCOMSTATBase + 12),
@@ -186,9 +190,13 @@ func DualBootSub(initialMode WordRAMMode) (DualStatus, error) {
 	if resp.Status != IPCStatusOK {
 		return DualStatus{}, ErrIPCCommandFailed
 	}
-	// In Mode2M, hand 2M Word RAM to Sub-CPU during SubApp.Init so Init can zero FrameState,
-	// write mirrored .CSB banks, or preload ASIC stamps before returning RET=1 + DualFlagReady.
+	// In Mode2M, wait until Boot SP has confirmed MODE=0 (2M) before handing 2M Word RAM
+	// to Sub-CPU so SubApp.Init can zero FrameState, write mirrored .CSB banks, or preload
+	// ASIC stamps without racing $FF8003 RMW against DMNA=1.
 	if initialMode == WordRAM2M {
+		if err := DualMainWaitWordRAMMode(WordRAM2M); err != nil {
+			return DualStatus{}, err
+		}
 		_ = HandWordRAMToSubAsync()
 	}
 	// Wait for SUB.BIN to finish SubApp.Init and signal DualFlagReady (0xFF).
@@ -212,14 +220,16 @@ func DualMainSubFlag() uint8 {
 	return reg.Read8(RegCommSubFlag)
 }
 
-// DualMainSendCommand writes cmd into COMCMD0..4, publishes seq via MainFlag ($A1200E),
+// DualMainSendCommand writes cmd into COMCMD0..5, publishes seq via MainFlag ($A1200E),
 // and asserts IFL2 (Sub-CPU Level 2 interrupt) to wake Sub-CPU immediately.
 func DualMainSendCommand(seq uint8, cmd DualCommand) {
+	fsLo, fsHi := PackDualFrameSize(cmd.FrameSize)
 	reg.Write16(RegCOMCMDBase+0, PackDualCmdWord(cmd.Cmd, cmd.Flags))
 	reg.Write16(RegCOMCMDBase+2, cmd.Pad0)
 	reg.Write16(RegCOMCMDBase+4, cmd.Pad1)
 	reg.Write16(RegCOMCMDBase+6, cmd.FrameSeq)
-	reg.Write16(RegCOMCMDBase+8, cmd.FrameSize)
+	reg.Write16(RegCOMCMDBase+8, fsLo)
+	reg.Write16(RegCOMCMDBase+10, fsHi)
 	reg.Write8(RegCommMainFlag, seq)
 	TriggerSubINT2()
 }
@@ -670,10 +680,10 @@ func CopyPRGToWordRAM(prgSrc uint32, wordRAMOff uint32, byteLen uint32) error {
 	return nil
 }
 
-// ReadBURAM reads length bytes from Sega CD internal Backup RAM (8 KB) at offset via Sub-CPU _BURAM.
+// ReadBURAM reads length bytes from Sega CD internal Backup RAM (8000 B usable) at offset via Sub-CPU _BURAM.
 // Uses Word RAM at wordRAMOffset as the transfer staging buffer.
 func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {
-	if length == 0 || uint32(offset)+uint32(length) > BackupRAMSize {
+	if length == 0 || uint32(offset)+uint32(length) > BackupRAMUsableSize {
 		return ErrInvalidArg
 	}
 	if wordRAMOffset > WordRAM2MSize || uint32(length) > WordRAM2MSize-wordRAMOffset || len(dst) < int(length) {
@@ -700,33 +710,64 @@ func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {
 	return nil
 }
 
-// WriteBURAM writes src bytes into Sega CD internal Backup RAM (8 KB) at offset via Sub-CPU _BURAM.
+// WriteBURAM writes src bytes into Sega CD internal Backup RAM (8000 B usable) at offset via Sub-CPU _BURAM.
 // Stages src into Word RAM at wordRAMOffset before handing off to Sub-CPU.
+// Writes larger than 2048 bytes (other than a full 8000-byte overwrite at offset 0) are chunked
+// into 2048-byte IPC RMW transfers so existing Backup RAM blocks are preserved safely.
 func WriteBURAM(offset uint16, wordRAMOffset uint32, src []byte) error {
 	n := uint32(len(src))
-	if n == 0 || uint32(offset)+n > BackupRAMSize {
+	if n == 0 || uint32(offset)+n > BackupRAMUsableSize {
 		return ErrInvalidArg
 	}
 	if wordRAMOffset > WordRAM2MSize || n > WordRAM2MSize-wordRAMOffset {
 		return ErrInvalidArg
 	}
 	base := WordRAM2MAddrMain(wordRAMOffset)
-	for i := uint32(0); i < n; i++ {
-		reg.Write8(base+i, src[i])
-	}
-	var cmd IPCCommand
-	cmd.Cmd = CmdBURAMWrite
-	cmd.Args[0] = offset
-	cmd.Args[1] = uint16(n)
-	cmd.Args[2] = uint16(wordRAMOffset >> 16)
-	cmd.Args[3] = uint16(wordRAMOffset)
+	if offset == 0 && n == BackupRAMUsableSize {
+		for i := uint32(0); i < n; i++ {
+			reg.Write8(base+i, src[i])
+		}
+		var cmd IPCCommand
+		cmd.Cmd = CmdBURAMWrite
+		cmd.Args[0] = 0
+		cmd.Args[1] = uint16(n)
+		cmd.Args[2] = uint16(wordRAMOffset >> 16)
+		cmd.Args[3] = uint16(wordRAMOffset)
 
-	resp, err := SendIPCWithWordRAM(cmd)
-	if err != nil {
-		return err
+		resp, err := SendIPCWithWordRAM(cmd)
+		if err != nil {
+			return err
+		}
+		if resp.Status != IPCStatusOK {
+			return ErrIPCCommandFailed
+		}
+		return nil
 	}
-	if resp.Status != IPCStatusOK {
-		return ErrIPCCommandFailed
+	const maxRMWChunk uint32 = 2048
+	pos := uint32(0)
+	for pos < n {
+		chunk := n - pos
+		if chunk > maxRMWChunk {
+			chunk = maxRMWChunk
+		}
+		for i := uint32(0); i < chunk; i++ {
+			reg.Write8(base+i, src[pos+i])
+		}
+		var cmd IPCCommand
+		cmd.Cmd = CmdBURAMWrite
+		cmd.Args[0] = offset + uint16(pos)
+		cmd.Args[1] = uint16(chunk)
+		cmd.Args[2] = uint16(wordRAMOffset >> 16)
+		cmd.Args[3] = uint16(wordRAMOffset)
+
+		resp, err := SendIPCWithWordRAM(cmd)
+		if err != nil {
+			return err
+		}
+		if resp.Status != IPCStatusOK {
+			return ErrIPCCommandFailed
+		}
+		pos += chunk
 	}
 	return nil
 }

@@ -174,7 +174,7 @@ func (t Transfer) Validate() error {
 			return ErrBankBoundary
 		}
 	}
-	if t.Target == TargetM32XSDRAM && (t.SrcAddr&3 != 0 && t.DstAddr&3 != 0) {
+	if t.Target == TargetM32XSDRAM && (t.SrcAddr&3 != 0 || t.DstAddr&3 != 0) {
 		return ErrUnaligned
 	}
 	return nil

@@ -911,12 +911,89 @@ func (cg *codegen) compileFunc(fn *ir.Func) error {
 		}
 	}
 
-	// Omit frame pointer unless local frame exceeds 16 KB, freeing A6 as 5th callee-saved address register.
-	fc.omitFrame = frameUsed <= 16384
+	// Compute maximum dynamic SP adjustment and incoming stack-parameter offset
+	// so SP-relative displacements under omitFrame can never overflow signed int16.
+	var maxSpDelta int32 = 24
+	for _, b := range fn.Blocks {
+		for _, v := range b.Instrs {
+			switch v.Op {
+			case ir.OpCall:
+				var abi callABI
+				if callee := fc.cg.funcs[v.AuxSymbol]; callee != nil {
+					ptypes := make([]*ir.Type, len(callee.Params))
+					for i, p := range callee.Params {
+						ptypes[i] = p.Type
+					}
+					abi = computeCallABI(ptypes, len(callee.Results))
+				} else {
+					ptypes := make([]*ir.Type, len(v.Args))
+					for i, a := range v.Args {
+						ptypes[i] = a.Type
+					}
+					abi = computeCallABI(ptypes, 1)
+				}
+				if d := int32(abi.stackBytes) + 12; d > maxSpDelta {
+					maxSpDelta = d
+				}
+			case ir.OpCallIndirect:
+				if len(v.Args) > 0 && v.Args[0].Type != nil {
+					abi := computeCallABI(v.Args[0].Type.Params, len(v.Args[0].Type.Results))
+					if d := int32(abi.stackBytes) + 12; d > maxSpDelta {
+						maxSpDelta = d
+					}
+				}
+			}
+		}
+		if b.Term.Kind == ir.TermJump {
+			if d := int32(len(b.Term.Args)) * 4; d > maxSpDelta {
+				maxSpDelta = d
+			}
+		}
+	}
+	var maxParamOff int32
+	for _, off := range fc.paramOffs {
+		if int32(off) > maxParamOff {
+			maxParamOff = int32(off)
+		}
+	}
+	if fc.abi.stackBytes > 0 {
+		if end := int32(8) + int32(fc.abi.stackBytes); end > maxParamOff {
+			maxParamOff = end
+		}
+	}
+
+	// Omit frame pointer unless local frame exceeds 16 KB or SP-relative offsets could overflow int16,
+	// freeing A6 as 5th callee-saved address register.
+	fc.omitFrame = frameUsed <= 16384 && int32(frameUsed)+maxSpDelta+maxParamOff <= 32767
+
+	// Snapshot pre-regalloc state so if spill slots push omitFrame past int16 range we can cleanly
+	// disable omitFrame and re-run regalloc with A6 reserved as FP.
+	preFrameUsed := frameUsed
+	preUsedCallee := fc.usedCallee
+	var preLocs map[int]valLoc
+	var preRegParamHome []int16
+	if fc.omitFrame {
+		preLocs = make(map[int]valLoc, len(fc.locs))
+		for k, v := range fc.locs {
+			preLocs[k] = v
+		}
+		preRegParamHome = append([]int16(nil), fc.regParamHome...)
+	}
 
 	// Global cross-block + intra-block register allocation across D2..D7 and A2..A6 (or A2..A5).
 	if err := fc.allocFuncRegs(allocSlot); err != nil {
 		return err
+	}
+	savedRegBytes := int32(4 * bits.OnesCount16(uint16(fc.usedCallee)))
+	if fc.omitFrame && int32(frameUsed)+maxSpDelta+maxParamOff+savedRegBytes > 32767 {
+		fc.omitFrame = false
+		frameUsed = preFrameUsed
+		fc.locs = preLocs
+		fc.regParamHome = preRegParamHome
+		fc.usedCallee = preUsedCallee
+		if err := fc.allocFuncRegs(allocSlot); err != nil {
+			return err
+		}
 	}
 	fc.identifyDBRALoops()
 	fc.identifyPostIncWalks()

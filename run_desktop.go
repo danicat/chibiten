@@ -641,12 +641,23 @@ func flushDMABytesOverflow(s *Screen) {
 	dmaBytesQueueLen = 0
 }
 
+func pendingOverflowDMABytesPlatform() uint32 {
+	var total uint32
+	for _, e := range desktopOverflowDMAs {
+		total += uint32(e.tileCount) * uint32(md.TileBytes)
+	}
+	return total
+}
+
+func estimateVBlankOverheadPlatform(s *Screen) uint32 {
+	return estimateDesktopVBlankOverhead(s)
+}
+
 func flushDMAImmediate(s *Screen) {
 	vdp := desktopVDP
 	if vdp != nil {
-		if s.vramLayoutDirty {
-			vdp.SetVRAMLayout(s.activePlaneA(), s.activePlaneB(), s.activePlaneW(), s.activeSAT(), s.activeHScroll())
-			s.vramLayoutDirty = false
+		if s.vramLayoutDirty || s.planeSizeDirty || s.displayModeDirty {
+			flushDesktopLayout(vdp, s)
 		}
 		for _, e := range desktopOverflowDMAs {
 			flushOneDMADesktop(vdp, e.dstTile, e.srcStr, e.srcBytes, e.byteOff, e.tileCount, e.isBytes)
@@ -1021,7 +1032,7 @@ func flushScreen(s *Screen) {
 			bytes := uint32(e.tileCount) * uint32(md.TileBytes)
 			if budgetActive && dmaFlushed+bytes > remBudget {
 				vblankSpilled = true
-				if !(overflowConsumed == 0 && bytes > capBytes) {
+				if !(overflowConsumed == 0 && bytes > remBudget) {
 					break
 				}
 			}
@@ -1047,7 +1058,7 @@ func flushScreen(s *Screen) {
 				bytes := uint32(e.tileCount) * uint32(md.TileBytes)
 				if budgetActive && dmaFlushed+bytes > remBudget {
 					vblankSpilled = true
-					if !(overflowConsumed == 0 && dmaConsumed == 0 && bytes > capBytes) {
+					if !(overflowConsumed == 0 && dmaConsumed == 0 && bytes > remBudget) {
 						break
 					}
 				}
@@ -1083,7 +1094,7 @@ func flushScreen(s *Screen) {
 					bytes := uint32(e.tileCount) * uint32(md.TileBytes)
 					if budgetActive && dmaFlushed+bytesFlushed+bytes > remBudget {
 						vblankSpilled = true
-						if !(overflowConsumed == 0 && dmaConsumed == 0 && bytesConsumed == 0 && bytes > capBytes) {
+						if !(overflowConsumed == 0 && dmaConsumed == 0 && bytesConsumed == 0 && bytes > remBudget) {
 							break
 						}
 					}
@@ -1171,8 +1182,9 @@ func flushScreen(s *Screen) {
 			if count == 0 {
 				vdp.WriteSATEntry(0, 0, 0, 0, 0)
 			} else {
+				tbl := s.satUploadTable()
 				for i := uint8(0); i < count; i++ {
-					e := s.sat[i]
+					e := tbl[i]
 					vdp.WriteSATEntry(i, e.Y, e.SizeLink, e.Attr, e.X)
 				}
 			}

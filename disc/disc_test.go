@@ -219,3 +219,42 @@ func TestDiscArenaWordRAMAndAlignmentValidation(t *testing.T) {
 		}(tc[0], tc[1])
 	}
 }
+
+func TestIsValidISO83NameStrictVersionAndCharset(t *testing.T) {
+	// Regression P1-S9: only canonical ";1" version suffix and ISO-9660 Level 1 d-chars (A-Z, 0-9, '_') are valid.
+	valid := []string{
+		"LEVEL1.DAT",
+		"level1.dat",
+		"/LEVEL1.DAT",
+		"LEVEL1.DAT;1",
+		"/level1.dat;1",
+		"STAGE_01.BIN",
+		"README",
+		"A.B;1",
+	}
+	for _, name := range valid {
+		if !disc.IsValidISO83Name(name) {
+			t.Errorf("IsValidISO83Name(%q) = false, want true", name)
+		}
+	}
+	invalid := []string{
+		"",
+		"/",
+		"//LEVEL1.DAT",
+		"LEVEL1.DAT;",
+		"LEVEL1.DAT;2",
+		"LEVEL1.DAT;999",
+		"LEVEL1.DAT;abc",
+		"LEVEL1.DAT;1;1",
+		"STAGE-01.DAT",
+		"STAGE 01.DAT",
+		"SUB/FILE.DAT",
+		"TOOLONGNAME.DAT",
+		"FILE.TOOLONG",
+	}
+	for _, name := range invalid {
+		if disc.IsValidISO83Name(name) {
+			t.Errorf("IsValidISO83Name(%q) = true, want false", name)
+		}
+	}
+}

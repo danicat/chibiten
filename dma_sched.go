@@ -158,6 +158,20 @@ func (d *DMAScheduler) drain(tileAligned bool, fn func(src []byte, dst uint16), 
 	}
 
 	budget := d.frameBudget()
+	if scr != nil && !scr.displayBlanked {
+		screenCap := uint32(DefaultNTSCVBlankDMABytes) + uint32(scr.extVBlankLines)*uint32(ExtVBlankBytesPerLine)
+		if scr.dmaBudgetBytes > 0 && uint32(scr.dmaBudgetBytes) < screenCap {
+			screenCap = uint32(scr.dmaBudgetBytes)
+		}
+		if screenCap < budget {
+			budget = screenCap
+		}
+		used := estimateVBlankOverheadPlatform(scr) + scr.PendingDMABytes()
+		if used >= budget {
+			return 0, n
+		}
+		budget -= used
+	}
 	alignMask := uint32(1)
 	minChunk := uint32(2)
 	if tileAligned {

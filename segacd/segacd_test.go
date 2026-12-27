@@ -939,3 +939,86 @@ func main() {
 		t.Fatalf("expected CHB040 diagnostic, got:\n%v", err)
 	}
 }
+
+func TestMemoryPlanMirroredCSB2MOffsetAlignment(t *testing.T) {
+	// Regression P1-S10: MirroredCSB2MOffset must equal MirroredCSBOffset whenever
+	// CanSwitch1M is true — whether starting in Mode1M or Mode2M, and both when ASIC
+	// fits below MirroredCSBOffset and when ASIC must relocate to $20000..$3FFFF.
+	for _, stampsBytes := range []uint32{65536, 98304} {
+		plan := MemoryPlan{
+			TileStageBytes:   8192,
+			MirroredCSBBytes: 32768,
+			ASICStampsBytes:  stampsBytes,
+			ASICViewportW:    256,
+			ASICViewportH:    160,
+		}
+		for _, startMode := range []WordRAMMode{Mode1M, Mode2M} {
+			res, err := plan.ResolveForMode(startMode, 256)
+			if err != nil {
+				t.Fatalf("ResolveForMode(stamps=%d, mode=%v): %v", stampsBytes, startMode, err)
+			}
+			if !res.CanSwitch1M {
+				t.Fatalf("stamps=%d mode=%v: expected CanSwitch1M == true", stampsBytes, startMode)
+			}
+			if res.MirroredCSB2MOffset != res.MirroredCSBOffset {
+				t.Fatalf("stamps=%d mode=%v: MirroredCSB2MOffset=0x%X != MirroredCSBOffset=0x%X",
+					stampsBytes, startMode, res.MirroredCSB2MOffset, res.MirroredCSBOffset)
+			}
+			if res.ASICStampsOffset%AlignASICStampBytes != 0 {
+				t.Fatalf("stamps=%d mode=%v: ASICStampsOffset 0x%X not 512B-aligned", stampsBytes, startMode, res.ASICStampsOffset)
+			}
+			asicEnd := res.ASICImageOffset + res.ASICImageSize
+			csbEnd := res.MirroredCSB2MOffset + res.MirroredCSBSize
+			disjoint := asicEnd <= res.MirroredCSB2MOffset || res.ASICStampsOffset >= csbEnd
+			if !disjoint {
+				t.Fatalf("stamps=%d mode=%v: ASIC [0x%X..0x%X) overlaps MirroredCSB [0x%X..0x%X)",
+					stampsBytes, startMode, res.ASICStampsOffset, asicEnd, res.MirroredCSB2MOffset, csbEnd)
+			}
+			if stampsBytes == 98304 && res.ASICStampsOffset != WordRAM1MBankBytes {
+				t.Fatalf("stamps=%d mode=%v: expected ASIC relocated to 0x%X, got 0x%X",
+					stampsBytes, startMode, WordRAM1MBankBytes, res.ASICStampsOffset)
+			}
+		}
+	}
+}
+
+func TestHeadlessRunner_Mode2MLockstepFrameZeroAndClearCSB(t *testing.T) {
+	// Regression P1-S6 / P1-S10: Mode 2M must draw Frame 0 cleanly (never dropped),
+	// preserve TileStage >= 64 KB without uint16 wrap, and clear MirroredCSB across both banks.
+	sub := &testSubApp{
+		initCSB:    "CSB_INIT_DATA",
+		stageTiles: true,
+	}
+	main := &testMainApp{}
+	runner, err := NewHeadlessRunner[testFrame](sub, main, Config{
+		Mode:     Mode2M,
+		Lockstep: false,
+		Plan: MemoryPlan{
+			TileStageBytes:   70000, // > 64 KB (tests uint32 TileStageUsed, no uint16 wrap)
+			MirroredCSBBytes: 64,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHeadlessRunner(Mode2M): %v", err)
+	}
+	if err := runner.Step(BtnRight, 0); err != nil {
+		t.Fatalf("Step 0: %v", err)
+	}
+	if len(main.drawn) != 1 || main.drawn[0].Tick != 1 {
+		t.Fatalf("Mode2M Frame 0 dropped or desynced: drawn=%+v", main.drawn)
+	}
+	if len(main.tilesSeen) != 1 || len(main.tilesSeen[0]) != 4 || main.tilesSeen[0][0] != 1 {
+		t.Fatalf("Mode2M Frame 0 TileStage mismatch: %q", main.tilesSeen)
+	}
+
+	// Clearing MirroredCSB with nil/empty must clear both banks cleanly.
+	if err := runner.eng.subCtx.WriteMirroredCSB(nil); err != nil {
+		t.Fatalf("WriteMirroredCSB(nil): %v", err)
+	}
+	if err := runner.Step(0, 0); err != nil {
+		t.Fatalf("Step 1: %v", err)
+	}
+	if main.csbSeen[1] != "" {
+		t.Fatalf("MirroredCSB after WriteMirroredCSB(nil) = %q, want empty", main.csbSeen[1])
+	}
+}

@@ -1123,21 +1123,34 @@ func (c *checkerState) handleCallExpr(pkg *packages.Package, caller *types.Func,
 		}
 	}
 
-	// Check runtime string / []byte conversions: string(runtimeBytes), []byte(runtimeStr).
+	// Check runtime string / []byte / []rune conversions:
+	// string(runtimeBytes), string(runtimeInt), []byte(runtimeStr), []rune(str).
 	if tv, ok := pkg.TypesInfo.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 {
 		target := tv.Type.Underlying()
 		argTV := pkg.TypesInfo.Types[call.Args[0]]
 		if b, ok := target.(*types.Basic); ok && b.Kind() == types.String && argTV.Value == nil {
 			if argTV.Type != nil {
-				if _, isSlice := argTV.Type.Underlying().(*types.Slice); isSlice {
+				switch at := argTV.Type.Underlying().(type) {
+				case *types.Slice:
 					c.addDiag(pkg.Fset, call.Pos(), CHB007, "runtime []byte-to-string conversion allocates on heap and is disallowed")
+				case *types.Basic:
+					if at.Info()&types.IsInteger != 0 {
+						c.addDiag(pkg.Fset, call.Pos(), CHB007, "runtime integer-to-string conversion allocates on heap and is disallowed")
+					}
 				}
 			}
 		}
-		if sl, ok := target.(*types.Slice); ok {
-			if elemB, ok := sl.Elem().Underlying().(*types.Basic); ok && elemB.Kind() == types.Byte {
-				if argB, ok := argTV.Type.Underlying().(*types.Basic); ok && argB.Kind() == types.String && argTV.Value == nil {
-					c.addDiag(pkg.Fset, call.Pos(), CHB007, "runtime string-to-[]byte conversion allocates on heap and is disallowed")
+		if sl, ok := target.(*types.Slice); ok && argTV.Type != nil {
+			if argB, ok := argTV.Type.Underlying().(*types.Basic); ok && argB.Kind() == types.String {
+				if elemB, ok := sl.Elem().Underlying().(*types.Basic); ok {
+					switch elemB.Kind() {
+					case types.Byte:
+						if argTV.Value == nil {
+							c.addDiag(pkg.Fset, call.Pos(), CHB007, "runtime string-to-[]byte conversion allocates on heap and is disallowed")
+						}
+					case types.Rune:
+						c.addDiag(pkg.Fset, call.Pos(), CHB007, "string-to-[]rune conversion allocates on heap and is disallowed")
+					}
 				}
 			}
 		}
@@ -1555,13 +1568,38 @@ func (c *checkerState) checkEscapes(pkg *packages.Package, fnObj *types.Func, fn
 		return v.Pos() >= fnStart && v.Pos() <= fnEnd
 	}
 
-	// Map tainted local pointer/slice vars back to the root local var whose address escaped.
-	tainted := make(map[*types.Var]*types.Var)
+	// Collect named return parameters for bare-return escape checks.
+	var namedResults []*types.Var
+	var fnType *ast.FuncType
+	switch fd := fnDecl.(type) {
+	case *ast.FuncDecl:
+		fnType = fd.Type
+	case *ast.FuncLit:
+		fnType = fd.Type
+	}
+	if fnType != nil && fnType.Results != nil {
+		for _, field := range fnType.Results.List {
+			for _, name := range field.Names {
+				if name.Name == "_" {
+					continue
+				}
+				if rv, ok := pkg.TypesInfo.Defs[name].(*types.Var); ok {
+					namedResults = append(namedResults, rv)
+				}
+			}
+		}
+	}
 
-	var exprEscapesLocal func(ast.Expr) (*types.Var, bool)
-	exprEscapesLocal = func(e ast.Expr) (*types.Var, bool) {
+	// Map tainted local pointer/slice/struct/array vars back to the escaped local description.
+	tainted := make(map[*types.Var]string)
+
+	var exprEscapesLocal func(ast.Expr) (string, bool)
+	exprEscapesLocal = func(e ast.Expr) (string, bool) {
 		if e == nil {
-			return nil, false
+			return "", false
+		}
+		if tv, ok := pkg.TypesInfo.Types[e]; ok && tv.Type != nil && !typeCanHoldPointer(tv.Type) {
+			return "", false
 		}
 		switch ex := unwrapParen(e).(type) {
 		case *ast.Ident:
@@ -1573,55 +1611,81 @@ func (c *checkerState) checkEscapes(pkg *packages.Package, fnObj *types.Func, fn
 		case *ast.UnaryExpr:
 			if ex.Op == token.AND {
 				if base := rootLocalIdent(pkg, ex.X); base != nil && isLocalVar(base) {
-					return base, true
+					return base.Name(), true
+				}
+				if hasRootCompositeLit(pkg, ex.X) {
+					return "composite literal", true
 				}
 			}
 		case *ast.SliceExpr:
 			if base := rootLocalIdent(pkg, ex.X); base != nil {
 				if tv, ok := pkg.TypesInfo.Types[ex.X]; ok {
 					if _, isArr := tv.Type.Underlying().(*types.Array); isArr && isLocalVar(base) {
-						return base, true
+						return base.Name(), true
 					}
 				}
+			}
+			if hasRootCompositeLit(pkg, ex.X) {
+				return "composite literal", true
 			}
 			return exprEscapesLocal(ex.X)
 		case *ast.SelectorExpr:
 			return exprEscapesLocal(ex.X)
+		case *ast.IndexExpr:
+			return exprEscapesLocal(ex.X)
 		case *ast.CompositeLit:
+			if tv, ok := pkg.TypesInfo.Types[ex]; ok && tv.Type != nil {
+				if _, isSlice := tv.Type.Underlying().(*types.Slice); isSlice {
+					return "slice literal", true
+				}
+			}
 			for _, elt := range ex.Elts {
 				val := elt
 				if kv, ok := elt.(*ast.KeyValueExpr); ok {
 					val = kv.Value
 				}
-				if v, esc := exprEscapesLocal(val); esc {
-					return v, true
+				if desc, esc := exprEscapesLocal(val); esc {
+					return desc, true
+				}
+			}
+		case *ast.CallExpr:
+			if id, ok := unwrapParen(ex.Fun).(*ast.Ident); ok {
+				if b, isBuiltin := pkg.TypesInfo.Uses[id].(*types.Builtin); isBuiltin && b.Name() == "append" && len(ex.Args) >= 1 {
+					return exprEscapesLocal(ex.Args[0])
 				}
 			}
 		}
-		return nil, false
+		return "", false
 	}
 
-	// Propagate taint over local variable assignments until fixed point.
+	// Propagate taint over local variable, local struct-field, and local array-element assignments until fixed point.
 	changed := true
 	for changed {
 		changed = false
 		ast.Inspect(body, func(n ast.Node) bool {
+			if _, isLit := n.(*ast.FuncLit); isLit {
+				return false
+			}
 			switch st := n.(type) {
 			case *ast.AssignStmt:
 				for i, lhs := range st.Lhs {
 					if i >= len(st.Rhs) {
 						continue
 					}
+					var targetVar *types.Var
 					if id, ok := unwrapParen(lhs).(*ast.Ident); ok {
-						v, _ := pkg.TypesInfo.Defs[id].(*types.Var)
-						if v == nil {
-							v, _ = pkg.TypesInfo.Uses[id].(*types.Var)
+						targetVar, _ = pkg.TypesInfo.Defs[id].(*types.Var)
+						if targetVar == nil {
+							targetVar, _ = pkg.TypesInfo.Uses[id].(*types.Var)
 						}
-						if v != nil && isLocalVar(v) && tainted[v] == nil {
-							if root, esc := exprEscapesLocal(st.Rhs[i]); esc {
-								tainted[v] = root
-								changed = true
-							}
+					} else {
+						// Catch struct-field taint (s.P = &x) and local array-element taint (arr[i] = &x).
+						targetVar = rootLocalIdent(pkg, lhs)
+					}
+					if targetVar != nil && isLocalVar(targetVar) && tainted[targetVar] == "" {
+						if root, esc := exprEscapesLocal(st.Rhs[i]); esc {
+							tainted[targetVar] = root
+							changed = true
 						}
 					}
 				}
@@ -1630,7 +1694,7 @@ func (c *checkerState) checkEscapes(pkg *packages.Package, fnObj *types.Func, fn
 					if i >= len(st.Values) {
 						continue
 					}
-					if v, ok := pkg.TypesInfo.Defs[name].(*types.Var); ok && isLocalVar(v) && tainted[v] == nil {
+					if v, ok := pkg.TypesInfo.Defs[name].(*types.Var); ok && isLocalVar(v) && tainted[v] == "" {
 						if root, esc := exprEscapesLocal(st.Values[i]); esc {
 							tainted[v] = root
 							changed = true
@@ -1642,13 +1706,24 @@ func (c *checkerState) checkEscapes(pkg *packages.Package, fnObj *types.Func, fn
 		})
 	}
 
-	// Check escape sinks: return statements, stores to globals, stores through non-local pointers.
+	// Check escape sinks: return statements (explicit and bare), stores to globals, stores through non-local pointers.
 	ast.Inspect(body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
 		switch st := n.(type) {
 		case *ast.ReturnStmt:
-			for _, r := range st.Results {
-				if v, esc := exprEscapesLocal(r); esc {
-					c.addDiag(pkg.Fset, r.Pos(), CHB030, fmt.Sprintf("address of local variable %q escapes stack frame via return", v.Name()))
+			if len(st.Results) == 0 {
+				for _, rv := range namedResults {
+					if desc, isTainted := tainted[rv]; isTainted {
+						c.addDiag(pkg.Fset, st.Pos(), CHB030, fmt.Sprintf("address of local variable %q escapes stack frame via return", desc))
+					}
+				}
+			} else {
+				for _, r := range st.Results {
+					if desc, esc := exprEscapesLocal(r); esc {
+						c.addDiag(pkg.Fset, r.Pos(), CHB030, fmt.Sprintf("address of local variable %q escapes stack frame via return", desc))
+					}
 				}
 			}
 		case *ast.AssignStmt:
@@ -1656,18 +1731,66 @@ func (c *checkerState) checkEscapes(pkg *packages.Package, fnObj *types.Func, fn
 				if i >= len(st.Rhs) {
 					continue
 				}
-				v, esc := exprEscapesLocal(st.Rhs[i])
+				desc, esc := exprEscapesLocal(st.Rhs[i])
 				if !esc {
 					continue
 				}
 				if lhsEscapesOutOfFrame(pkg, lhs, isLocalVar) {
-					c.addDiag(pkg.Fset, st.Rhs[i].Pos(), CHB030, fmt.Sprintf("address of local variable %q escapes stack frame via assignment", v.Name()))
+					c.addDiag(pkg.Fset, st.Rhs[i].Pos(), CHB030, fmt.Sprintf("address of local variable %q escapes stack frame via assignment", desc))
 				}
 			}
 		}
 		return true
 	})
 	_ = fnObj
+}
+
+func typeCanHoldPointer(t types.Type) bool {
+	if t == nil {
+		return true
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Pointer, *types.Slice, *types.Map, *types.Chan, *types.Interface, *types.Signature:
+		return true
+	case *types.Basic:
+		return u.Kind() == types.UnsafePointer
+	case *types.Array:
+		return typeCanHoldPointer(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if typeCanHoldPointer(u.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func hasRootCompositeLit(pkg *packages.Package, e ast.Expr) bool {
+	for {
+		switch ex := unwrapParen(e).(type) {
+		case *ast.CompositeLit:
+			return true
+		case *ast.SelectorExpr:
+			if tv, ok := pkg.TypesInfo.Types[ex.X]; ok && tv.Type != nil {
+				if _, isPtr := tv.Type.Underlying().(*types.Pointer); isPtr {
+					return false
+				}
+			}
+			e = ex.X
+		case *ast.IndexExpr:
+			if tv, ok := pkg.TypesInfo.Types[ex.X]; ok && tv.Type != nil {
+				if _, isArr := tv.Type.Underlying().(*types.Array); !isArr {
+					return false
+				}
+			}
+			e = ex.X
+		default:
+			return false
+		}
+	}
 }
 
 func rootLocalIdent(pkg *packages.Package, e ast.Expr) *types.Var {

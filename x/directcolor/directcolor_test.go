@@ -20,6 +20,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/danicat/chibiten"
@@ -650,6 +651,12 @@ func main() {
 	if dcWRAM > 4 {
 		t.Fatalf("x/directcolor static WRAM = %d bytes, want <= 4 (only dmaTriggerWord)", dcWRAM)
 	}
+	// Plain Mega Drive cartridge build must NOT link Sega CD Word RAM +2 B DMA shift.
+	for _, fn := range mdRes.Program.Units[0].Funcs {
+		if strings.Contains(fn.Name, "adjustWordRAMDMASCD") {
+			t.Fatalf("plain Mega Drive ROM unexpectedly linked Sega CD Word RAM shift %s", fn.Name)
+		}
+	}
 
 	// 2. Sega CD ISO build with x/directcolor Word RAM surface.
 	scdRes, err := compiler.Build(compiler.BuildConfig{
@@ -662,5 +669,25 @@ func main() {
 	}
 	if len(scdRes.ROM) < 0x1000 {
 		t.Fatalf("Sega CD ISO unexpectedly small: %d bytes", len(scdRes.ROM))
+	}
+	// Verify Sega CD Main-68K build links or inlines the Word RAM DMA adjustment (PresentAddrDMA checks $200000).
+	sawSCDShift := false
+	for _, fn := range scdRes.Program.Units[0].Funcs {
+		if strings.Contains(fn.Name, "adjustWordRAMDMASCD") {
+			sawSCDShift = true
+			break
+		}
+		if strings.Contains(fn.Name, "PresentAddrDMA") {
+			for _, blk := range fn.Blocks {
+				for _, val := range blk.Instrs {
+					if val.AuxInt == int64(directcolor.WordRAMBase) || val.AuxInt == int64(directcolor.WordRAMBase+directcolor.WordRAM2MSize) {
+						sawSCDShift = true
+					}
+				}
+			}
+		}
+	}
+	if !sawSCDShift {
+		t.Fatalf("expected Sega CD build to apply Word RAM DMA shift and $240000 guard")
 	}
 }

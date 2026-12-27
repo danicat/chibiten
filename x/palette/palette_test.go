@@ -697,3 +697,111 @@ func main() {
 		t.Fatalf("expected non-empty Sega CD ISO for x/palette")
 	}
 }
+
+func TestMDRasterStateDownwardShiftAndLine0Restore(t *testing.T) {
+	var st mdRasterState
+	var scr chibiten.Screen
+
+	// Base palette color: gray (2,2,2).
+	baseGray := PackRGB333(2, 2, 2)
+	scr.SetPaletteEntry(0, 0, chibiten.ColorFromRaw(baseGray))
+
+	// Frame 1: single split at line 128 (interval=128 -> only one callback per frame).
+	var tbl RasterTable
+	c128 := PackRGB333(7, 0, 0)
+	if err := tbl.AddColor(128, 0, c128); err != nil {
+		t.Fatal(err)
+	}
+	interval, updateCb := st.apply(&scr, &tbl, 1)
+	if interval != 128 || !updateCb {
+		t.Fatalf("frame 1 apply = (%d, %v), want (128, true)", interval, updateCb)
+	}
+	// VBlank advances frameSeq 1 -> 2; line 128 fires.
+	sp := st.nextSplitForLine(128, 2)
+	if sp == nil || sp.Line != 128 || sp.Colors[0] != c128 {
+		t.Fatalf("frame 1 line 128 split = %+v, want line 128 color 0x%04X", sp, c128)
+	}
+
+	// Frame 2: shift first split DOWNWARD to line 144 (144 > lastLine 128).
+	// Previously line <= mdRasterLastLine failed and dropped every downward frame!
+	tbl.Reset()
+	c144 := PackRGB333(0, 7, 0)
+	if err := tbl.AddColor(144, 0, c144); err != nil {
+		t.Fatal(err)
+	}
+	interval, updateCb = st.apply(&scr, &tbl, 2)
+	if interval != 144 || !updateCb {
+		t.Fatalf("frame 2 apply = (%d, %v), want (144, true)", interval, updateCb)
+	}
+	// VBlank advances frameSeq 2 -> 3; line 144 fires.
+	sp = st.nextSplitForLine(144, 3)
+	if sp == nil || sp.Line != 144 || sp.Colors[0] != c144 {
+		t.Fatalf("frame 2 downward split at 144 dropped: got %+v", sp)
+	}
+
+	// Frame 3: shift downward AGAIN to line 160, called EARLY during Frame 3 BEFORE line 144 fires!
+	// Wait: frame 3's seq is 3; stage new table [160] at seq=3, simulate a new frame 3 callback at 144
+	// (no early swap), then VBlank seq=4 fires 160!
+	tbl.Reset()
+	c160 := PackRGB333(0, 0, 7)
+	if err := tbl.AddColor(160, 0, c160); err != nil {
+		t.Fatal(err)
+	}
+	interval, updateCb = st.apply(&scr, &tbl, 3)
+	if interval != 160 || !updateCb {
+		t.Fatalf("frame 3 apply = (%d, %v), want (160, true)", interval, updateCb)
+	}
+	// VBlank advances frameSeq 3 -> 4; line 160 fires.
+	sp = st.nextSplitForLine(160, 4)
+	if sp == nil || sp.Line != 160 || sp.Colors[0] != c160 {
+		t.Fatalf("frame 3 downward split at 160 dropped: got %+v", sp)
+	}
+
+	// Early mid-frame update before current frame's split fires must NOT swap early.
+	tbl.Reset()
+	c176 := PackRGB333(7, 7, 0)
+	if err := tbl.AddColor(176, 0, c176); err != nil {
+		t.Fatal(err)
+	}
+	// VBlank already bumped seq to 5 for the frame currently scanning out (still armed for 160).
+	_, _ = st.apply(&scr, &tbl, 5)
+	// Current frame (seq=5) reaches line 160: must still execute old front table [160].
+	sp = st.nextSplitForLine(160, 5)
+	if sp == nil || sp.Line != 160 || sp.Colors[0] != c160 {
+		t.Fatalf("early mid-frame update corrupted current frame split 160: got %+v", sp)
+	}
+	// Next VBlank bumps seq to 6 (arms 176): must swap and fire [176].
+	sp = st.nextSplitForLine(176, 6)
+	if sp == nil || sp.Line != 176 || sp.Colors[0] != c176 {
+		t.Fatalf("next frame after early update dropped split 176: got %+v", sp)
+	}
+
+	// P2-V13: Line-0 restore must NOT clobber a newer base color set via SetPaletteColor.
+	tbl.Reset()
+	line0Red := PackRGB333(7, 0, 0)
+	if err := tbl.AddColor(0, 0, line0Red); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.apply(&scr, &tbl, 6)
+	if got := scr.PaletteColor(0, 0).Raw(); got != line0Red {
+		t.Fatalf("after Line-0 apply CRAM[0]=0x%04X, want 0x%04X", got, line0Red)
+	}
+	// Caller updates base palette color while raster table is active.
+	newerBlue := PackRGB333(0, 0, 7)
+	scr.SetPaletteEntry(0, 0, chibiten.ColorFromRaw(newerBlue))
+	// ClearRasterTable must preserve newerBlue instead of restoring stale baseGray.
+	st.clear(&scr)
+	if got := scr.PaletteColor(0, 0).Raw(); got != newerBlue {
+		t.Fatalf("clear clobbered newer SetPaletteColor with stale mdLine0Orig: got 0x%04X, want 0x%04X", got, newerBlue)
+	}
+
+	// Conversely, when caller did NOT modify CRAM[0], clear restores the saved base color.
+	_, _ = st.apply(&scr, &tbl, 7)
+	if got := scr.PaletteColor(0, 0).Raw(); got != line0Red {
+		t.Fatalf("after second Line-0 apply CRAM[0]=0x%04X, want 0x%04X", got, line0Red)
+	}
+	st.clear(&scr)
+	if got := scr.PaletteColor(0, 0).Raw(); got != newerBlue {
+		t.Fatalf("clear failed to restore untouched base color: got 0x%04X, want 0x%04X", got, newerBlue)
+	}
+}

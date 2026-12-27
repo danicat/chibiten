@@ -1126,4 +1126,106 @@ func TestAudioMixerSubFrameCoprocSlicingAndConcurrency(t *testing.T) {
 	})
 }
 
+func TestYM2612EGIncrementMonotonicOPN2Parity(t *testing.T) {
+	// Regression P1-A2: ymEGIncrement must follow OPN2 silicon rates (shift = 11 - rateQ
+	// for rateQ < 12; rate 48 = {1,1,1,1,1,1,1,1} = 8/8 per 8 EG clocks, continuous from rate 47 = 7/8).
+	sumOver := func(rate6 int, ticks uint32) uint32 {
+		var total uint32
+		for c := uint32(0); c < ticks; c++ {
+			total += uint32(ymEGIncrement(rate6, c))
+		}
+		return total
+	}
+	// Exact OPN2 8-clock sums for rates 44..63.
+	want8 := map[int]uint32{
+		44: 4, 45: 5, 46: 6, 47: 7,
+		48: 8, 49: 10, 50: 12, 51: 14,
+		52: 16, 53: 20, 54: 24, 55: 28,
+		56: 32, 57: 40, 58: 48, 59: 56,
+		60: 64, 61: 64, 62: 64, 63: 64,
+	}
+	for r, want := range want8 {
+		if got := sumOver(r, 8); got != want {
+			t.Fatalf("rate %d: 8-clock EG sum = %d, want %d", r, got, want)
+		}
+	}
+	// Rate 40 (rateQ=10, shift=1): 4 increments over 16 clocks (half of rate 44's 8 over 16 clocks).
+	if got := sumOver(40, 16); got != 4 {
+		t.Fatalf("rate 40: 16-clock EG sum = %d, want 4", got)
+	}
+	// Verify strict monotonicity across rates 4..60 over a full 2048*8 period.
+	prev := uint32(0)
+	for r := 4; r <= 60; r++ {
+		cur := sumOver(r, 16384)
+		if cur < prev {
+			t.Fatalf("EG rate %d (%d) regressed below rate %d (%d)", r, cur, r-1, prev)
+		}
+		prev = cur
+	}
+}
+
+func TestYM2612Channel6DACPanAfterSilence(t *testing.T) {
+	// Regression P1-A4: Silence() resets 0xB6 = 0x00 (muted pan). Writing 0x2B=0x80 and
+	// 0x2A=0xFF without enabling pan in 0xB6 must stay silent, matching real YM2612 hardware.
+	ym := NewYM2612Synth(44100)
+	ym.Silence()
+	ym.WriteReg(0, 0x2B, 0x80) // Enable Ch6 DAC
+	ym.WriteReg(0, 0x2A, 0xFF) // Full positive DAC level
+
+	buf := make([]int16, 256*2)
+	ym.RenderPCM16(buf)
+	for i, v := range buf {
+		if v != 0 {
+			t.Fatalf("expected silent DAC after Silence() with 0xB6=0x00, got sample[%d]=%d", i, v)
+		}
+	}
+
+	// Enabling stereo pan (0xB6 = 0xC0) makes DAC audible on both L and R.
+	ym.WriteReg(1, 0xB6, 0xC0)
+	ym.RenderPCM16(buf)
+	var peakL, peakR int16
+	for i := 0; i < len(buf); i += 2 {
+		if v := buf[i]; v < 0 && -v > peakL {
+			peakL = -v
+		} else if v > peakL {
+			peakL = v
+		}
+		if v := buf[i+1]; v < 0 && -v > peakR {
+			peakR = -v
+		} else if v > peakR {
+			peakR = v
+		}
+	}
+	if peakL < 100 || peakR < 100 {
+		t.Fatalf("expected audible stereo DAC after 0xB6=0xC0, got peakL=%d peakR=%d", peakL, peakR)
+	}
+}
+
+func TestCDDAPlayerPreservesFaderVolumeAcrossPlayPCM16(t *testing.T) {
+	// Regression P1-A5: CDDAPlayer defaults fader to 1.0 and preserves hardware fader
+	// volume across PlayPCM16 calls (matching Sega CD $FF8034 persistence).
+	p := NewCDDAPlayer(44100)
+	if got := p.Volume(); got != 1.0 {
+		t.Fatalf("initial Volume() = %f, want 1.0", got)
+	}
+	pcm := make([]int16, 512*2)
+	for i := 0; i < len(pcm); i += 2 {
+		pcm[i] = 16000
+		pcm[i+1] = 16000
+	}
+	if err := p.PlayPCM16(pcm, 44100, true); err != nil {
+		t.Fatalf("PlayPCM16(1): %v", err)
+	}
+	p.Fade(0x0200, 0) // 50% volume
+	if got := p.Volume(); got < 0.499 || got > 0.501 {
+		t.Fatalf("Volume() after SetFade(0x0200,0) = %f, want 0.5", got)
+	}
+	if err := p.PlayPCM16(pcm, 44100, true); err != nil {
+		t.Fatalf("PlayPCM16(2): %v", err)
+	}
+	if got := p.Volume(); got < 0.499 || got > 0.501 {
+		t.Fatalf("Volume() after second PlayPCM16 = %f, want preserved 0.5", got)
+	}
+}
+
 

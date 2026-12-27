@@ -24,9 +24,9 @@ func (e sramError) Error() string { return string(e) }
 
 const errOutOfBounds sramError = "sram: offset and length out of bounds"
 
-// Size returns the Sega CD internal Backup RAM capacity in bytes (8192).
+// Size returns the Sega CD internal Backup RAM usable capacity in bytes (8000 = 125 * 64B _BURAM blocks).
 func Size() uint32 {
-	return halmcd.BackupRAMSize
+	return halmcd.BackupRAMUsableSize
 }
 
 // Read copies len(dst) bytes directly from Sega CD internal Backup RAM (_BURAM
@@ -36,7 +36,7 @@ func Read(offset uint32, dst []byte) error {
 	if n == 0 {
 		return nil
 	}
-	if offset > halmcd.BackupRAMSize || n > halmcd.BackupRAMSize-offset {
+	if offset > halmcd.BackupRAMUsableSize || n > halmcd.BackupRAMUsableSize-offset {
 		return errOutOfBounds
 	}
 	return halmcd.SubReadBURAM(uint16(offset), dst)
@@ -49,18 +49,18 @@ func Write(offset uint32, src []byte) error {
 	if n == 0 {
 		return nil
 	}
-	if offset > halmcd.BackupRAMSize || n > halmcd.BackupRAMSize-offset {
+	if offset > halmcd.BackupRAMUsableSize || n > halmcd.BackupRAMUsableSize-offset {
 		return errOutOfBounds
 	}
 	return halmcd.SubWriteBURAM(uint16(offset), src)
 }
 
-// subClearZero provides an 8 KB zero buffer in Sub-68K PRG-RAM .bss (dead-code
+// subClearZero provides an 8000-byte zero buffer in Sub-68K PRG-RAM .bss (dead-code
 // eliminated when Clear is unused) so Clear performs a single _BURAM write
 // without consuming the 8 KB Sub-68K stack.
-var subClearZero [halmcd.BackupRAMSize]byte
+var subClearZero [halmcd.BackupRAMUsableSize]byte
 
-// Clear zeroes all 8192 bytes of Sega CD internal Backup RAM in a single _BURAM write.
+// Clear zeroes all 8000 usable bytes (125 _BURAM blocks) of Sega CD internal Backup RAM in a single _BURAM write.
 func Clear() error {
 	return halmcd.SubWriteBURAM(0, subClearZero[:])
 }

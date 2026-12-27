@@ -181,7 +181,7 @@ func (s *Screen) SetDMABudget(bytesPerFrame uint16) {
 
 // PendingDMABytes returns the total queued dynamic tile DMA bytes waiting to flush.
 func (s *Screen) PendingDMABytes() uint32 {
-	var total uint32
+	total := pendingOverflowDMABytesPlatform()
 	for i := uint8(0); i < s.dmaQueueLen; i++ {
 		total += uint32(s.dmaQueue[i].tileCount) * uint32(md.TileBytes)
 	}
@@ -212,7 +212,7 @@ func (s *Screen) LoadRawTiles(dstTile uint16, data []byte, tileCount uint16) {
 
 // FlushDMA immediately flushes all queued dynamic tile DMA transfers to hardware or desktop VDP.
 func (s *Screen) FlushDMA() {
-	if s.dmaQueueLen == 0 && (!dmaBytesUsed || dmaBytesQueueLen == 0) {
+	if s.dmaQueueLen == 0 && (!dmaBytesUsed || dmaBytesQueueLen == 0) && pendingOverflowDMABytesPlatform() == 0 {
 		return
 	}
 	flushDMAImmediate(s)

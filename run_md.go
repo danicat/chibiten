@@ -124,6 +124,9 @@ func commitHardwareFrameMD(prevHBlankMask uint8) uint8 {
 		flushScreenWithSAT(&mdScreen, satCount)
 		mdScreen.committed = true
 	}
+	if !extVBlankUsed {
+		engine.ApplyLine0HBlankSplitsMD()
+	}
 	endLine := md.ReadVCounter()
 	mdScreen.lastVBlankEndScanline = endLine
 	if !mdScreen.displayBlanked && !md.VDPInVBlank() {
@@ -292,7 +295,7 @@ func flushDMAOverflow(s *Screen) {
 	if vramFillUsed && vramFillQueueLen > 0 {
 		flushVRAMFillsMD()
 	}
-	_ = flushDMAMD(s, false, 0)
+	_ = flushDMAMD(s, false, 0, 0)
 }
 
 func flushDMABytesOverflow(s *Screen) {
@@ -301,13 +304,66 @@ func flushDMABytesOverflow(s *Screen) {
 	if vramFillUsed && vramFillQueueLen > 0 {
 		flushVRAMFillsMD()
 	}
-	_ = flushDMABytesMD(s, false, 0)
+	_ = flushDMABytesMD(s, false, 0, 0)
+}
+
+func pendingOverflowDMABytesPlatform() uint32 {
+	return 0
+}
+
+func estimateVBlankOverheadPlatform(s *Screen) uint32 {
+	var total uint32
+	if s.cramDirtyMask[0] == 0xFFFF && s.cramDirtyMask[1] == 0xFFFF && s.cramDirtyMask[2] == 0xFFFF && s.cramDirtyMask[3] == 0xFFFF {
+		total += uint32(md.CRAMBytes)
+	} else {
+		for pal := uint8(0); pal < md.CRAMPalettes; pal++ {
+			mask := s.cramDirtyMask[pal]
+			if mask == 0 {
+				continue
+			}
+			if mask == 0xFFFF {
+				total += uint32(md.ColorsPerPalette) * 2
+			} else {
+				for idx := uint8(0); idx < md.ColorsPerPalette; idx++ {
+					if (mask & (uint16(1) << idx)) != 0 {
+						total += 2
+					}
+				}
+			}
+		}
+	}
+	if s.satDirty {
+		if s.satMaxPlusOne == 0 {
+			total += 8
+		} else {
+			total += uint32(s.satMaxPlusOne) * 8
+		}
+	}
+	if s.scrollDirty {
+		hMode, vMode := s.effectiveScrollModes()
+		switch hMode {
+		case HScrollLine:
+			total += uint32(md.ScreenHeight) * 4
+		case HScrollCell:
+			total += uint32(md.ScreenCellRows) * 4
+		default:
+			total += 4
+		}
+		if vMode == VScroll2Tile {
+			total += uint32(md.VScrollColumns) * 4
+		} else {
+			total += 4
+		}
+	}
+	total += estimateQueuedFixedBytesMD(s)
+	return total
 }
 
 func flushDMAImmediate(s *Screen) {
-	_ = flushDMAMD(s, false, 0)
+	flushLayoutAndBlankMD(s)
+	_ = flushDMAMD(s, false, 0, 0)
 	if dmaBytesUsed && dmaBytesQueueLen > 0 {
-		_ = flushDMABytesMD(s, false, 0)
+		_ = flushDMABytesMD(s, false, 0, 0)
 	}
 }
 
@@ -326,12 +382,13 @@ func flushTilesBulkMD(s *Screen) {
 		dstVRAM := b.startTile * md.TileBytes
 		wordCount := uint16(len(b.tileBytes) >> 1)
 		md.DMACopyVRAM(srcAddr, dstVRAM, wordCount)
+		s.lastFrameDMABytes += uint32(len(b.tileBytes))
 		b.tileBytes = ""
 	}
 	s.tileBulkQueueLen = 0
 }
 
-func flushDMAMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
+func flushDMAMD(s *Screen, respectBudget bool, remBudget, frameConsumed uint32) uint32 {
 	n := s.dmaQueueLen
 	var flushed uint32
 	consumed := uint8(0)
@@ -339,9 +396,9 @@ func flushDMAMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
 		e := &s.dmaQueue[i]
 		bytes := uint32(e.tileCount) * uint32(md.TileBytes)
 		if respectBudget && flushed+bytes > remBudget {
-			// Allow a single entry strictly larger than the entire configured budget
-			// when nothing has flushed yet so it cannot starve forever.
-			if !(consumed == 0 && bytes > uint32(s.dmaBudgetBytes)) {
+			// Allow the head entry to make forward progress whenever nothing has flushed
+			// yet this frame and bytes > remBudget, preventing infinite starvation livelock.
+			if !(frameConsumed == 0 && consumed == 0 && bytes > remBudget) {
 				break
 			}
 		}
@@ -380,7 +437,7 @@ func flushDMAMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
 	return flushed
 }
 
-func flushDMABytesMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
+func flushDMABytesMD(s *Screen, respectBudget bool, remBudget, frameConsumed uint32) uint32 {
 	if !dmaBytesUsed {
 		return 0
 	}
@@ -391,7 +448,7 @@ func flushDMABytesMD(s *Screen, respectBudget bool, remBudget uint32) uint32 {
 		e := &dmaBytesQueue[i]
 		bytes := uint32(e.tileCount) * uint32(md.TileBytes)
 		if respectBudget && flushed+bytes > remBudget {
-			if !(consumed == 0 && bytes > uint32(s.dmaBudgetBytes)) {
+			if !(frameConsumed == 0 && consumed == 0 && bytes > remBudget) {
 				break
 			}
 		}
@@ -798,8 +855,10 @@ func flushScreenWithSAT(s *Screen, satCount uint8) {
 	if s.tileBulkQueueLen > 0 {
 		flushTilesBulkMD(s)
 	}
+	var frameDMAConsumed uint32
 	if s.dmaQueueLen > 0 {
-		flushed := flushDMAMD(s, budgetActive, remBudget)
+		flushed := flushDMAMD(s, budgetActive, remBudget, frameDMAConsumed)
+		frameDMAConsumed += flushed
 		if budgetActive {
 			if flushed >= remBudget {
 				remBudget = 0
@@ -808,8 +867,8 @@ func flushScreenWithSAT(s *Screen, satCount uint8) {
 			}
 		}
 	}
-	if dmaBytesUsed && dmaBytesQueueLen > 0 {
-		_ = flushDMABytesMD(s, budgetActive, remBudget)
+	if dmaBytesUsed && dmaBytesQueueLen > 0 && (!budgetActive || s.dmaQueueLen == 0) {
+		_ = flushDMABytesMD(s, budgetActive, remBudget, frameDMAConsumed)
 	}
 	if tileQueueUsed && tileQueueLen > 0 {
 		flushTilesMD(s)
@@ -969,7 +1028,11 @@ func flushScrollWinSATMD(s *Screen, satCount uint8) uint32 {
 
 	if s.satDirty {
 		if satCount > 0 {
-			md.DMACopySAT(&s.sat, satCount)
+			satTbl := &s.sat
+			if spriteOrderUsed && satUploadUseBuf {
+				satTbl = &satUploadBuf
+			}
+			md.DMACopySAT(satTbl, satCount)
 			bytes += uint32(satCount) * 8
 		} else {
 			md.UploadSAT(&s.sat, 0)

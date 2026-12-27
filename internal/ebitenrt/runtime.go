@@ -376,8 +376,7 @@ func ensureUploaded(s *chibiten.Screen) {
 
 	s.SetDisplayEnabled(false)
 	if 1+tileCount > int(chibiten.MaxTiles) {
-		s.SetVRAMLayout(0xC000, 0xE000, 0xB000, 0xF800, 0xFC00)
-		s.Commit()
+		panic("ebitenrt: baked tile count exceeds 1536-tile contiguous VRAM budget (overlaps Plane A at 0xC000)")
 	}
 
 	if tileCount > 0 {
@@ -660,12 +659,22 @@ func drawPlane(s *chibiten.Screen, plane chibiten.Plane, st *planeState, desc *A
 			yEnd = screenHeightPx
 		}
 		if (desc.Flags & FlagHLine) != 0 {
+			if st.hStripDirty {
+				s.ClearHScrollStrips(plane)
+				st.hStripDirty = false
+				st.hStripNeedFlush = false
+			}
 			for y := yStart; y < yEnd; y++ {
 				st.hLines[y] = hOff
 			}
 			st.hLineDirty = true
 			st.hLineNeedFlush = true
 			return
+		}
+		if st.hLineDirty {
+			s.ClearHScrollLines(plane)
+			st.hLineDirty = false
+			st.hLineNeedFlush = false
 		}
 		startRow := yStart >> 3
 		endRow := (yEnd + 7) >> 3
@@ -680,10 +689,13 @@ func drawPlane(s *chibiten.Screen, plane chibiten.Plane, st *planeState, desc *A
 		return
 	}
 
-	if st.hStripDirty || st.hLineDirty {
+	if st.hStripDirty {
 		s.ClearHScrollStrips(plane)
 		st.hStripDirty = false
 		st.hStripNeedFlush = false
+	}
+	if st.hLineDirty {
+		s.ClearHScrollLines(plane)
 		st.hLineDirty = false
 		st.hLineNeedFlush = false
 	}

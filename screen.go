@@ -282,7 +282,6 @@ var (
 	spriteSortEnabled  bool
 	spriteFlickerOn    bool
 	spriteFlickerPhase uint8
-	spriteResubmitted  bool
 	spriteOrderBuf     [md.MaxSprites]uint8
 )
 
@@ -432,7 +431,6 @@ func (s *Screen) resetAll() {
 		spriteSortEnabled = false
 		spriteFlickerOn = false
 		spriteFlickerPhase = 0
-		spriteResubmitted = false
 		spriteOrderBuf = [md.MaxSprites]uint8{}
 		spriteOrderUsed = false
 	}

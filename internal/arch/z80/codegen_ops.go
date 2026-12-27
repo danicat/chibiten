@@ -357,14 +357,44 @@ func (fc *funcCodegen) emitValue(v *ir.Value) error {
 		b.LDRR(RegA, RegH)
 		b.ALUR(ALUOr, RegL)
 		done := fc.nextLbl("mcd_done")
-		b.JRCcLabel(CondZ, done)
+		doFwd := fc.nextLbl("mcd_fwd")
+		eqDone := fc.nextLbl("mcd_eq")
+		b.JPCcLabel(CondZ, done)
 		b.PUSH(PushHL)          // save len
 		fc.loadVal16(v.Args[0]) // dst
 		b.PUSH(PushHL)
 		fc.loadVal16(v.Args[1]) // src -> HL
 		b.POP(PushDE)           // DE = dst
 		b.POP(PushBC)           // BC = len
+		// Overlap-safe memmove semantics: copy backward via LDDR when dst > src && dst-src < len.
+		b.PUSH(PushDE) // [SP+2] = dst
+		b.PUSH(PushHL) // [SP+0] = src
+		b.EXDEHL()     // HL = dst, DE = src
+		b.ALUR(ALUOr, RegA)
+		b.SBCHL(RegDE) // HL = dst - src; Z if dst==src, C if dst<src
+		b.JRCcLabel(CondZ, eqDone)
+		b.JRCcLabel(CondC, doFwd)
+		b.SBCHL(RegBC) // C=1 iff (dst - src) < len
+		b.JRCcLabel(CondNC, doFwd)
+		// Overlapping with dst > src: HL = src+len-1, DE = dst+len-1, BC = len.
+		b.POP(PushHL)
+		b.ADDHL(RegBC)
+		b.DEC16(RegHL)
+		b.EXDEHL()
+		b.POP(PushHL)
+		b.ADDHL(RegBC)
+		b.DEC16(RegHL)
+		b.EXDEHL()
+		b.LDDR()
+		b.JRLabel(done)
+		b.Label(doFwd)
+		b.POP(PushHL)
+		b.POP(PushDE)
 		b.LDIR()
+		b.JRLabel(done)
+		b.Label(eqDone)
+		b.POP(PushHL)
+		b.POP(PushDE)
 		b.Label(done)
 		return nil
 
@@ -1221,20 +1251,97 @@ func (fc *funcCodegen) emitBitNot(v *ir.Value) error {
 	return nil
 }
 
+func (fc *funcCodegen) loadShiftCountClamped(cntVal *ir.Value, bitWidth uint8) {
+	b := fc.b
+	// Determine effective unsigned width across zero-extending OpConvert chains
+	// (e.g. U8 -> U32 added by IR shift lowering) while loading cntVal itself so
+	// its own register/slot liveness is always respected.
+	effVal := cntVal
+	for effVal.Op == ir.OpConvert && len(effVal.Args) == 1 &&
+		effVal.Args[0].Type != nil && !effVal.Args[0].Type.IsSigned() &&
+		z80ValSize(effVal.Args[0].Type) < z80ValSize(effVal.Type) {
+		effVal = effVal.Args[0]
+	}
+	if effVal.Op == ir.OpConstInt {
+		c := effVal.AuxInt
+		if c >= int64(bitWidth) {
+			b.LDRN(RegA, bitWidth)
+		} else if c <= 0 {
+			b.ALUR(ALUXor, RegA)
+		} else {
+			b.LDRN(RegA, uint8(c))
+		}
+		return
+	}
+	cntSz := z80ValSize(effVal.Type)
+	clampLbl := fc.nextLbl("shc_clamp")
+	okLbl := fc.nextLbl("shc_ok")
+	switch cntSz {
+	case 1:
+		// 8-bit shift count (0..255): DJNZ loops already saturate counts >= bitWidth
+		// without wrapping mod 256.
+		fc.loadVal8(cntVal)
+	case 2:
+		fc.loadVal16(cntVal)
+		b.LDRR(RegA, RegH)
+		b.ALUR(ALUOr, RegA)
+		b.JRCcLabel(CondNZ, clampLbl)
+		b.LDRR(RegA, RegL)
+		b.ALUN(ALUCp, bitWidth)
+		b.JRCcLabel(CondC, okLbl)
+		b.Label(clampLbl)
+		b.LDRN(RegA, bitWidth)
+		b.Label(okLbl)
+	default:
+		fc.loadVal32(cntVal)
+		b.LDRR(RegA, RegD)
+		b.ALUR(ALUOr, RegE)
+		b.ALUR(ALUOr, RegH)
+		b.JRCcLabel(CondNZ, clampLbl)
+		b.LDRR(RegA, RegL)
+		b.ALUN(ALUCp, bitWidth)
+		b.JRCcLabel(CondC, okLbl)
+		b.Label(clampLbl)
+		b.LDRN(RegA, bitWidth)
+		b.Label(okLbl)
+	}
+}
+
 func (fc *funcCodegen) emitShift(v *ir.Value) error {
 	b := fc.b
 	sz := z80ValSize(v.Type)
-	// Fast constant shifts for 1-byte and 2-byte values.
-	if v.Args[1].Op == ir.OpConstInt && sz <= 2 {
+	// Fast constant shifts for 1-byte, 2-byte, and 4-byte values.
+	if v.Args[1].Op == ir.OpConstInt {
 		cnt := int(v.Args[1].AuxInt)
 		if cnt <= 0 {
-			if sz == 1 {
+			switch sz {
+			case 1:
 				fc.loadVal8(v.Args[0])
 				fc.storeVal8(v, RegA)
-			} else {
+			case 2:
 				fc.loadVal16(v.Args[0])
 				fc.storeVal16(v)
+			case 4:
+				fc.loadVal32(v.Args[0])
+				fc.storeVal32(v)
 			}
+			return nil
+		}
+		if sz == 4 && cnt >= 32 {
+			if v.Op == ir.OpSar {
+				fc.loadVal32(v.Args[0])
+				b.LDRR(RegA, RegD)
+				b.ALUR(ALUAdd, RegA)
+				b.ALUR(ALUSbc, RegA)
+				b.LDRR(RegD, RegA)
+				b.LDRR(RegE, RegA)
+				b.LDRR(RegH, RegA)
+				b.LDRR(RegL, RegA)
+			} else {
+				b.LD16Imm(RegHL, 0)
+				b.LD16Imm(RegDE, 0)
+			}
+			fc.storeVal32(v)
 			return nil
 		}
 		if sz == 1 {
@@ -1292,6 +1399,20 @@ func (fc *funcCodegen) emitShift(v *ir.Value) error {
 			return nil
 		}
 		if sz == 2 {
+			if cnt >= 16 {
+				if v.Op == ir.OpSar {
+					fc.loadVal16(v.Args[0])
+					b.LDRR(RegA, RegH)
+					b.ALUR(ALUAdd, RegA)
+					b.ALUR(ALUSbc, RegA)
+					b.LDRR(RegH, RegA)
+					b.LDRR(RegL, RegA)
+				} else {
+					b.LD16Imm(RegHL, 0)
+				}
+				fc.storeVal16(v)
+				return nil
+			}
 			if v.Op == ir.OpShr && cnt >= 8 && cnt <= 11 {
 				fc.loadVal16(v.Args[0])
 				if cnt == 8 {
@@ -1354,7 +1475,7 @@ func (fc *funcCodegen) emitShift(v *ir.Value) error {
 
 	switch sz {
 	case 1:
-		fc.loadVal8(v.Args[1])
+		fc.loadShiftCountClamped(v.Args[1], 8)
 		b.LDRR(RegB, RegA)
 		fc.loadVal8(v.Args[0])
 		done := fc.nextLbl("sh8_done")
@@ -1382,7 +1503,7 @@ func (fc *funcCodegen) emitShift(v *ir.Value) error {
 		return nil
 
 	case 2:
-		fc.loadVal8(v.Args[1])
+		fc.loadShiftCountClamped(v.Args[1], 16)
 		b.PUSH(PushAF)
 		fc.loadVal16(v.Args[0])
 		b.POP(PushAF)
@@ -1402,7 +1523,7 @@ func (fc *funcCodegen) emitShift(v *ir.Value) error {
 		return nil
 
 	case 4:
-		fc.loadVal8(v.Args[1])
+		fc.loadShiftCountClamped(v.Args[1], 32)
 		b.PUSH(PushAF)
 		fc.loadVal32(v.Args[0])
 		b.POP(PushAF)
@@ -2277,6 +2398,71 @@ func (fc *funcCodegen) isRegSafeLoad8(v *ir.Value) bool {
 	return false
 }
 
+// loadPreservesDE reports whether loading v at width sz via loadVal8/loadVal16
+// is guaranteed not to clobber DE/E.
+func (fc *funcCodegen) loadPreservesDE(v *ir.Value, sz int) bool {
+	if v == nil || fc.hasForwarded(v) {
+		return false
+	}
+	u := fc.unwrapSameWidthConv(v)
+	if sz == 1 {
+		if fc.fastNearSlot(u) {
+			return true
+		}
+		if _, _, ok := fc.unwrapRematGlobalLoad(v); ok {
+			return true
+		}
+		if fc.valRemat[v.ID] {
+			switch v.Op {
+			case ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpShr, ir.OpShl:
+				if len(v.Args) == 2 && v.Args[1].Op == ir.OpConstInt {
+					return fc.loadPreservesDE(v.Args[0], 1)
+				}
+			case ir.OpConvert:
+				if len(v.Args) == 1 {
+					src := v.Args[0]
+					if src.Op == ir.OpShr && fc.valRemat[src.ID] && len(src.Args) == 2 &&
+						src.Args[1].Op == ir.OpConstInt && src.Args[1].AuxInt == 8 && z80ValSize(src.Args[0].Type) == 2 {
+						return fc.loadPreservesDE(src.Args[0], 2)
+					}
+					if z80ValSize(src.Type) == 1 {
+						return fc.loadPreservesDE(src, 1)
+					}
+				}
+			}
+		}
+		return false
+	}
+	if sz == 2 {
+		if _, _, ok := constGlobalAddr(u); ok {
+			return true
+		}
+		if fc.isRegBC(u) {
+			return true
+		}
+		switch u.Op {
+		case ir.OpConstInt, ir.OpAddrGlobal, ir.OpAddrFunc:
+			return true
+		case ir.OpLoad:
+			if fc.valRemat[u.ID] {
+				if z80ValSize(u.Type) == 2 {
+					_, _, ok := constGlobalAddr(u.Args[0])
+					return ok
+				}
+				return false
+			}
+		case ir.OpParam:
+			off := fc.paramOff[int(u.AuxInt)]
+			return z80ValSize(u.Type) == 2 && off >= -128 && off+1 <= 127
+		}
+		if !fc.valRemat[u.ID] && z80ValSize(u.Type) == 2 {
+			off := fc.valOff[u.ID]
+			return off >= -128 && off+1 <= 127
+		}
+	}
+	return false
+}
+
 func (fc *funcCodegen) emitCall(v *ir.Value, indirect bool) error {
 	if !indirect && fc.tryEmitHWIntrinsic(v) {
 		return nil
@@ -2342,10 +2528,17 @@ func (fc *funcCodegen) emitCall(v *ir.Value, indirect bool) error {
 					fc.loadVal16(args[1])
 					b.EXDEHL()
 				}
+				saveDE := !fc.loadPreservesDE(args[0], sz0)
+				if saveDE {
+					b.PUSH(PushDE)
+				}
 				if sz0 == 1 {
 					fc.loadVal8(args[0])
 				} else {
 					fc.loadVal16(args[0])
+				}
+				if saveDE {
+					b.POP(PushDE)
 				}
 			} else if sz1 == 1 && fc.fastNearSlot(fc.unwrapSameWidthConv(args[1])) && !fc.forwarded[args[1].ID] {
 				if sz0 == 1 {

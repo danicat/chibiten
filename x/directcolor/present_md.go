@@ -23,10 +23,8 @@ import (
 )
 
 const (
-	dmaBankSize    uint32 = 0x20000
-	dmaBankMask    uint32 = dmaBankSize - 1
-	scdWordRAMBase uint32 = WordRAMBase
-	scdWordRAMEnd  uint32 = WordRAMBase + WordRAM2MSize
+	dmaBankSize uint32 = 0x20000
+	dmaBankMask uint32 = dmaBankSize - 1
 )
 
 // dmaTriggerWord lives in Main WRAM (.bss) so the final CRAM DMA trigger word
@@ -130,10 +128,9 @@ func PresentAddrDMA(screen *chibiten.Screen, srcAddr uint32, cfg Config) error {
 	// so the HBlank trigger window executes with minimum 68000 latency.
 	// Any NewWordRAM1MSurface fits inside one 128 KB bank (zero splits).
 	remaining := uint16(rowOffset(cfg.LineCount))
-	// Apply Sega CD Word RAM +2 B (+1 word) VDP DMA pipeline latch compensation once.
-	curSrc := srcAddr
-	if curSrc >= scdWordRAMBase && curSrc+2 < scdWordRAMEnd {
-		curSrc += 2
+	curSrc, remaining, err := adjustDMASourcePlatform(srcAddr, remaining)
+	if err != nil {
+		return err
 	}
 	wordsToBoundary := (dmaBankSize - (curSrc & dmaBankMask)) >> 1
 	firstChunk := uint32(remaining)

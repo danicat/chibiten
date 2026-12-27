@@ -197,10 +197,13 @@ func (cg *codegen) emitRuntimeHelpers() error {
 	_ = e.Rts()
 
 	// 8. __rt_memcpy(dst, src, len uint32) dst: 4(SP)=dst, 8(SP)=src, 12(SP)=len.
+	// Overlap-safe (memmove semantics): copies backward via -(A0), -(A1) when dst > src && dst-src < len.
 	if err := cg.addSymbol(rtSymMemcpy, SecCode, uint32(e.PC())); err != nil {
 		return err
 	}
 	mcDone := e.NewLabel()
+	mcForward := e.NewLabel()
+	mcBackLoop := e.NewLabel()
 	mcByteLoop := e.NewLabel()
 	mcFastLongs := e.NewLabel()
 	mcTailWords := e.NewLabel()
@@ -209,7 +212,23 @@ func (cg *codegen) emitRuntimeHelpers() error {
 	_ = e.MoveA(SizeL, Disp(4, SP), A1)
 	_ = e.MoveA(SizeL, Disp(8, SP), A0)
 	_ = e.Move(SizeL, Disp(12, SP), Dn(D0))
-	_ = e.BccS(CondEQ, mcDone)
+	_ = e.BccW(CondEQ, mcDone)
+	_ = e.CmpA(SizeL, An(A0), A1)
+	_ = e.BccW(CondEQ, mcDone)
+	_ = e.BccS(CondCS, mcForward) // dst < src -> safe to copy forward
+	_ = e.Move(SizeL, An(A1), Dn(D1))
+	_ = e.Sub(SizeL, An(A0), Dn(D1))
+	_ = e.Cmp(SizeL, Dn(D0), D1)
+	_ = e.BccS(CondHS, mcForward) // dst - src >= len -> non-overlapping
+	_ = e.AddA(SizeL, Dn(D0), A0)
+	_ = e.AddA(SizeL, Dn(D0), A1)
+	_ = e.Bind(mcBackLoop)
+	_ = e.Move(SizeB, PreDec(A0), PreDec(A1))
+	_ = e.SubQ(SizeL, 1, Dn(D0))
+	_ = e.BccS(CondNE, mcBackLoop)
+	_ = e.BraW(mcDone)
+
+	_ = e.Bind(mcForward)
 	_ = e.Move(SizeL, Disp(4, SP), Dn(D1))
 	_ = e.Or(SizeL, Disp(8, SP), Dn(D1))
 	_ = e.BtstImm(0, Dn(D1))

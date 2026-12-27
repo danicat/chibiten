@@ -23,8 +23,8 @@ import (
 )
 
 func platformSRAMSize(engineSize uint32) uint32 {
-	if target.IsSegaCD && !ebitenhost.UnrestrictedDesktop() && engineSize > halmcd.BackupRAMSize {
-		return halmcd.BackupRAMSize
+	if target.IsSegaCD && !ebitenhost.UnrestrictedDesktop() && engineSize > halmcd.BackupRAMUsableSize {
+		return halmcd.BackupRAMUsableSize
 	}
 	return engineSize
 }

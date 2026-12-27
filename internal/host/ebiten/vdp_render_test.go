@@ -1005,3 +1005,93 @@ func TestDynamicDisplayModeAndLayoutTransitions(t *testing.T) {
 		t.Fatalf("restored H40 right edge pixel = (%d,%d,%d), want Red", r, g, b)
 	}
 }
+
+func TestSprite9BitXYWraparoundAndX0MaskParity(t *testing.T) {
+	v := NewVDPRenderer()
+	v.SetDisplayEnabled(true)
+	v.SetPaletteColor(0, 0, 0, 0, 0)
+	v.SetPaletteColor(0, 1, 7, 0, 0) // Red
+	v.SetPaletteColor(0, 2, 0, 7, 0) // Green
+	v.SetPaletteColor(0, 3, 0, 0, 7) // Blue
+	v.LoadTile(1, solidTile(1))
+	v.LoadTile(2, solidTile(2))
+	v.LoadTile(3, solidTile(3))
+
+	// Sprite 0: Red at (16, 40) -> sets seenNonZeroX = true on scanlines 40..47.
+	// Sprite 1: x = 384 -> rawX = (384+128)&0x1FF = 0! Must act as hardware X=0 mask on y=40..47!
+	// Sprite 2: Green at (60, 40) -> must be masked out by Sprite 1!
+	// Sprite 3: Blue at x = 512+80 (rawX = (592+128)&0x3FF = 720 -> 9-bit = 208 -> sx = 80),
+	//           y = 512+80 (rawY = (592+128)&0x3FF = 720 -> 9-bit = 208 -> sy = 80) -> wraps to (80, 80)!
+	v.WriteSATEntry(0, 40+128, 1, PackCell(1, 0, false, false, true), 16+128)
+	v.WriteSATEntry(1, 40+128, 2, PackCell(2, 0, false, false, true), 384+128) // bit 9 set: 0x0200 -> 9-bit 0!
+	v.WriteSATEntry(2, 40+128, 3, PackCell(2, 0, false, false, true), 60+128)
+	v.WriteSATEntry(3, 512+80+128, 0, PackCell(3, 0, false, false, true), 512+80+128)
+	v.RenderFrame()
+
+	if r, g, b, _ := pixelRGBA(v, 16, 40); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("sprite 0 got (%d,%d,%d), want Red", r, g, b)
+	}
+	if r, g, b, _ := pixelRGBA(v, 60, 40); r != 0 || g != 0 || b != 0 {
+		t.Fatalf("sprite 2 after x=384 (rawX=0x200->0) mask got (%d,%d,%d), want Black backdrop", r, g, b)
+	}
+	if r, g, b, _ := pixelRGBA(v, 80, 80); r != 0 || g != 0 || b != 255 {
+		t.Fatalf("9-bit wrapped sprite 3 at (80,80) got (%d,%d,%d), want Blue", r, g, b)
+	}
+
+	// Interlace Mode 2 preserves 10-bit Y (y=320 -> rawY = 320+256 = 576 = 0x0240, bit 9 must NOT be stripped).
+	v.Reset()
+	v.SetDisplayEnabled(true)
+	v.SetDisplayMode(false, true)
+	v.SetPaletteColor(0, 1, 7, 0, 0)
+	// Interlace2 tile 1 occupies VRAM tiles 2..3 (bytes 64..127).
+	v.LoadTile(2, solidTile(1))
+	v.LoadTile(3, solidTile(1))
+	v.WriteSATEntry(0, 320+256, 0, PackCell(1, 0, false, false, true), 40+128)
+	v.RenderFrame()
+	// Interlaced line 320 averages into FrameRGBA row 160; non-interlaced 9-bit truncation would wrongly land at y=-192.
+	if r, g, b, _ := pixelRGBA(v, 40, 160); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("Interlace2 10-bit Y sprite at row 160 got (%d,%d,%d), want Red", r, g, b)
+	}
+}
+
+func TestVScroll2TileAlignsWithFineHScroll(t *testing.T) {
+	v := NewVDPRenderer()
+	v.SetDisplayEnabled(true)
+	v.SetPaletteColor(0, 0, 0, 0, 0)
+	v.SetPaletteColor(0, 1, 7, 0, 0) // Red (row 0 of tile col 0)
+	v.SetPaletteColor(0, 2, 0, 7, 0) // Green (row 1 of tile col 0)
+	v.SetPaletteColor(0, 3, 0, 0, 7) // Blue (row 1 of tile col 1)
+	v.LoadTile(1, solidTile(1))
+	v.LoadTile(2, solidTile(2))
+	v.LoadTile(3, solidTile(3))
+
+	// Plane A 2-cell column 0 (cells x=0..1): row 0 = Red, row 1 = Green.
+	// Plane A 2-cell column 1 (cells x=2..3): row 0 = Red, row 1 = Blue.
+	v.SetTileCell(VRAMPlaneABase, 0, 0, PackCell(1, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 1, 0, PackCell(1, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 0, 1, PackCell(2, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 1, 1, PackCell(2, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 2, 0, PackCell(1, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 3, 0, PackCell(1, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 2, 1, PackCell(3, 0, false, false, false))
+	v.SetTileCell(VRAMPlaneABase, 3, 1, PackCell(3, 0, false, false, false))
+
+	// Shift Plane A right by hScrollA = +8 (fine = 8):
+	// Plane A column 0 (cells 0..1) spans screen x = 8..23, and column 1 (cells 2..3) spans x = 24..39.
+	// Set VSRAM column 0 vScrollA = 0 (shows row 0 Red) and column 1 vScrollA = 8 (shows row 1 Blue).
+	v.VDPSetScrollMode(uint8(HScrollFull), uint8(VScroll2Tile))
+	v.SetScrollFull(false, 8, 0)
+	v.SetVScrollColumn(0, 0, 0)
+	v.SetVScrollColumn(1, 8, 0)
+	v.RenderFrame()
+
+	// Screen x=18 lies inside Plane A's 2-cell column 0 (x=8..23): must use VSRAM col 0 (Red),
+	// NOT fixed x>>4 == 1 (Green)!
+	if r, g, b, _ := pixelRGBA(v, 18, 2); r != 255 || g != 0 || b != 0 {
+		t.Fatalf("fine HScroll=+8 pixel x=18 (col 0) got (%d,%d,%d), want Red", r, g, b)
+	}
+	// Screen x=26 lies inside Plane A's 2-cell column 1 (x=24..39): must use VSRAM col 1 (Blue)!
+	if r, g, b, _ := pixelRGBA(v, 26, 2); r != 0 || g != 0 || b != 255 {
+		t.Fatalf("fine HScroll=+8 pixel x=26 (col 1) got (%d,%d,%d), want Blue", r, g, b)
+	}
+}

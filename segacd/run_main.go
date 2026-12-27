@@ -72,45 +72,23 @@ func (c *MainContext) platformASICImage() string {
 	return reg.MakeString(c.wordRAMBase+c.plan.ASICImageOffset, c.plan.ASICImageSize)
 }
 
-const mode2MShadowCap = 1280
-
-// mode2MShadow lives in .bss outside dualMainFrameGame so runMainHW's struct
-// literal does not allocate a 1.25 KB temporary on the 68000 stack.
-var mode2MShadow [mode2MShadowCap]byte
-
 type dualMainFrameGame struct {
-	cfg                     Config
-	plan                    ResolvedPlan
-	frameSize               uint32
-	appPtr                  *uint8
-	initFn                  func(*uint8, *MainContext) error
-	drawFn                  func(*uint8, *MainContext, uint32)
-	ctx                     MainContext
-	mode                    WordRAMMode
-	lastSeq                 uint8
-	inFlight                bool
-	hasNextFrame            bool
-	wantMode2M              bool
-	wantMode1M              bool
-	initDone                bool
-	mode2MHasShadow         bool
-	mode2MLastTileStageUsed uint32
-	frameSeq                uint32
-}
-
-func copyWordRAMToShadow(dst []byte, srcAddr, length uint32) {
-	if length == 0 {
-		return
-	}
-	i := uint32(0)
-	for ; i+1 < length; i += 2 {
-		w := reg.Read16(srcAddr + i)
-		dst[i] = byte(w >> 8)
-		dst[i+1] = byte(w)
-	}
-	if i < length {
-		dst[i] = reg.Read8(srcAddr + i)
-	}
+	cfg            Config
+	plan           ResolvedPlan
+	frameSize      uint32
+	appPtr         *uint8
+	initFn         func(*uint8, *MainContext) error
+	drawFn         func(*uint8, *MainContext, uint32)
+	ctx            MainContext
+	mode           WordRAMMode
+	lastSeq        uint8
+	inFlight       bool
+	hasNextFrame   bool
+	wantMode2M     bool
+	wantMode1M     bool
+	csbSwapPending bool
+	initDone       bool
+	frameSeq       uint32
 }
 
 var activeDualMain dualMainFrameGame
@@ -121,13 +99,16 @@ func (g *dualMainFrameGame) Layout(outsideWidth, outsideHeight int) (int, int) {
 }
 
 func (g *dualMainFrameGame) applySubStatus(st mcd.DualStatus) {
-	g.ctx.tileStageUsed = uint32(st.TileStageUsed)
-	g.ctx.mirroredCSBLen = uint32(st.MirroredCSBLen)
+	g.ctx.tileStageUsed = st.TileStageUsed
+	g.ctx.mirroredCSBLen = st.MirroredCSBLen
 	g.ctx.hasAudioCue = (st.Flags & mcd.DualSubFlagAudioCue) != 0
 	if g.ctx.hasAudioCue {
 		g.ctx.audioCue = AudioCue{Cmd: st.AudioCueCmd, Arg: st.AudioCueArg}
 	} else {
 		g.ctx.audioCue = AudioCue{}
+	}
+	if (st.Flags & mcd.DualSubFlagCSBDirty) != 0 {
+		g.csbSwapPending = true
 	}
 	if (st.Flags & mcd.DualSubFlagWant2M) != 0 {
 		g.wantMode2M = true
@@ -169,13 +150,11 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 	if g.mode == Mode1M && g.wantMode2M {
 		g.mode = Mode2M
 		g.wantMode2M = false
-		g.mode2MHasShadow = false
-		g.mode2MLastTileStageUsed = 0
+		g.csbSwapPending = false
 	} else if g.mode == Mode2M && g.wantMode1M {
 		g.mode = Mode1M
 		g.wantMode1M = false
-		g.mode2MHasShadow = false
-		g.mode2MLastTileStageUsed = 0
+		g.csbSwapPending = false
 		returning1M = true
 	}
 
@@ -183,25 +162,13 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 	g.lastSeq = seq
 
 	if g.mode == Mode2M {
-		// WRAM-resident Main-68K keeps VBlank/HBlank interrupts live while Sub-68K owns 2M Word RAM.
-		// Assert Z80 BUSREQ ONLY when a mirrored .CSB bank resides in Word RAM, for the Sub window.
+		// Lockstep 2M Word RAM frame (100% parity with Desktop Mode2M):
+		// Main stays live in WRAM (VBlank/HBlank active), pauses Z80 BUSREQ ONLY when
+		// MirroredCSBSize > 0, waits for Sub-68K + ASIC to finish and return RET=1,
+		// then draws Frame N directly from Main-owned 2M Word RAM (FrameState, TileStage,
+		// and ASICImage are all guaranteed fresh and never dropped or overwritten).
 		needZ80Pause := g.plan.MirroredCSBSize > 0
-		canPipeline2M := !g.cfg.Lockstep && g.frameSize <= mode2MShadowCap
 		in2MAlready := mcd.MainWordRAMMode() == mcd.WordRAM2M
-
-		// If the previous 2M frame staged tiles in 2M Word RAM, draw it BEFORE handing 2M to Sub
-		// so Main reads TileStage cleanly before Sub overwrites it.
-		drewBeforeSub := false
-		if canPipeline2M && g.mode2MHasShadow && in2MAlready && g.mode2MLastTileStageUsed > 0 {
-			g.ctx.mode = Mode2M
-			g.ctx.bank = 0
-			g.ctx.wordRAMBase = mcd.MainWordRAM2MCDBoot
-			g.ctx.frameSeq = g.frameSeq
-			if g.drawFn != nil {
-				g.drawFn(g.appPtr, &g.ctx, mcd.MainWordRAM2MCDBoot)
-			}
-			drewBeforeSub = true
-		}
 
 		if needZ80Pause {
 			md.Z80BusPin()
@@ -215,7 +182,7 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 				Pad0:      p0,
 				Pad1:      p1,
 				FrameSeq:  uint16(g.frameSeq),
-				FrameSize: uint16(g.frameSize),
+				FrameSize: g.frameSize,
 			})
 			err = mcd.DualMainWaitWordRAMMode(mcd.WordRAM2M)
 			if err == nil && mcd.HasWordRAMMain() {
@@ -228,21 +195,8 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 				Pad0:      p0,
 				Pad1:      p1,
 				FrameSeq:  uint16(g.frameSeq),
-				FrameSize: uint16(g.frameSize),
+				FrameSize: g.frameSize,
 			})
-		}
-
-		// Pipelined 2M: draw Frame N-1 from Main WRAM shadow IN PARALLEL while Sub runs Frame N + ASIC!
-		drewInParallel := false
-		if err == nil && canPipeline2M && g.mode2MHasShadow && in2MAlready && !drewBeforeSub {
-			g.ctx.mode = Mode2M
-			g.ctx.bank = 0
-			g.ctx.wordRAMBase = mcd.MainWordRAM2MCDBoot
-			g.ctx.frameSeq = g.frameSeq
-			if g.drawFn != nil {
-				g.drawFn(g.appPtr, &g.ctx, reg.BytesDataAddr(mode2MShadow[:]))
-			}
-			drewInParallel = true
 		}
 
 		var st mcd.DualStatus
@@ -267,16 +221,7 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		g.ctx.bank = 0
 		g.ctx.wordRAMBase = mcd.MainWordRAM2MCDBoot
 		g.ctx.frameSeq = g.frameSeq
-
-		if canPipeline2M {
-			copyWordRAMToShadow(mode2MShadow[:], mcd.MainWordRAM2MCDBoot, g.frameSize)
-			g.mode2MHasShadow = true
-			g.mode2MLastTileStageUsed = uint32(st.TileStageUsed)
-			g.frameSeq++
-			return nil
-		}
-
-		if !drewBeforeSub && !drewInParallel && g.drawFn != nil {
+		if g.drawFn != nil {
 			g.drawFn(g.appPtr, &g.ctx, mcd.MainWordRAM2MCDBoot)
 		}
 		g.frameSeq++
@@ -296,7 +241,7 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 			Pad0:      p0,
 			Pad1:      p1,
 			FrameSeq:  uint16(g.frameSeq),
-			FrameSize: uint16(g.frameSize),
+			FrameSize: g.frameSize,
 		})
 		st, err := mcd.DualMainWaitAck(seq)
 		if needZ80Pause {
@@ -329,7 +274,7 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 			Pad0:      p0,
 			Pad1:      p1,
 			FrameSeq:  uint16(g.frameSeq),
-			FrameSize: uint16(g.frameSize),
+			FrameSize: g.frameSize,
 		})
 		st, err := mcd.DualMainWaitAck(seq)
 		if err != nil {
@@ -357,18 +302,29 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 			Pad0:      p0,
 			Pad1:      p1,
 			FrameSeq:  uint16(g.frameSeq),
-			FrameSize: uint16(g.frameSize),
+			FrameSize: g.frameSize,
 		})
 	} else {
 		oldBank := mcd.MainWordRAMBank()
+		// If Sub updated MirroredCSB in its bank on the previous frame, pin Z80 BUSREQ
+		// across the ~1 us bank flip so Z80 never tears across mismatched .CSB banks.
+		guardCSBSwap := g.csbSwapPending && g.plan.MirroredCSBSize > 0
+		g.csbSwapPending = false
+		if guardCSBSwap {
+			md.Z80BusPin()
+		}
 		mcd.DualMainSendCommand(seq, mcd.DualCommand{
 			Cmd:       mcd.DualCmdSwapAndStep,
 			Pad0:      p0,
 			Pad1:      p1,
 			FrameSeq:  uint16(g.frameSeq),
-			FrameSize: uint16(g.frameSize),
+			FrameSize: g.frameSize,
 		})
-		if _, err := mcd.DualMainWaitBankFlip(oldBank); err != nil {
+		_, flipErr := mcd.DualMainWaitBankFlip(oldBank)
+		if guardCSBSwap {
+			md.Z80BusUnpin()
+		}
+		if flipErr != nil {
 			return ErrWordRAMTimeout
 		}
 	}
@@ -429,7 +385,7 @@ func runMainHW(
 			mode:           cfg.Mode,
 			bank:           mcd.MainWordRAMBank(),
 			wordRAMBase:    wordBase,
-			mirroredCSBLen: uint32(bootStatus.MirroredCSBLen),
+			mirroredCSBLen: bootStatus.MirroredCSBLen,
 		},
 	}
 	return chibiten.RunFrame(&activeDualMain)

@@ -466,13 +466,28 @@ func TestSegaCDSPIPCHandlers(t *testing.T) {
 		"CMPI.W #$0003, D0 (WordRAMSwap)": {0x0C, 0x40, 0x00, 0x03},
 		"CMPI.W #$0013, D0 (CDFade)":      {0x0C, 0x40, 0x00, 0x13},
 		"CMPI.W #$0043, D0 (PCMLoadDisc)": {0x0C, 0x40, 0x00, 0x43},
-		"FDRSET (0x0008)":                 {0x30, 0x3C, 0x00, 0x08},
-		"FDRCHG (0x0009)":                 {0x30, 0x3C, 0x00, 0x09},
+		"FDRSET (0x0085)":                 {0x30, 0x3C, 0x00, 0x85},
+		"FDRCHG (0x0086)":                 {0x30, 0x3C, 0x00, 0x86},
+		"BRMFORMAT (0x0006)":              {0x30, 0x3C, 0x00, 0x06},
+		"1M->2M MODE=0+RET=1":             {0x02, 0x00, 0x00, 0xFB, 0x00, 0x00, 0x00, 0x01},
 		"BCHG #0, $00FF8003 (1M swap)":    {0x08, 0x79, 0x00, 0x00, 0x00, 0xFF, 0x80, 0x03},
 	} {
 		if !bytes.Contains(sp, seq) {
 			t.Fatalf("SP missing %s (% X)", name, seq)
 		}
+	}
+	// Regression P0-S1 / P0-A1: SP must NEVER emit ROMPAUSEON (0x0008) or ROMPAUSEOFF (0x0009) as FDRSET/FDRCHG.
+	for name, bad := range map[string][]byte{
+		"wrong FDRSET 0x0008": {0x30, 0x3C, 0x00, 0x08},
+		"wrong FDRCHG 0x0009": {0x30, 0x3C, 0x00, 0x09},
+	} {
+		if bytes.Contains(sp, bad) {
+			t.Fatalf("SP still contains %s (% X)", name, bad)
+		}
+	}
+	// Regression P0-S3: SP must NEVER clear MODE bit 2 via bare BCLR #2,$00FF8003 without setting RET=1.
+	if bytes.Contains(sp, []byte{0x08, 0xB9, 0x00, 0x02, 0x00, 0xFF, 0x80, 0x03}) {
+		t.Fatalf("SP still uses bare BCLR #2,$00FF8003 in WordRAMMode (can deadlock with RET=0)")
 	}
 }
 
@@ -758,5 +773,54 @@ func TestBuildDualCPUSegaCDSPAndSubBinary(t *testing.T) {
 	tooBig[1] = 0x75
 	if _, _, err := BuildSegaCDSubBinary(SegaCDSubConfig{Code: tooBig}); err == nil {
 		t.Fatal("expected PRG-RAM overflow error for 500 KB SUB.BIN")
+	}
+}
+
+func TestSegaCDWRAMTrampolineResetReleaseAndPriorBusReqPreservation(t *testing.T) {
+	// Regression P0-A3: WRAM trampoline must release Z80 RESET ($A11200=$0100) before
+	// polling BUSREQ, preserve prior BUSREQ state across the handoff, and fit in <= 120 bytes.
+	blob, err := emitSegaCDWRAMTrampolineBlob()
+	if err != nil {
+		t.Fatalf("emitSegaCDWRAMTrampolineBlob: %v", err)
+	}
+	if len(blob) > int(SegaCDWRAMDataStart-SegaCDWRAMVBlankISRAddr) {
+		t.Fatalf("WRAM trampoline len = %d, exceeds %d-byte slot", len(blob), SegaCDWRAMDataStart-SegaCDWRAMVBlankISRAddr)
+	}
+	tramp := blob[12:]
+	// Base A0 = $00A1200F; -$0F0F(A0) = $A11100 (read prior BUSREQ), -$0E0F(A0) = $A11200 (release Z80 RESET).
+	readPrior := []byte{0x10, 0x28, 0xF0, 0xF1}              // MOVE.B -$0F0F(A0), D0
+	rorBit := []byte{0xE2, 0x58}                             // ROR.W #1, D0
+	relReset := []byte{0x31, 0x7C, 0x01, 0x00, 0xF1, 0xF1}   // MOVE.W #$0100, -$0E0F(A0)
+	waitBus := []byte{0x08, 0x39, 0x00, 0x00, 0x00, 0xA1, 0x11, 0x00}
+	tstSkip := []byte{0x4A, 0x40, 0x6A}                      // TST.W D0; BPL.S skipRelease
+	for name, seq := range map[string][]byte{
+		"read prior BUSREQ": readPrior,
+		"ROR.W #1, D0":      rorBit,
+		"release Z80 RESET": relReset,
+		"TST.W D0; BPL.S":   tstSkip,
+	} {
+		if !bytes.Contains(tramp, seq) {
+			t.Fatalf("trampoline missing %s (% X)", name, seq)
+		}
+	}
+	if bytes.Index(tramp, relReset) >= bytes.Index(tramp, waitBus) {
+		t.Fatal("Z80 RESET release must precede BUSREQ poll loop")
+	}
+}
+
+func TestSegaCDSPBURAMAutoFormatAndOffsetZeroRMW(t *testing.T) {
+	// Regression P0-S2: SP must auto-format unformatted BRAM (BRMINIT -> BRMFORMAT $0006)
+	// and use RMW for offset==0 writes smaller than 8000 bytes (fast path only for CMPI.W #8000, D5).
+	sp, err := BuildDefaultSegaCDSP()
+	if err != nil {
+		t.Fatalf("BuildDefaultSegaCDSP: %v", err)
+	}
+	// CMPI.W #8000, D5 = 0C 45 1F 40 (only full 8000-byte clear takes the direct overwrite fast path).
+	if !bytes.Contains(sp, []byte{0x0C, 0x45, 0x1F, 0x40}) {
+		t.Fatal("SP BURAMWrite missing CMPI.W #8000, D5 guard for offset==0 RMW preservation")
+	}
+	// scdSubBURAMInited flag address $00007836 must be cleared in SP_INIT and set by lblEnsureBURAMInit.
+	if !bytes.Contains(sp, []byte{0x00, 0x00, 0x78, 0x36}) {
+		t.Fatal("SP missing scdSubBURAMInited ($00007836) BRMINIT/BRMFORMAT auto-init state")
 	}
 }

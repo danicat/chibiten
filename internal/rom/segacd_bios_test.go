@@ -1369,3 +1369,47 @@ func TestSubBIOSIntro1MSimulation(t *testing.T) {
 		t.Fatalf("Sub-68K $B9 peak %d cycles (%.2f ms) exceeds 10.4 ms safety target (60 FPS budget = 16.67 ms)", maxStepCyc, float64(maxStepCyc)/12500.0)
 	}
 }
+
+func TestCleanRoomMainBIOSInitializesZ80RAMIdleLoop(t *testing.T) {
+	// Regression P1-S12: Clean-room Main BIOS must initialize Z80 RAM ($00A00000..$00A00002)
+	// with DI; JR -2 (0xF3, 0x18, 0xFE) after bus grant so Z80 never executes garbage if released.
+	bios, err := BuildCleanRoomSegaCDBIOS()
+	if err != nil {
+		t.Fatalf("BuildCleanRoomSegaCDBIOS: %v", err)
+	}
+	// MOVE.B #$F3,$00A00000; MOVE.B #$18,$00A00001; MOVE.B #$FE,$00A00002
+	idleSeq := []byte{
+		0x13, 0xFC, 0x00, 0xF3, 0x00, 0xA0, 0x00, 0x00,
+		0x13, 0xFC, 0x00, 0x18, 0x00, 0xA0, 0x00, 0x01,
+		0x13, 0xFC, 0x00, 0xFE, 0x00, 0xA0, 0x00, 0x02,
+	}
+	if !bytes.Contains(bios, idleSeq) {
+		t.Fatal("Main BIOS missing Z80 RAM DI;JR-2 init sequence at $00A00000..$00A00002")
+	}
+	// Also verify UI bootHelper includes the same Z80 RAM idle loop init.
+	uiUnit := &m68k.CompiledUnit{Code: []byte{0x4E, 0x75}}
+	biosUI, err := BuildCleanRoomSegaCDBIOSWithUI(uiUnit)
+	if err != nil {
+		t.Fatalf("BuildCleanRoomSegaCDBIOSWithUI: %v", err)
+	}
+	if !bytes.Contains(biosUI[scdBIOSUIHelperBootOff:scdBIOSUIEntryTrampOff], idleSeq) {
+		t.Fatal("UI BIOS bootHelper missing Z80 RAM DI;JR-2 init sequence at $00A00000..$00A00002")
+	}
+}
+
+func TestCleanRoomSubBIOSStackHeadroom(t *testing.T) {
+	// Regression P1-S13: Sub-CPU BIOS stack must have >= 1024 bytes of headroom above
+	// BIOS vars / CDC FIFO ($5A00..$5AFF) and stay at or below the $5F00 jump table.
+	if scdBIOSSubInitialSSP > scdSubBIOSReset {
+		t.Fatalf("scdBIOSSubInitialSSP 0x%08X overlaps $5F00 jump table", scdBIOSSubInitialSSP)
+	}
+	varsEnd := scdBIOSSubVarsBase + 256
+	fifoEnd := scdBIOSSubCDCFIFOBuf + 32
+	if fifoEnd > varsEnd {
+		t.Fatalf("CDC FIFO end 0x%08X exceeds 256B BIOS vars end 0x%08X", fifoEnd, varsEnd)
+	}
+	headroom := scdBIOSSubInitialSSP - varsEnd
+	if headroom < 1024 {
+		t.Fatalf("Sub-CPU BIOS stack headroom = %d bytes, want >= 1024 bytes", headroom)
+	}
+}

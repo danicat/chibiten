@@ -102,6 +102,34 @@ func TestTransferValidate(t *testing.T) {
 	if err := zero.Validate(); !errors.Is(err, ErrInvalidSize) {
 		t.Fatalf("expected ErrInvalidSize, got %v", err)
 	}
+
+	// Sega 32X SDRAM transfers require BOTH SrcAddr and DstAddr to be 4-byte aligned.
+	sdramOK := Transfer{
+		SrcAddr:   0x06000100,
+		DstAddr:   0x26000200,
+		WordCount: 16,
+		Stride:    4,
+		Target:    TargetM32XSDRAM,
+	}
+	if err := sdramOK.Validate(); err != nil {
+		t.Fatalf("aligned 32X SDRAM transfer rejected: %v", err)
+	}
+	badSrc := sdramOK
+	badSrc.SrcAddr = 0x06000102
+	if err := badSrc.Validate(); !errors.Is(err, ErrUnaligned) {
+		t.Fatalf("unaligned 32X SDRAM SrcAddr got %v, want ErrUnaligned", err)
+	}
+	badDst := sdramOK
+	badDst.DstAddr = 0x26000202
+	if err := badDst.Validate(); !errors.Is(err, ErrUnaligned) {
+		t.Fatalf("unaligned 32X SDRAM DstAddr got %v, want ErrUnaligned", err)
+	}
+	badBoth := sdramOK
+	badBoth.SrcAddr = 0x06000101
+	badBoth.DstAddr = 0x26000203
+	if err := badBoth.Validate(); !errors.Is(err, ErrUnaligned) {
+		t.Fatalf("unaligned 32X SDRAM both addrs got %v, want ErrUnaligned", err)
+	}
 }
 
 func TestCacheOps(t *testing.T) {
