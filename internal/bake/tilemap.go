@@ -55,14 +55,22 @@ type tmjMap struct {
 }
 
 type tmjTileset struct {
-	FirstGID   uint32 `json:"firstgid"`
-	Source     string `json:"source,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Image      string `json:"image,omitempty"`
-	TileWidth  int    `json:"tilewidth,omitempty"`
-	TileHeight int    `json:"tileheight,omitempty"`
-	Columns    int    `json:"columns,omitempty"`
-	TileCount  int    `json:"tilecount,omitempty"`
+	FirstGID   uint32    `json:"firstgid"`
+	Source     string    `json:"source,omitempty"`
+	Name       string    `json:"name,omitempty"`
+	Image      string    `json:"image,omitempty"`
+	TileWidth  int       `json:"tilewidth,omitempty"`
+	TileHeight int       `json:"tileheight,omitempty"`
+	Columns    int       `json:"columns,omitempty"`
+	TileCount  int       `json:"tilecount,omitempty"`
+	Tiles      []tmjTile `json:"tiles,omitempty"`
+}
+
+type tmjTile struct {
+	ID         int           `json:"id"`
+	Type       string        `json:"type,omitempty"`
+	Class      string        `json:"class,omitempty"`
+	Properties []tmjProperty `json:"properties,omitempty"`
 }
 
 type tmjLayer struct {

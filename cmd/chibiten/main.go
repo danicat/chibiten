@@ -23,7 +23,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/danicat/chibiten/internal/bake"
 	"github.com/danicat/chibiten/internal/checker"
 	"github.com/danicat/chibiten/internal/compiler"
 )
@@ -85,6 +84,7 @@ func printUsage(w io.Writer) {
 	writeln(w, "  chibiten check [-target megadrive|z80|segacd] [-profile] [-top N] [segacd dual-cpu flags] <pkg...>")
 	writeln(w, "  chibiten build [-target megadrive|z80|segacd] [-o out.md|out.iso] [-title TITLE] [-sram] [segacd flags] <pkg...>")
 	writeln(w, "  chibiten bake [-o FILE] [-pkg PKG] <manifest.json>")
+	writeln(w, "  chibiten bake discpack -o DIR [-vblank-budget BYTES] <authoring-dir-or-manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
 	writeln(w, "  chibiten bios [build] [-o FILE] [-minimal] [-directcolor]")
 	writeln(w, "  chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot FRAMES] [-out DIR] [-input SPEC] [-json] <rom-or-cue>")
@@ -537,39 +537,6 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	writef(stdout, "Built %s (%s): %d bytes (code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
 		resolvedOut, res.Target, len(res.ROM), len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes)
-	return 0
-}
-
-func runBake(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("bake", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	outGo := fs.String("o", "", "output generated Go file path (default assets_gen.go)")
-	pkgName := fs.String("pkg", "", "target Go package name override")
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-	rest := fs.Args()
-	if len(rest) != 1 {
-		writeln(stderr, "chibiten bake: expected single <manifest.json> path (usage: chibiten bake [-o FILE] [-pkg PKG] <manifest.json>)")
-		return 1
-	}
-
-	res, err := bake.BakeFile(rest[0], bake.Options{
-		PackageName: *pkgName,
-		OutputGo:    *outGo,
-	})
-	if err != nil {
-		writeln(stderr, err)
-		return 1
-	}
-
-	palSummary := "none"
-	if len(res.Summary.PaletteSummaries) > 0 {
-		palSummary = strings.Join(res.Summary.PaletteSummaries, ", ")
-	}
-	writef(stdout, "Baked %s: tiles=%d unique (%d active incl. blank Tile 0), palettes=[%s], scenes=%d, maps=%d, audio=%d\n",
-		res.OutputGoPath, res.Summary.UniqueTiles, res.Summary.ActiveTiles, palSummary,
-		res.Summary.SceneCount, res.Summary.TilemapCount, res.Summary.AudioCount)
 	return 0
 }
 

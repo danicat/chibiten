@@ -1136,9 +1136,9 @@ func validateXGCBytes(xgc []byte, filename string) error {
 	return nil
 }
 
-func decodeAndResampleWAVTo8U11025(raw []byte, filename string) ([]byte, error) {
+func decodeWAVToMonoFloat(raw []byte, filename string) ([]float64, uint32, error) {
 	if len(raw) < 12 || string(raw[0:4]) != "RIFF" || string(raw[8:12]) != "WAVE" {
-		return nil, fmt.Errorf("bake: WAV %q missing RIFF/WAVE header", filename)
+		return nil, 0, fmt.Errorf("bake: WAV %q missing RIFF/WAVE header", filename)
 	}
 
 	var (
@@ -1157,13 +1157,13 @@ func decodeAndResampleWAVTo8U11025(raw []byte, filename string) ([]byte, error) 
 		chunkSize := int(binary.LittleEndian.Uint32(raw[pos+4 : pos+8]))
 		pos += 8
 		if chunkSize < 0 || pos+chunkSize > len(raw) {
-			return nil, fmt.Errorf("bake: WAV %q truncated %q chunk at offset %d", filename, chunkID, pos-8)
+			return nil, 0, fmt.Errorf("bake: WAV %q truncated %q chunk at offset %d", filename, chunkID, pos-8)
 		}
 		chunk := raw[pos : pos+chunkSize]
 		switch chunkID {
 		case "fmt ":
 			if len(chunk) < 16 {
-				return nil, fmt.Errorf("bake: WAV %q fmt chunk too short (%d bytes)", filename, len(chunk))
+				return nil, 0, fmt.Errorf("bake: WAV %q fmt chunk too short (%d bytes)", filename, len(chunk))
 			}
 			audioFormat = binary.LittleEndian.Uint16(chunk[0:2])
 			numChannels = binary.LittleEndian.Uint16(chunk[2:4])
@@ -1181,34 +1181,34 @@ func decodeAndResampleWAVTo8U11025(raw []byte, filename string) ([]byte, error) 
 	}
 
 	if !hasFmt {
-		return nil, fmt.Errorf("bake: WAV %q missing fmt chunk", filename)
+		return nil, 0, fmt.Errorf("bake: WAV %q missing fmt chunk", filename)
 	}
 	if !hasData {
-		return nil, fmt.Errorf("bake: WAV %q missing data chunk", filename)
+		return nil, 0, fmt.Errorf("bake: WAV %q missing data chunk", filename)
 	}
 	if numChannels < 1 || numChannels > 2 {
-		return nil, fmt.Errorf("bake: WAV %q unsupported channel count %d (expected 1 or 2)", filename, numChannels)
+		return nil, 0, fmt.Errorf("bake: WAV %q unsupported channel count %d (expected 1 or 2)", filename, numChannels)
 	}
 	if sampleRate == 0 {
-		return nil, fmt.Errorf("bake: WAV %q sample rate must be > 0", filename)
+		return nil, 0, fmt.Errorf("bake: WAV %q sample rate must be > 0", filename)
 	}
 	switch audioFormat {
 	case 1:
 		if bitsPerSample != 8 && bitsPerSample != 16 && bitsPerSample != 24 && bitsPerSample != 32 {
-			return nil, fmt.Errorf("bake: WAV %q unsupported PCM bit depth %d (expected 8, 16, 24, or 32)", filename, bitsPerSample)
+			return nil, 0, fmt.Errorf("bake: WAV %q unsupported PCM bit depth %d (expected 8, 16, 24, or 32)", filename, bitsPerSample)
 		}
 	case 3:
 		if bitsPerSample != 32 {
-			return nil, fmt.Errorf("bake: WAV %q unsupported IEEE float bit depth %d (expected 32)", filename, bitsPerSample)
+			return nil, 0, fmt.Errorf("bake: WAV %q unsupported IEEE float bit depth %d (expected 32)", filename, bitsPerSample)
 		}
 	default:
-		return nil, fmt.Errorf("bake: WAV %q unsupported audio format %d (expected PCM=1 or float=3)", filename, audioFormat)
+		return nil, 0, fmt.Errorf("bake: WAV %q unsupported audio format %d (expected PCM=1 or float=3)", filename, audioFormat)
 	}
 
 	bytesPerSample := int(bitsPerSample) / 8
 	frameSize := bytesPerSample * int(numChannels)
 	if len(dataBytes) < frameSize || len(dataBytes)%frameSize != 0 {
-		return nil, fmt.Errorf("bake: WAV %q data length %d is invalid for %d-byte sample frames", filename, len(dataBytes), frameSize)
+		return nil, 0, fmt.Errorf("bake: WAV %q data length %d is invalid for %d-byte sample frames", filename, len(dataBytes), frameSize)
 	}
 
 	inFrames := len(dataBytes) / frameSize
@@ -1222,6 +1222,15 @@ func decodeAndResampleWAVTo8U11025(raw []byte, filename string) ([]byte, error) 
 		}
 		mono[i] = sum / float64(numChannels)
 	}
+	return mono, sampleRate, nil
+}
+
+func decodeAndResampleWAVTo8U11025(raw []byte, filename string) ([]byte, error) {
+	mono, sampleRate, err := decodeWAVToMonoFloat(raw, filename)
+	if err != nil {
+		return nil, err
+	}
+	inFrames := len(mono)
 
 	if sampleRate == SFXSampleRate {
 		out := make([]byte, inFrames)

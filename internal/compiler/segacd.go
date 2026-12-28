@@ -28,6 +28,7 @@ import (
 	"github.com/danicat/chibiten/internal/arch/z80"
 	"github.com/danicat/chibiten/internal/checker"
 	"github.com/danicat/chibiten/internal/ir"
+	"github.com/danicat/chibiten/internal/redbook"
 	"github.com/danicat/chibiten/internal/rom"
 )
 
@@ -1065,7 +1066,7 @@ func cuePathForISO(isoPath string) string {
 	return isoPath + ".cue"
 }
 
-const cddaFrameBytes = 2352
+const cddaFrameBytes = redbook.FrameBytes
 
 // stageSegaCDAudioTracks converts existing .wav audio tracks to 2352-byte aligned
 // raw 16-bit LE stereo PCM .bin files next to the output ISO and returns relative
@@ -1133,48 +1134,6 @@ func stageSegaCDAudioTracks(outDir string, tracks []string) ([]string, error) {
 }
 
 func extractWAVPCMData(wav []byte) ([]byte, error) {
-	if len(wav) < 44 || string(wav[0:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
-		return nil, fmt.Errorf("not a RIFF/WAVE file")
-	}
-	var (
-		hasFmt  bool
-		pcmData []byte
-	)
-	pos := 12
-	for pos+8 <= len(wav) {
-		chunkID := string(wav[pos : pos+4])
-		chunkSize := int(binary.LittleEndian.Uint32(wav[pos+4 : pos+8]))
-		dataStart := pos + 8
-		if chunkSize < 0 || chunkSize > len(wav)-dataStart {
-			return nil, fmt.Errorf("truncated RIFF %q chunk (%d B exceeds %d B remaining)", chunkID, chunkSize, len(wav)-dataStart)
-		}
-		chunk := wav[dataStart : dataStart+chunkSize]
-		switch chunkID {
-		case "fmt ":
-			if len(chunk) < 16 {
-				return nil, fmt.Errorf("invalid RIFF fmt chunk (%d B < 16)", len(chunk))
-			}
-			audioFmt := binary.LittleEndian.Uint16(chunk[0:2])
-			channels := binary.LittleEndian.Uint16(chunk[2:4])
-			sampleRate := binary.LittleEndian.Uint32(chunk[4:8])
-			bitsPerSample := binary.LittleEndian.Uint16(chunk[14:16])
-			if audioFmt != 1 || channels != 2 || sampleRate != 44100 || bitsPerSample != 16 {
-				return nil, fmt.Errorf("WAV must be 44100 Hz 16-bit stereo PCM (got fmt=%d ch=%d rate=%d bits=%d)", audioFmt, channels, sampleRate, bitsPerSample)
-			}
-			hasFmt = true
-		case "data":
-			pcmData = chunk
-		}
-		pos = dataStart + chunkSize
-		if chunkSize&1 != 0 {
-			pos++
-		}
-	}
-	if !hasFmt {
-		return nil, fmt.Errorf("missing RIFF fmt chunk")
-	}
-	if pcmData == nil {
-		return nil, fmt.Errorf("missing RIFF data chunk")
-	}
-	return pcmData, nil
+	_, pcmData, err := redbook.ValidateWAV(wav)
+	return pcmData, err
 }
