@@ -55,11 +55,7 @@ var (
 	hintNextLine         uint16
 	hintReg10            uint8
 	hintNextCbLine       uint16
-	hintExtVBlankLines   uint8
-	hintExtVBlankFired   bool
-	// HintNewFrame is set true by ArmHBlankFrame at each VBlank so HBlank callbacks
-	// can detect a new display frame even when the first split line moves downward.
-	HintNewFrame bool
+	hintExtVBlankLines uint8
 	// HintFrameSeq is a monotonically wrapping frame sequence number incremented on every ArmHBlankFrame call.
 	HintFrameSeq uint16
 )
@@ -214,7 +210,7 @@ func nextHBlankEventAfter(afterLine uint16) uint16 {
 			next = cb
 		}
 	}
-	if hintExtVBlankLines > 0 && !hintExtVBlankFired {
+	if hintExtVBlankLines > 0 && (DisplayBlankMask&4) == 0 {
 		extLine := uint16(ScreenHeight) - uint16(hintExtVBlankLines)
 		if extLine > afterLine && extLine < next {
 			next = extLine
@@ -223,14 +219,32 @@ func nextHBlankEventAfter(afterLine uint16) uint16 {
 	return next
 }
 
+// WaitHBlank spins briefly until VDP status reports HBlank so CRAM writes land
+// outside active display and avoid visible CRAM dots on H40 YM7101 silicon.
+func WaitHBlank() {
+	for spin := 0; spin < 64 && (reg.Read16(VDPControl)&VDPStatusHBlank) == 0; spin++ {
+	}
+}
+
 func applyHBlankSplit(s *HBlankSplit) {
 	switch s.Kind {
 	case HBlankSplitPalette:
+		// 16 CRAM words (8 longwords) exceed the ~122-cycle H40 HBlank window;
+		// wait for HBlank and blank display around the burst to prevent CRAM dots,
+		// without re-enabling a display that is already intentionally blanked.
 		VDPRegWrite(15, VDPReg15AutoInc2)
+		blank := DisplayBlankMask == 0
+		if blank {
+			WaitHBlank()
+			VDPRegWrite(1, VDPReg1Blank)
+		}
 		reg.Write32(VDPControl, CRAMWriteCmd(uint16(s.Pal&0x03)*32))
 		p := &hintPalettes[s.PaletteIdx]
 		for i := 0; i < ColorsPerPalette; i += 2 {
 			reg.Write32(VDPData, (uint32(p[i])<<16)|uint32(p[i+1]))
+		}
+		if blank {
+			VDPRegWrite(1, VDPReg1Default)
 		}
 	case HBlankSplitBackdrop:
 		VDPRegWrite(7, ((s.Pal&0x03)<<4)|(s.Idx&0x0F))
@@ -241,6 +255,7 @@ func applyHBlankSplit(s *HBlankSplit) {
 		reg.Write16(VDPData, uint16(s.HScrollB))
 	case HBlankSplitDisplayOff:
 		VDPRegWrite(1, VDPReg1Blank)
+		DisplayBlankMask |= 2
 	}
 }
 
@@ -253,11 +268,10 @@ func applyHBlankSplit(s *HBlankSplit) {
 // schedules an intermediate prep interrupt at ev1/2 so Reg 10 is armed before ev1 fires.
 func ArmHBlankFrame() {
 	HintFrameSeq++
-	HintNewFrame = true
 	hintSplitIdx = 0
 	hintLine = 0
 	hintNextLine = 0
-	hintExtVBlankFired = false
+	DisplayBlankMask &= 1
 
 	ApplyLine0HBlankSplits()
 	for hintSplitIdx < hintSplitCount && hintSplits[hintSplitIdx].Line == 0 {
@@ -316,6 +330,11 @@ func hblankISRSlow() {
 	curLine := hintLine
 	nextISR := hintNextLine
 
+	if hintExtVBlankLines > 0 && (DisplayBlankMask&4) == 0 && uint16(curLine) == uint16(ScreenHeight)-uint16(hintExtVBlankLines) {
+		VDPRegWrite(1, VDPReg1Blank)
+		DisplayBlankMask |= 4
+	}
+
 	for hintSplitIdx < hintSplitCount && hintSplits[hintSplitIdx].Line == curLine {
 		applyHBlankSplit(&hintSplits[hintSplitIdx])
 		hintSplitIdx++
@@ -324,11 +343,6 @@ func hblankISRSlow() {
 	if hintCallback != nil && uint16(curLine) == hintNextCbLine {
 		hintCallback(curLine)
 		hintNextCbLine += uint16(hintCallbackInterval)
-	}
-
-	if hintExtVBlankLines > 0 && !hintExtVBlankFired && uint16(curLine) == uint16(ScreenHeight)-uint16(hintExtVBlankLines) {
-		VDPRegWrite(1, VDPReg1Blank)
-		hintExtVBlankFired = true
 	}
 
 	nextEvent := nextHBlankEventAfter(uint16(curLine))

@@ -26,6 +26,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/danicat/chibiten/audio/csb"
 	"github.com/danicat/chibiten/internal/arch/m68k"
 	"github.com/danicat/chibiten/internal/checker"
 	"github.com/danicat/chibiten/internal/ir"
@@ -1020,5 +1021,342 @@ func TestHeadlessRunner_Mode2MLockstepFrameZeroAndClearCSB(t *testing.T) {
 	}
 	if main.csbSeen[1] != "" {
 		t.Fatalf("MirroredCSB after WriteMirroredCSB(nil) = %q, want empty", main.csbSeen[1])
+	}
+}
+
+type csbSwapSubApp struct {
+	bankA   string
+	bankB   string
+	tick    uint16
+	swapped bool
+}
+
+func (s *csbSwapSubApp) Init(ctx *SubContext) error {
+	return ctx.WriteMirroredCSBString(s.bankA)
+}
+
+func (s *csbSwapSubApp) Update(ctx *SubContext, _ InputSnapshot, out *testFrame) error {
+	s.tick++
+	out.Tick = s.tick
+	if s.tick == 2 {
+		ctx.QueueAudioCue(1, 0)
+	}
+	if s.tick == 5 && !s.swapped {
+		s.swapped = true
+		if err := ctx.WriteMirroredCSBString(s.bankB); err != nil {
+			return err
+		}
+		ctx.QueueAudioCue(2, 1)
+	}
+	return nil
+}
+
+type csbSwapMainApp struct {
+	started     bool
+	swapped     bool
+	playingPost bool
+}
+
+func (m *csbSwapMainApp) Init(_ *MainContext) error { return nil }
+
+func (m *csbSwapMainApp) Draw(ctx *MainContext, _ *testFrame) {
+	cue, ok := ctx.AudioCue()
+	if !ok {
+		return
+	}
+	switch cue.Cmd {
+	case 1:
+		if !m.started {
+			m.started = true
+			csb.Start(ctx.MirroredCSB())
+			csb.PlayBGM(0)
+		}
+	case 2:
+		csb.SwapBank(ctx.MirroredCSB())
+		csb.PlayBGM(uint8(cue.Arg))
+		m.swapped = true
+		m.playingPost = csb.PlayingBGM()
+	}
+}
+
+func TestHeadlessRunner_DualCPUSoundBankSwapInDraw(t *testing.T) {
+	brassSpec, _ := csb.LookupFMPreset("ym2612_brass")
+	bassSpec, _ := csb.LookupFMPreset("ym2612_slap_bass")
+	patchA := csb.PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	patchB := csb.PackFMPatch("bass", bassSpec.Alg, bassSpec.FB, 0xC0, 0, 0, bassSpec.Ops, 0xFF)
+
+	rawA, err := (&csb.Bank{
+		Flags:     csb.FlagOPN8MHz,
+		FMPatches: []csb.FMPatch{patchA},
+		Songs: []csb.Song{{
+			Name:         "act1",
+			ClockMode:    csb.ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [csb.ChannelCount][]byte{
+				0: {csb.OpSetPatch, 0, csb.OpSetVol, 110, csb.OpDurMin + 3, 48, 52, csb.OpLoop, 0xFB, 0xFF},
+			},
+		}},
+	}).Encode()
+	if err != nil {
+		t.Fatalf("encode bankA: %v", err)
+	}
+	rawB, err := (&csb.Bank{
+		Flags:     csb.FlagOPN8MHz,
+		FMPatches: []csb.FMPatch{patchB},
+		Songs: []csb.Song{
+			{
+				Name:         "act2_a",
+				ClockMode:    csb.ClockTimerB,
+				TimerB:       200,
+				TickDiv:      1,
+				BPM:          126,
+				TicksPerBeat: 12,
+				Tracks: [csb.ChannelCount][]byte{
+					0: {csb.OpSetPatch, 0, csb.OpSetVol, 110, csb.OpDurMin + 3, 53, 57, csb.OpLoop, 0xFB, 0xFF},
+				},
+			},
+			{
+				Name:         "act2_b",
+				ClockMode:    csb.ClockTimerB,
+				TimerB:       195,
+				TickDiv:      1,
+				BPM:          146,
+				TicksPerBeat: 12,
+				Tracks: [csb.ChannelCount][]byte{
+					1: {csb.OpSetPatch, 0, csb.OpSetVol, 115, csb.OpDurMin + 2, 60, 63, csb.OpLoop, 0xFB, 0xFF},
+				},
+			},
+		},
+	}).Encode()
+	if err != nil {
+		t.Fatalf("encode bankB: %v", err)
+	}
+
+	for _, lockstep := range []bool{false, true} {
+		name := "Pipelined1M1M"
+		if lockstep {
+			name = "Lockstep1M1M"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(csb.Stop)
+			sub := &csbSwapSubApp{bankA: string(rawA), bankB: string(rawB)}
+			main := &csbSwapMainApp{}
+			runner, err := NewHeadlessRunner[testFrame](sub, main, Config{
+				Mode:     Mode1M,
+				Lockstep: lockstep,
+				Plan: MemoryPlan{
+					MirroredCSBBytes: 4096,
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewHeadlessRunner: %v", err)
+			}
+			runner.SetAudioSynthesis(false)
+			runner.SetVideoRender(false)
+
+			for f := 0; f < 10; f++ {
+				if err := runner.Step(0, 0); err != nil {
+					t.Fatalf("Step %d: %v", f, err)
+				}
+			}
+			if !main.started || !main.swapped {
+				t.Fatalf("expected Draw to start and swap CSB bank (started=%v swapped=%v)", main.started, main.swapped)
+			}
+			if !main.playingPost {
+				t.Fatalf("expected Bank B song 1 to be playing immediately after csb.SwapBank in Draw")
+			}
+			csb.StopAllSync()
+			if csb.PlayingBGM() {
+				t.Fatalf("expected csb.StopAllSync to silence active BGM")
+			}
+		})
+	}
+}
+
+type csbSwap2MReturnSubApp struct {
+	bankA       string
+	bankB       string
+	tick        uint16
+	entered2M   bool
+	requested1M bool
+	swapped     bool
+}
+
+func (s *csbSwap2MReturnSubApp) Init(ctx *SubContext) error {
+	return ctx.WriteMirroredCSBString(s.bankA)
+}
+
+func (s *csbSwap2MReturnSubApp) Update(ctx *SubContext, _ InputSnapshot, out *testFrame) error {
+	s.tick++
+	out.Tick = s.tick
+	out.ModeMarker = uint8(ctx.Mode())
+	if s.tick == 2 {
+		ctx.QueueAudioCue(1, 0)
+	}
+	if s.tick == 4 && !s.entered2M {
+		s.entered2M = true
+		if err := ctx.RequestMode2M(); err != nil {
+			return err
+		}
+	}
+	if ctx.Mode() == Mode2M && !s.requested1M {
+		s.requested1M = true
+		ctx.RequestMode1M()
+	} else if s.requested1M && ctx.Mode() == Mode1M && !s.swapped {
+		// 2M -> 1M return frame: update MirroredCSB and swap BGM in Draw.
+		s.swapped = true
+		if err := ctx.WriteMirroredCSBString(s.bankB); err != nil {
+			return err
+		}
+		ctx.QueueAudioCue(2, 1)
+	}
+	return nil
+}
+
+type csbSwap2MReturnMainApp struct {
+	started          bool
+	swapped          bool
+	swappedAtFrame   int
+	drawnTicks       []uint16
+	csbAfterSwap     []string
+	playingAfterSwap []bool
+}
+
+func (m *csbSwap2MReturnMainApp) Init(_ *MainContext) error { return nil }
+
+func (m *csbSwap2MReturnMainApp) Draw(ctx *MainContext, f *testFrame) {
+	m.drawnTicks = append(m.drawnTicks, f.Tick)
+	if cue, ok := ctx.AudioCue(); ok {
+		switch cue.Cmd {
+		case 1:
+			if !m.started {
+				m.started = true
+				csb.Start(ctx.MirroredCSB())
+				csb.PlayBGM(0)
+			}
+		case 2:
+			csb.SwapBank(ctx.MirroredCSB())
+			csb.PlayBGM(uint8(cue.Arg))
+			m.swapped = true
+			m.swappedAtFrame = len(m.drawnTicks) - 1
+		}
+	}
+	if m.swapped {
+		m.csbAfterSwap = append(m.csbAfterSwap, ctx.MirroredCSB())
+		m.playingAfterSwap = append(m.playingAfterSwap, csb.PlayingBGM())
+	}
+}
+
+func TestHeadlessRunner_DualCPUSoundBankSwapOn2MTo1MReturn(t *testing.T) {
+	brassSpec, _ := csb.LookupFMPreset("ym2612_brass")
+	bassSpec, _ := csb.LookupFMPreset("ym2612_slap_bass")
+	patchA := csb.PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	patchB := csb.PackFMPatch("bass", bassSpec.Alg, bassSpec.FB, 0xC0, 0, 0, bassSpec.Ops, 0xFF)
+
+	rawA, err := (&csb.Bank{
+		Flags:     csb.FlagOPN8MHz,
+		FMPatches: []csb.FMPatch{patchA},
+		Songs: []csb.Song{{
+			Name:         "act1",
+			ClockMode:    csb.ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [csb.ChannelCount][]byte{
+				0: {csb.OpSetPatch, 0, csb.OpSetVol, 110, csb.OpDurMin + 3, 48, 52, csb.OpLoop, 0xFB, 0xFF},
+			},
+		}},
+	}).Encode()
+	if err != nil {
+		t.Fatalf("encode bankA: %v", err)
+	}
+	rawB, err := (&csb.Bank{
+		Flags:     csb.FlagOPN8MHz,
+		FMPatches: []csb.FMPatch{patchB},
+		Songs: []csb.Song{
+			{
+				Name:         "act2_a",
+				ClockMode:    csb.ClockTimerB,
+				TimerB:       200,
+				TickDiv:      1,
+				BPM:          126,
+				TicksPerBeat: 12,
+				Tracks: [csb.ChannelCount][]byte{
+					0: {csb.OpSetPatch, 0, csb.OpSetVol, 110, csb.OpDurMin + 3, 53, 57, csb.OpLoop, 0xFB, 0xFF},
+				},
+			},
+			{
+				Name:         "act2_b",
+				ClockMode:    csb.ClockTimerB,
+				TimerB:       195,
+				TickDiv:      1,
+				BPM:          146,
+				TicksPerBeat: 12,
+				Tracks: [csb.ChannelCount][]byte{
+					1: {csb.OpSetPatch, 0, csb.OpSetVol, 115, csb.OpDurMin + 2, 60, 63, csb.OpLoop, 0xFB, 0xFF},
+				},
+			},
+		},
+	}).Encode()
+	if err != nil {
+		t.Fatalf("encode bankB: %v", err)
+	}
+
+	for _, lockstep := range []bool{false, true} {
+		name := "Pipelined1M1M"
+		if lockstep {
+			name = "Lockstep1M1M"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(csb.Stop)
+			sub := &csbSwap2MReturnSubApp{bankA: string(rawA), bankB: string(rawB)}
+			main := &csbSwap2MReturnMainApp{}
+			runner, err := NewHeadlessRunner[testFrame](sub, main, Config{
+				Mode:     Mode1M,
+				Lockstep: lockstep,
+				Plan: MemoryPlan{
+					MirroredCSBBytes: 4096,
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewHeadlessRunner: %v", err)
+			}
+			runner.SetAudioSynthesis(false)
+			runner.SetVideoRender(false)
+
+			for f := 0; f < 14; f++ {
+				if err := runner.Step(0, 0); err != nil {
+					t.Fatalf("Step %d: %v", f, err)
+				}
+			}
+			if !main.started || !main.swapped {
+				t.Fatalf("expected Draw to start and swap CSB on 2M->1M return (started=%v swapped=%v)", main.started, main.swapped)
+			}
+			if len(main.csbAfterSwap) < 5 {
+				t.Fatalf("expected at least 5 frames after 2M->1M swap, got %d", len(main.csbAfterSwap))
+			}
+			for i, got := range main.csbAfterSwap {
+				if got != string(rawB) {
+					t.Fatalf("post-swap frame +%d MirroredCSB mismatch (len=%d, want %d)", i, len(got), len(rawB))
+				}
+			}
+			for i, playing := range main.playingAfterSwap {
+				if !playing {
+					t.Fatalf("post-swap frame +%d silenced BGM unexpectedly (playingAfterSwap=%v)", i, main.playingAfterSwap)
+				}
+			}
+			for i := 1; i < len(main.drawnTicks); i++ {
+				if main.drawnTicks[i] < main.drawnTicks[i-1] {
+					t.Fatalf("stale FrameState tick at frame %d: %v", i, main.drawnTicks)
+				}
+				if lockstep && main.drawnTicks[i] != main.drawnTicks[i-1]+1 {
+					t.Fatalf("Lockstep tick not strictly +1 at frame %d: %v", i, main.drawnTicks)
+				}
+			}
+		})
 	}
 }

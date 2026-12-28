@@ -212,6 +212,9 @@ func runSubHW(
 ) error {
 	plan, err := cfg.Plan.ResolveForMode(cfg.Mode, frameSize)
 	if err != nil {
+		if cfg.Mode == Mode2M && mcd.SubHasWordRAM() {
+			_ = mcd.SubReturnWordRAM()
+		}
 		mcd.DualSubSignalReady(mcd.DualStatus{Status: mcd.DualStatusErr})
 		return err
 	}
@@ -252,6 +255,9 @@ func runSubHW(
 
 	if initFn != nil {
 		if err := initFn(appPtr, &ctx); err != nil {
+			if cfg.Mode == Mode2M && mcd.SubHasWordRAM() {
+				_ = mcd.SubReturnWordRAM()
+			}
 			mcd.DualSubSignalReady(mcd.DualStatus{Status: mcd.DualStatusErr})
 			return err
 		}
@@ -321,6 +327,22 @@ func runSubHW(
 				}
 			}
 
+		case mcd.DualCmdFlip1M:
+			_ = mcd.SubReturnWordRAM()
+			ctx.mode = Mode1M
+			ctx.wordRAMBase = mcd.SubWordRAM1MBase
+			ctx.bank = mcd.SubWordRAMBank()
+			var st mcd.DualStatus
+			st.Status = mcd.DualStatusOK
+			if mcd.SubWordRAMBank() != 0 {
+				st.Flags |= mcd.DualSubFlagBank1
+			}
+			st.TileStageUsed = ctx.tileStageUsed
+			st.MirroredCSBLen = ctx.mirroredCSBLen
+			st.FrameSeqAck = cmd.FrameSeq
+			mcd.DualSubSignalDone(seq, st)
+			continue
+
 		case mcd.DualCmdReturn1MStep:
 			_ = mcd.SubSetWordRAMMode(mcd.WordRAM1M)
 			ctx.mode = Mode1M
@@ -365,11 +387,31 @@ func runSubHW(
 		}
 
 		// Return 2M Word RAM (RET=1) or flip 1M bank for Lockstep (0-frame latency).
+		// On DualCmdReturn1MStep, Main already has the Z80 bus pinned across the 2M->1M
+		// transition, so flip immediately and mirror any newly-written CSB into the
+		// newly-acquired second 1M bank right away (clearing csbDirty so Main never
+		// schedules a redundant flip or stop on a later frame).
+		// On steady-state Lockstep 1M/1M frames where MirroredCSB was updated, defer
+		// the 1M bank flip until Main stops active Z80 audio and pins Z80 BUSREQ via
+		// DualCmdFlip1M.
 		if ctx.mode == Mode2M {
 			_ = mcd.SubReturnWordRAM()
 		} else if (cmd.Flags & mcd.DualMainFlagLockstep) != 0 {
-			_ = mcd.SubReturnWordRAM()
-			ctx.bank = mcd.SubWordRAMBank()
+			if cmd.Cmd == mcd.DualCmdReturn1MStep {
+				_ = mcd.SubReturnWordRAM()
+				ctx.bank = mcd.SubWordRAMBank()
+				if ctx.csbDirty {
+					if updateErr == nil {
+						if err := ctx.mirrorPendingCSBToActive1MBank(); err != nil {
+							updateErr = err
+						}
+					}
+					ctx.csbDirty = false
+				}
+			} else if !ctx.csbDirty || ctx.plan.MirroredCSBSize == 0 {
+				_ = mcd.SubReturnWordRAM()
+				ctx.bank = mcd.SubWordRAMBank()
+			}
 		}
 
 		var st mcd.DualStatus

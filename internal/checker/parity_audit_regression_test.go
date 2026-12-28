@@ -289,3 +289,52 @@ func main() {
 			res.HWProfile.ROM.AssetROMBytes, res.HWProfile.ROM.EstRodataBytes)
 	}
 }
+
+func TestParityAudit_FuncLitEscapeAndStringAddAssign(t *testing.T) {
+	root := repoRoot(t)
+	dir := writeTempModule(t, root, map[string]string{
+		"main.go": `package main
+
+var sink *int
+var sSink string
+
+func badEscape() {
+	fn := func() *int {
+		local := 42
+		return &local
+	}
+	sink = fn()
+}
+
+func badConcat(a, b string) {
+	a += b
+	sSink = a
+}
+
+func main() {
+	badEscape()
+	badConcat("hi", "!")
+}
+`,
+	})
+
+	res, _ := LoadAndCheck(Config{Dir: dir}, ".")
+	if res == nil {
+		t.Fatalf("LoadAndCheck returned nil result")
+	}
+	var sawEscape, sawConcat bool
+	for _, d := range res.Diagnostics {
+		if d.Code == CHB030 {
+			sawEscape = true
+		}
+		if d.Code == CHB007 {
+			sawConcat = true
+		}
+	}
+	if !sawEscape {
+		t.Fatalf("expected CHB030 escape diagnostic for FuncLit returning &local, got: %v", res.Diagnostics)
+	}
+	if !sawConcat {
+		t.Fatalf("expected CHB007 diagnostic for runtime string +=, got: %v", res.Diagnostics)
+	}
+}

@@ -1824,8 +1824,7 @@ func (fc *funcCompiler) emitShift(v *ir.Value) error {
 		_ = fc.em.CmpI(cntSz, uint32(bitWidth), Dn(cntReg))
 		_ = fc.em.BccS(CondLO, doneLbl)
 		if v.Op == ir.OpSar {
-			_ = fc.em.MoveQ(int8(bitWidth-1), cntReg)
-			_ = fc.em.AsrReg(sz, cntReg, dst)
+			fc.emitShiftSaturate(ir.OpSar, sz, dst)
 		} else {
 			_ = fc.em.Clr(sz, Dn(dst))
 		}

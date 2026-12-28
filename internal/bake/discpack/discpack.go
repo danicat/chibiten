@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -822,6 +823,35 @@ func checkUint16(label string, v int) (uint16, error) {
 		return 0, fmt.Errorf("bake discpack: %s (%d) out of uint16 range 0..65535", label, v)
 	}
 	return uint16(v), nil
+}
+
+func checkInt16(label string, v int) (int16, error) {
+	if v < math.MinInt16 || v > math.MaxInt16 {
+		return 0, fmt.Errorf("bake discpack: %s (%d) out of int16 range %d..%d", label, v, math.MinInt16, math.MaxInt16)
+	}
+	return int16(v), nil
+}
+
+func checkInt16Float(label string, v float64) (int16, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("bake discpack: %s (%v) must be a finite number", label, v)
+	}
+	r := math.Round(v)
+	if r < math.MinInt16 || r > math.MaxInt16 {
+		return 0, fmt.Errorf("bake discpack: %s (%v) out of int16 range %d..%d", label, v, math.MinInt16, math.MaxInt16)
+	}
+	return int16(r), nil
+}
+
+func checkUint16Float(label string, v float64) (uint16, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("bake discpack: %s (%v) must be a finite number", label, v)
+	}
+	r := math.Round(v)
+	if r < 0 || r > math.MaxUint16 {
+		return 0, fmt.Errorf("bake discpack: %s (%v) out of uint16 range 0..65535", label, v)
+	}
+	return uint16(r), nil
 }
 
 func validateAudioTrackField(label string, track int) error {

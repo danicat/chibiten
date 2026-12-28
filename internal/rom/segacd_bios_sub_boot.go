@@ -464,7 +464,6 @@ func (b *subBIOSBuilder) emitISRsAndCDHelpers() {
 	lblCDDSkipTOC3 := e.NewLabel()
 	lblCDDSkipTOC5Cache := e.NewLabel()
 	lblCDDTrackFlagSet := e.NewLabel()
-	lblCDDCheckWaitSeek := e.NewLabel()
 	lblCDDSkipTOC := e.NewLabel()
 	lblCDDSendNOP := e.NewLabel()
 	lblCDDCksumLoop := e.NewLabel()
@@ -584,11 +583,9 @@ func (b *subBIOSBuilder) emitISRsAndCDHelpers() {
 	_ = e.Bind(lblCDDSkipTOC3)
 
 	// If RS1 == 0x5 (track start time) and no new command is pending (guards against stale
-	// in-flight REQUEST(5, oldTrack) responses clobbering TOCTable[newTrack] or State 2/6/4):
+	// in-flight REQUEST(5, oldTrack) responses clobbering TOCTable[newTrack] or State 2/4/6/7):
 	// pack RS2..RS7 once into D0.L = (M_bcd<<24)|(S_bcd<<16)|(F_bcd<<8), cache into TOCTable,
-	// and advance State 2 (waitTOC-play), State 6 (waitTOC-next-play), or State 4 (waitTOC-seek).
-	lblCDDCheckWaitNext := e.NewLabel()
-	lblCDDStartAudioPlay := e.NewLabel()
+	// and advance State 2/6 (play) or State 4/7 (seek).
 	_ = e.CmpI(m68k.SizeB, 5, m68k.AbsL(scdBIOSSubCDDStatus+1))
 	_ = e.BccW(m68k.CondNE, lblCDDSkipTOC)
 	_ = e.Tst(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDPending))
@@ -629,54 +626,79 @@ func (b *subBIOSBuilder) emitISRsAndCDHelpers() {
 	_ = e.Bind(lblCDDTrackFlagSet)
 	_ = e.Bind(lblCDDSkipTOC5Cache)
 
-	// State 2 (waitTOC-play): D0.L already holds track start MSF, D1.B holds reqTrack.
+	// Shared next-track resolver for single-track play (State 2 -> 6) and seek (State 4 -> 7):
+	// D0.L holds track start MSF, D1.B holds reqTrack.
+	lblCDDWaitTOCTrack := e.NewLabel()
+	lblCDDCheckWaitNextTrack := e.NewLabel()
+	lblCDDWaitNextTrack := e.NewLabel()
+	lblCDDQueryNextTrack := e.NewLabel()
+	lblCDDSetNextSeek := e.NewLabel()
+	lblCDDQueueNextTrack := e.NewLabel()
+	lblCDDDispatchAudio := e.NewLabel()
+	lblCDDStartAudioSeek := e.NewLabel()
+
 	_ = e.CmpI(m68k.SizeB, 2, m68k.AbsL(scdBIOSSubCDDState))
-	_ = e.BccW(m68k.CondNE, lblCDDCheckWaitNext)
+	_ = e.BccS(m68k.CondEQ, lblCDDWaitTOCTrack)
+	_ = e.CmpI(m68k.SizeB, 4, m68k.AbsL(scdBIOSSubCDDState))
+	_ = e.BccS(m68k.CondNE, lblCDDCheckWaitNextTrack)
+
+	_ = e.Bind(lblCDDWaitTOCTrack)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubAudioStart))
 	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdBIOSSubAudioEnd))
-	// Single-track modes (1=MSCPLAY1, 2=MSCPLAYR) on non-last tracks resolve next track start MSF.
+	// Single-track modes (1=MSCPLAY1/MSCSEEK1, 2=MSCPLAYR) on non-last tracks resolve next track start MSF.
 	_ = e.Tst(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDAudioLp))
-	_ = e.BccW(m68k.CondEQ, lblCDDStartAudioPlay) // continuous MSCPLAY
+	_ = e.BccS(m68k.CondEQ, lblCDDDispatchAudio) // continuous MSCPLAY / MSCSEEK
 	_ = e.CmpI(m68k.SizeB, 1, m68k.Dn(m68k.D1))
-	_ = e.BccW(m68k.CondLO, lblCDDStartAudioPlay)
+	_ = e.BccS(m68k.CondLO, lblCDDDispatchAudio)
 	_ = e.CmpI(m68k.SizeB, 99, m68k.Dn(m68k.D1))
-	_ = e.BccW(m68k.CondHS, lblCDDStartAudioPlay)
+	_ = e.BccS(m68k.CondHS, lblCDDDispatchAudio)
 	_ = e.Cmp(m68k.SizeB, m68k.AbsL(scdBIOSSubTOCLast), m68k.D1)
-	_ = e.BccW(m68k.CondHS, lblCDDStartAudioPlay) // last track: end detected via lead-out
+	_ = e.BccS(m68k.CondHS, lblCDDDispatchAudio) // last track: end detected via lead-out
 	// TOCTable[(reqTrack+1)*4] is at 4(A0) because 1 <= D1 < 99 guaranteed A0 was set above.
 	_ = e.Move(m68k.SizeL, m68k.Disp(4, m68k.A0), m68k.Dn(m68k.D2))
 	_ = e.AndI(m68k.SizeL, 0xFFFFFF00, m68k.Dn(m68k.D2))
-	lblCDDQueryNextTrack := e.NewLabel()
 	_ = e.BccS(m68k.CondEQ, lblCDDQueryNextTrack)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D2), m68k.AbsL(scdBIOSSubAudioEnd))
-	_ = e.BraS(lblCDDStartAudioPlay)
+	_ = e.BraS(lblCDDDispatchAudio)
 
-	// Next track not yet scanned: query REQUEST(5, reqTrack+1) and finish in State 6.
+	// Next track not yet scanned: query REQUEST(5, reqTrack+1) and finish in State 6 (play) or 7 (seek).
 	_ = e.Bind(lblCDDQueryNextTrack)
 	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D1), m68k.Dn(m68k.D0))
 	_ = e.AddQ(m68k.SizeB, 1, m68k.Dn(m68k.D0))
-	_ = e.Move(m68k.SizeB, m68k.Imm(6), m68k.AbsL(scdBIOSSubCDDState))
+	_ = e.CmpI(m68k.SizeB, 2, m68k.AbsL(scdBIOSSubCDDState))
+	_ = e.BccS(m68k.CondNE, lblCDDSetNextSeek)
+	_ = e.Move(m68k.SizeB, m68k.Imm(6), m68k.AbsL(scdBIOSSubCDDState)) // waitTOC-next-play
+	_ = e.BraS(lblCDDQueueNextTrack)
+	_ = e.Bind(lblCDDSetNextSeek)
+	_ = e.Move(m68k.SizeB, m68k.Imm(7), m68k.AbsL(scdBIOSSubCDDState)) // waitTOC-next-seek
+	_ = e.Bind(lblCDDQueueNextTrack)
 	_ = e.BsrW(b.lblQueueTrackReq)
-	_ = e.BraW(lblCDDSkipTOC)
+	_ = e.BraS(lblCDDSkipTOC)
 
-	// State 6 (waitTOC-next-play): D0.L already holds next-track start MSF.
-	_ = e.Bind(lblCDDCheckWaitNext)
+	// State 6 (waitTOC-next-play) and State 7 (waitTOC-next-seek): D0.L holds next-track start MSF.
+	_ = e.Bind(lblCDDCheckWaitNextTrack)
 	_ = e.CmpI(m68k.SizeB, 6, m68k.AbsL(scdBIOSSubCDDState))
-	_ = e.BccS(m68k.CondNE, lblCDDCheckWaitSeek)
+	_ = e.BccS(m68k.CondEQ, lblCDDWaitNextTrack)
+	_ = e.CmpI(m68k.SizeB, 7, m68k.AbsL(scdBIOSSubCDDState))
+	_ = e.BccS(m68k.CondNE, lblCDDSkipTOC)
+
+	_ = e.Bind(lblCDDWaitNextTrack)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubAudioEnd))
 	_ = e.SubQ(m68k.SizeB, 1, m68k.AbsL(scdBIOSSubCDDReqTrack))
 	_ = e.Move(m68k.SizeL, m68k.AbsL(scdBIOSSubAudioStart), m68k.Dn(m68k.D0))
 
-	_ = e.Bind(lblCDDStartAudioPlay)
+	// Dispatch play (State 2/6) vs seek (State 4/7) from D0.L start MSF.
+	_ = e.Bind(lblCDDDispatchAudio)
+	_ = e.CmpI(m68k.SizeB, 4, m68k.AbsL(scdBIOSSubCDDState))
+	_ = e.BccS(m68k.CondEQ, lblCDDStartAudioSeek)
+	_ = e.CmpI(m68k.SizeB, 7, m68k.AbsL(scdBIOSSubCDDState))
+	_ = e.BccS(m68k.CondEQ, lblCDDStartAudioSeek)
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubAudioActive))
 	_ = e.Move(m68k.SizeB, m68k.Imm(3), m68k.AbsL(scdBIOSSubCDDState)) // audio
 	_ = e.BsrW(b.lblQueuePlayMSF)
 	_ = e.BraS(lblCDDSkipTOC)
 
-	// State 4 (waitTOC-seek): queue CDD SEEK from D0.L MSF.
-	_ = e.Bind(lblCDDCheckWaitSeek)
-	_ = e.CmpI(m68k.SizeB, 4, m68k.AbsL(scdBIOSSubCDDState))
-	_ = e.BccS(m68k.CondNE, lblCDDSkipTOC)
+	_ = e.Bind(lblCDDStartAudioSeek)
 	_ = e.Move(m68k.SizeB, m68k.Imm(5), m68k.AbsL(scdBIOSSubCDDState)) // paused
 	_ = e.BsrW(b.lblQueueSeekMSF)
 	_ = e.Bind(lblCDDSkipTOC)

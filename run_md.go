@@ -113,10 +113,25 @@ func commitHardwareFrameMD(prevHBlankMask uint8) uint8 {
 		mdScreen.prepareScrollTablesMD()
 	}
 	reg.WaitVBlank()
+	var prevHintSeq uint16
+	extArm := false
+	if extVBlankUsed {
+		prevHintSeq = md.HintFrameSeq
+		if mdScreen.extVBlankDirty {
+			md.SetExtendedVBlank(mdScreen.extVBlankLines)
+			mdScreen.extVBlankDirty = false
+			extArm = true
+		} else if mdScreen.extVBlankLines > 0 {
+			extArm = true
+		}
+	}
 	// Arm hardware H-Interrupt at the start of VBlank (scanline 224) BEFORE plane/cell
 	// flushes so the YM7101 VDP always latches Register 10 before scanline 261/0
 	// (preventing 1-frame HBlank dropouts when VBlank transfers finish near scanline 0).
 	nextMask := engine.FinishHBlankFrameMD(prevHBlankMask)
+	if extVBlankUsed && extArm && md.HintFrameSeq == prevHintSeq {
+		md.ArmHBlankFrame()
+	}
 	if engine.HBlankUsed() {
 		mdScreen.markHBlankRestoreMask(prevHBlankMask)
 	}
@@ -124,19 +139,14 @@ func commitHardwareFrameMD(prevHBlankMask uint8) uint8 {
 		flushScreenWithSAT(&mdScreen, satCount)
 		mdScreen.committed = true
 	}
-	if !extVBlankUsed {
-		engine.ApplyLine0HBlankSplitsMD()
-	}
+	engine.ApplyLine0HBlankSplitsMD()
 	endLine := md.ReadVCounter()
 	mdScreen.lastVBlankEndScanline = endLine
 	if !mdScreen.displayBlanked && !md.VDPInVBlank() {
 		mdScreen.vblankSpillCount++
 	}
-	if extVBlankUsed {
-		if mdScreen.extVBlankLines > 0 && !mdScreen.displayBlanked {
-			md.SetDisplayEnabled(true)
-		}
-		md.ArmHBlankFrame()
+	if extVBlankUsed && extArm && !mdScreen.displayBlanked && (md.DisplayBlankMask&2) == 0 {
+		md.SetDisplayEnabled(true)
 	}
 	engine.FlushAudioMD()
 	return nextMask
@@ -756,11 +766,6 @@ func flushLayoutAndBlankMD(s *Screen) {
 			s.planeSizeDirty = false
 		}
 	}
-	if extVBlankUsed && s.extVBlankDirty {
-		md.SetExtendedVBlank(s.extVBlankLines)
-		s.extVBlankDirty = false
-	}
-
 	if s.displayEnableDirty && s.displayBlanked {
 		md.SetDisplayEnabled(false)
 		s.displayEnableDirty = false
@@ -838,12 +843,21 @@ func flushScreenWithSAT(s *Screen, satCount uint8) {
 	}
 
 	// Compute unified remaining VBlank DMA budget after SAT, CRAM, HScroll, and fixed queues.
-	budgetActive := s.dmaBudgetBytes > 0 && !s.displayBlanked
+	// Enforce the 7.2 KB NTSC VBlank cap (plus extended VBlank scanlines) by default
+	// whenever display is active, matching desktop parity in run_desktop.go.
+	budgetActive := !s.displayBlanked
 	var remBudget uint32
 	if budgetActive {
+		capBytes := uint32(DefaultNTSCVBlankDMABytes)
+		if extVBlankUsed && s.extVBlankLines > 0 {
+			capBytes += uint32(uint16(s.extVBlankLines) * ExtVBlankBytesPerLine)
+		}
+		if s.dmaBudgetBytes > 0 && uint32(s.dmaBudgetBytes) < capBytes {
+			capBytes = uint32(s.dmaBudgetBytes)
+		}
 		reserved := vblankUsed + estimateQueuedFixedBytesMD(s)
-		if reserved < uint32(s.dmaBudgetBytes) {
-			remBudget = uint32(s.dmaBudgetBytes) - reserved
+		if reserved < capBytes {
+			remBudget = capBytes - reserved
 		}
 	}
 

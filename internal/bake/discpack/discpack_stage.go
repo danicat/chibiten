@@ -312,7 +312,11 @@ func bakeStageDiscPack(
 				}
 			case "objectgroup":
 				for _, obj := range layer.Objects {
-					stageSpawns = append(stageSpawns, tmjObjectToStageSpawn(obj))
+					sp, serr := tmjObjectToStageSpawn(obj)
+					if serr != nil {
+						return fmt.Errorf("bake discpack: stage %q object %q: %w", specPath, obj.Name, serr)
+					}
+					stageSpawns = append(stageSpawns, sp)
 				}
 			case "tilelayer":
 				if layer.Encoding == "base64" || layer.Compression != "" {
@@ -438,16 +442,24 @@ func bakeStageDiscPack(
 					specPath, i, b.RowStart, b.RowEnd, md.ScreenCellRows-1)
 			}
 			den := b.RatioDen
-			if den <= 0 {
-				return BakedStagePack{}, fmt.Errorf("bake discpack: stage %q parallax band[%d] ratio_den %d must be >= 1",
-					specPath, i, den)
+			if den <= 0 || den > math.MaxInt16 {
+				return BakedStagePack{}, fmt.Errorf("bake discpack: stage %q parallax band[%d] ratio_den %d must be in 1..%d",
+					specPath, i, den, math.MaxInt16)
+			}
+			ratioNum, err := checkInt16(fmt.Sprintf("stage %q parallax band[%d] ratio_num", specPath, i), b.RatioNum)
+			if err != nil {
+				return BakedStagePack{}, err
+			}
+			autoSpeed, err := checkInt16(fmt.Sprintf("stage %q parallax band[%d] auto_speed", specPath, i), b.AutoSpeed)
+			if err != nil {
+				return BakedStagePack{}, err
 			}
 			parallaxBands = append(parallaxBands, disc.StageParallaxBand{
 				RowStart:  uint8(b.RowStart),
 				RowEnd:    uint8(b.RowEnd),
-				RatioNum:  int16(b.RatioNum),
+				RatioNum:  ratioNum,
 				RatioDen:  int16(den),
-				AutoSpeed: int16(b.AutoSpeed),
+				AutoSpeed: autoSpeed,
 			})
 		}
 	}
@@ -501,6 +513,11 @@ func bakeStageDiscPack(
 		}
 	}
 
+	stageID := strings.TrimSpace(spec.ID)
+	if stageID == "" {
+		stageID = strings.TrimSuffix(spec.PackName, filepath.Ext(spec.PackName))
+	}
+
 	// 6. Validate optional Red Book WAV audio tracks referenced by the stage.
 	var stageTrack, bossTrack uint8
 	if spec.Audio != nil {
@@ -513,14 +530,14 @@ func bakeStageDiscPack(
 		stageTrack = uint8(spec.Audio.StageTrack)
 		bossTrack = uint8(spec.Audio.BossTrack)
 		if strings.TrimSpace(spec.Audio.StageWAV) != "" {
-			assigned, rerr := cdda.register(spec.Audio.StageTrack, spec.ID+"_bgm", resolveRelPath(dir, spec.Audio.StageWAV), true)
+			assigned, rerr := cdda.register(spec.Audio.StageTrack, stageID+"_bgm", resolveRelPath(dir, spec.Audio.StageWAV), true)
 			if rerr != nil {
 				return BakedStagePack{}, rerr
 			}
 			stageTrack = uint8(assigned)
 		}
 		if strings.TrimSpace(spec.Audio.BossWAV) != "" {
-			assigned, rerr := cdda.register(spec.Audio.BossTrack, spec.ID+"_boss", resolveRelPath(dir, spec.Audio.BossWAV), true)
+			assigned, rerr := cdda.register(spec.Audio.BossTrack, stageID+"_boss", resolveRelPath(dir, spec.Audio.BossWAV), true)
 			if rerr != nil {
 				return BakedStagePack{}, rerr
 			}
@@ -674,12 +691,8 @@ func bakeStageDiscPack(
 		return BakedStagePack{}, fmt.Errorf("bake discpack: write %q: %w", outPath, err)
 	}
 
-	id := spec.ID
-	if id == "" {
-		id = strings.TrimSuffix(spec.PackName, filepath.Ext(spec.PackName))
-	}
 	return BakedStagePack{
-		ID:            id,
+		ID:            stageID,
 		PackName:      spec.PackName,
 		OutputPath:    outPath,
 		Bytes:         len(packBytes),
@@ -746,8 +759,24 @@ func parseCollisionName(s string) (uint8, error) {
 	}
 }
 
-func tmjObjectToStageSpawn(obj bake.TMJObject) disc.StageSpawn {
+func tmjObjectToStageSpawn(obj bake.TMJObject) (disc.StageSpawn, error) {
 	base := bake.TMJObjectToSpawn(obj)
+	x16, err := checkInt16Float("spawn x", obj.X)
+	if err != nil {
+		return disc.StageSpawn{}, err
+	}
+	y16, err := checkInt16Float("spawn y", obj.Y)
+	if err != nil {
+		return disc.StageSpawn{}, err
+	}
+	w16, err := checkUint16Float("spawn width", obj.Width)
+	if err != nil {
+		return disc.StageSpawn{}, err
+	}
+	h16, err := checkUint16Float("spawn height", obj.Height)
+	if err != nil {
+		return disc.StageSpawn{}, err
+	}
 	kindStr := obj.Type
 	if kindStr == "" {
 		kindStr = obj.Class
@@ -766,24 +795,53 @@ func tmjObjectToStageSpawn(obj bake.TMJObject) disc.StageSpawn {
 	sp := disc.StageSpawn{
 		Kind:   kind,
 		Flags:  base.Flags,
-		X:      base.X,
-		Y:      base.Y,
-		Width:  base.Width,
-		Height: base.Height,
+		X:      x16,
+		Y:      y16,
+		Width:  w16,
+		Height: h16,
 		Param:  base.Param,
 	}
 	for _, prop := range obj.Properties {
 		switch strings.ToLower(prop.Name) {
+		case "param", "id", "index":
+			var n int
+			if err := json.Unmarshal(prop.Value, &n); err != nil {
+				return disc.StageSpawn{}, fmt.Errorf("property %q must be an integer: %w", prop.Name, err)
+			}
+			p16, err := checkUint16("spawn "+prop.Name, n)
+			if err != nil {
+				return disc.StageSpawn{}, err
+			}
+			sp.Param = p16
+		case "flags":
+			var n int
+			if err := json.Unmarshal(prop.Value, &n); err != nil {
+				return disc.StageSpawn{}, fmt.Errorf("property %q must be an integer: %w", prop.Name, err)
+			}
+			if n < 0 || n > 0xFF {
+				return disc.StageSpawn{}, fmt.Errorf("spawn flags (%d) out of uint8 range 0..255", n)
+			}
+			sp.Flags = uint8(n)
 		case "patrol_min_x", "min_x":
 			var v float64
-			if err := json.Unmarshal(prop.Value, &v); err == nil {
-				sp.PatrolMinX = int16(math.Round(v))
+			if err := json.Unmarshal(prop.Value, &v); err != nil {
+				return disc.StageSpawn{}, fmt.Errorf("property %q must be a number: %w", prop.Name, err)
 			}
+			pm, err := checkInt16Float("spawn "+prop.Name, v)
+			if err != nil {
+				return disc.StageSpawn{}, err
+			}
+			sp.PatrolMinX = pm
 		case "patrol_max_x", "max_x":
 			var v float64
-			if err := json.Unmarshal(prop.Value, &v); err == nil {
-				sp.PatrolMaxX = int16(math.Round(v))
+			if err := json.Unmarshal(prop.Value, &v); err != nil {
+				return disc.StageSpawn{}, fmt.Errorf("property %q must be a number: %w", prop.Name, err)
 			}
+			pm, err := checkInt16Float("spawn "+prop.Name, v)
+			if err != nil {
+				return disc.StageSpawn{}, err
+			}
+			sp.PatrolMaxX = pm
 		case "kind":
 			var s string
 			if err := json.Unmarshal(prop.Value, &s); err == nil {
@@ -796,5 +854,5 @@ func tmjObjectToStageSpawn(obj bake.TMJObject) disc.StageSpawn {
 			}
 		}
 	}
-	return sp
+	return sp, nil
 }

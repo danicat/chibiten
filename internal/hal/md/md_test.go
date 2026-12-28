@@ -1435,7 +1435,7 @@ func TestExtendedVBlankAndSSF2Mapper(t *testing.T) {
 		SetHBlankCallback(0, nil)
 		hintLine = 0
 		hintNextCbLine = 0
-		hintExtVBlankFired = false
+		DisplayBlankMask = 0
 	}()
 
 	// Extended VBlank lines validation and ISR execution at ScreenHeight - lines.

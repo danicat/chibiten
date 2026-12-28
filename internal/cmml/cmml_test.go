@@ -704,4 +704,40 @@ arrange {
 			t.Fatalf("DurationSec = %v, want %v", res.DurationSec, wantDur)
 		}
 	})
+
+	t.Run("sfx_compiles_at_fixed_60hz_independent_of_song_bpm", func(t *testing.T) {
+		mkSrc := func(tempo int) string {
+			return fmt.Sprintf(`
+song "s" { tempo = %d, time = 4/4 }
+inst fm lead { preset = ym2612_saw_lead }
+inst psg hit_tone { env = [15, 8, 0] }
+pattern p = C4:4 D4:4 E4:4 F4:4 |
+arrange {
+  section main (1 bar) {
+    fm1 lead: p
+  }
+}
+sfx "hit" {
+  prio = 5
+  psg hit_tone: C5:100ms R:50ms
+}
+`, tempo)
+		}
+		res120, err := CompileString("t120.cmml", mkSrc(120))
+		if err != nil {
+			t.Fatalf("CompileString(120): %v", err)
+		}
+		res200, err := CompileString("t200.cmml", mkSrc(200))
+		if err != nil {
+			t.Fatalf("CompileString(200): %v", err)
+		}
+		if len(res120.Bank.SFX) != 1 || len(res200.Bank.SFX) != 1 {
+			t.Fatalf("expected 1 SFX in each bank")
+		}
+		b120 := res120.Bank.SFX[0].Lanes[0].Data
+		b200 := res200.Bank.SFX[0].Lanes[0].Data
+		if string(b120) != string(b200) {
+			t.Fatalf("SFX bytecode differed across song tempos (120 BPM=%X vs 200 BPM=%X); must use fixed 60 Hz Timer A clock", b120, b200)
+		}
+	})
 }

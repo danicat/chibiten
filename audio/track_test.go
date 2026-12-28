@@ -319,3 +319,66 @@ func main() {
 		t.Fatalf("Sub-68K compile audio track driver failed:\n%v", err)
 	}
 }
+
+func TestDesktopOneShotTrackReconcilesToStoppedWhenFinished(t *testing.T) {
+	audio.ResetTracks()
+	defer audio.ResetTracks()
+
+	mixer := ebitenhost.NewAudioMixer(nil, nil)
+	ebitenhost.SetActiveAudioMixer(mixer)
+	defer ebitenhost.SetActiveAudioMixer(nil)
+
+	// Build a minimal 16-bit stereo 44.1 kHz WAV containing 4 frames (16 bytes of PCM).
+	wav := make([]byte, 44+16)
+	copy(wav[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(len(wav)-8))
+	copy(wav[8:12], "WAVE")
+	copy(wav[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(wav[16:20], 16)
+	binary.LittleEndian.PutUint16(wav[20:22], 1)     // PCM
+	binary.LittleEndian.PutUint16(wav[22:24], 2)     // stereo
+	binary.LittleEndian.PutUint32(wav[24:28], 44100) // sample rate
+	binary.LittleEndian.PutUint32(wav[28:32], 44100*4)
+	binary.LittleEndian.PutUint16(wav[32:34], 4)
+	binary.LittleEndian.PutUint16(wav[34:36], 16)
+	copy(wav[36:40], "data")
+	binary.LittleEndian.PutUint32(wav[40:44], 16)
+
+	audio.RegisterTrackWAV(2, wav)
+	if err := audio.PlayTrack(2, false); err != nil {
+		t.Fatalf("PlayTrack(2, false): %v", err)
+	}
+	if !audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackPlaying || audio.CurrentTrack() != 2 {
+		t.Fatalf("expected active track 2 playing, got state=%v cur=%d", audio.GetTrackState(), audio.CurrentTrack())
+	}
+
+	// Drain the 4-frame one-shot WAV through CDDAPlayer.
+	var pcmBuf [32]int16
+	mixer.CDDA().RenderPCM16(pcmBuf[:])
+
+	if audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackStopped || audio.CurrentTrack() != 0 {
+		t.Fatalf("expected one-shot track to reconcile to TrackStopped/0 after WAV ends, got state=%v cur=%d",
+			audio.GetTrackState(), audio.CurrentTrack())
+	}
+
+	// Pausing a finished one-shot track before querying state must reconcile to stopped
+	// so a subsequent ResumeTrack cannot falsely report it as playing.
+	if err := audio.PlayTrack(2, false); err != nil {
+		t.Fatalf("PlayTrack(2, false) replay: %v", err)
+	}
+	mixer.CDDA().RenderPCM16(pcmBuf[:])
+	if err := audio.PauseTrack(); err != nil {
+		t.Fatalf("PauseTrack after finish: %v", err)
+	}
+	if audio.GetTrackState() != audio.TrackStopped || audio.CurrentTrack() != 0 {
+		t.Fatalf("PauseTrack on finished one-shot got state=%v cur=%d, want TrackStopped/0",
+			audio.GetTrackState(), audio.CurrentTrack())
+	}
+	if err := audio.ResumeTrack(); err != nil {
+		t.Fatalf("ResumeTrack after finished pause: %v", err)
+	}
+	if audio.IsTrackPlaying() || audio.GetTrackState() != audio.TrackStopped || audio.CurrentTrack() != 0 {
+		t.Fatalf("ResumeTrack after finished pause got state=%v cur=%d, want TrackStopped/0",
+			audio.GetTrackState(), audio.CurrentTrack())
+	}
+}

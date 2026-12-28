@@ -294,15 +294,20 @@ func bakeSpriteDiscPack(
 		imgPath := resolveRelPath(dir, spec.Image)
 
 		// Load or build palette for this sheet (strict RGB333 <= 16 colors).
+		hasExtPal := strings.TrimSpace(spec.Palette) != ""
+		hasInlinePal := len(spec.Colors) > 0 || strings.TrimSpace(spec.Backdrop) != ""
+		if hasExtPal && hasInlinePal {
+			return BakedSpritePack{}, fmt.Errorf("bake discpack: sprite %q cannot specify both palette (%q) and inline colors/backdrop", spPath, spec.Palette)
+		}
 		var pal *bake.BakedPalette
 		switch {
-		case strings.TrimSpace(spec.Palette) != "":
+		case hasExtPal:
 			slots, perr := loadDiscPaletteSet(resolveRelPath(dir, spec.Palette))
 			if perr != nil {
 				return BakedSpritePack{}, perr
 			}
 			pal = slots[palSlot]
-		case len(spec.Colors) > 0:
+		case hasInlinePal:
 			pal, err = buildSingleDiscPalette(discPaletteSpec{
 				Name:     sheetName,
 				Backdrop: spec.Backdrop,
@@ -341,11 +346,22 @@ func bakeSpriteDiscPack(
 			anchorX = spec.Anchor.X
 			anchorY = spec.Anchor.Y
 		}
+		anchorX16, err := checkInt16(fmt.Sprintf("sprite %q anchor.x", spPath), anchorX)
+		if err != nil {
+			return BakedSpritePack{}, err
+		}
+		anchorY16, err := checkInt16(fmt.Sprintf("sprite %q anchor.y", spPath), anchorY)
+		if err != nil {
+			return BakedSpritePack{}, err
+		}
 
 		frameMetaByIdx := make(map[int]SpriteFrameMetaSpec, len(spec.Frames))
 		for _, fm := range spec.Frames {
 			if fm.Index < 0 || fm.Index >= sheetFrameCount {
 				return BakedSpritePack{}, fmt.Errorf("bake discpack: sprite %q frames[] index %d out of range 0..%d", spPath, fm.Index, sheetFrameCount-1)
+			}
+			if _, dup := frameMetaByIdx[fm.Index]; dup {
+				return BakedSpritePack{}, fmt.Errorf("bake discpack: sprite %q duplicate frames[] metadata for index %d", spPath, fm.Index)
 			}
 			frameMetaByIdx[fm.Index] = fm
 		}
@@ -429,12 +445,20 @@ func bakeSpriteDiscPack(
 					}
 					sizeNibble := uint8(((pw - 1) << 2) | (ph - 1))
 
+					dx16, err := checkInt16(fmt.Sprintf("sprite %q frame %d part dx", spPath, fIdx), dx)
+					if err != nil {
+						return BakedSpritePack{}, err
+					}
+					dy16, err := checkInt16(fmt.Sprintf("sprite %q frame %d part dy", spPath, fIdx), dy)
+					if err != nil {
+						return BakedSpritePack{}, err
+					}
 					var pr [disc.SpritePartRecordSize]byte
 					binary.BigEndian.PutUint16(pr[0:2], tileOff)
 					pr[2] = sizeNibble
 					pr[3] = partFlags
-					binary.BigEndian.PutUint16(pr[4:6], uint16(int16(dx)))
-					binary.BigEndian.PutUint16(pr[6:8], uint16(int16(dy)))
+					binary.BigEndian.PutUint16(pr[4:6], uint16(dx16))
+					binary.BigEndian.PutUint16(pr[6:8], uint16(dy16))
 					partsBuf = append(partsBuf, pr[:]...)
 
 					totalParts++
@@ -482,16 +506,48 @@ func bakeSpriteDiscPack(
 			fr[5] = uint8(spec.FrameH)
 			binary.BigEndian.PutUint16(fr[6:8], frameDMA16)
 			if fm.Hurtbox != nil {
-				binary.BigEndian.PutUint16(fr[8:10], uint16(int16(fm.Hurtbox.X)))
-				binary.BigEndian.PutUint16(fr[10:12], uint16(int16(fm.Hurtbox.Y)))
-				binary.BigEndian.PutUint16(fr[12:14], uint16(int16(fm.Hurtbox.W)))
-				binary.BigEndian.PutUint16(fr[14:16], uint16(int16(fm.Hurtbox.H)))
+				hx, err := checkInt16(fmt.Sprintf("sprite %q frame %d hurtbox.x", spPath, fIdx), fm.Hurtbox.X)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				hy, err := checkInt16(fmt.Sprintf("sprite %q frame %d hurtbox.y", spPath, fIdx), fm.Hurtbox.Y)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				hw, err := checkInt16(fmt.Sprintf("sprite %q frame %d hurtbox.w", spPath, fIdx), fm.Hurtbox.W)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				hh, err := checkInt16(fmt.Sprintf("sprite %q frame %d hurtbox.h", spPath, fIdx), fm.Hurtbox.H)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				binary.BigEndian.PutUint16(fr[8:10], uint16(hx))
+				binary.BigEndian.PutUint16(fr[10:12], uint16(hy))
+				binary.BigEndian.PutUint16(fr[12:14], uint16(hw))
+				binary.BigEndian.PutUint16(fr[14:16], uint16(hh))
 			}
 			if fm.Hitbox != nil {
-				binary.BigEndian.PutUint16(fr[16:18], uint16(int16(fm.Hitbox.X)))
-				binary.BigEndian.PutUint16(fr[18:20], uint16(int16(fm.Hitbox.Y)))
-				binary.BigEndian.PutUint16(fr[20:22], uint16(int16(fm.Hitbox.W)))
-				binary.BigEndian.PutUint16(fr[22:24], uint16(int16(fm.Hitbox.H)))
+				hx, err := checkInt16(fmt.Sprintf("sprite %q frame %d hitbox.x", spPath, fIdx), fm.Hitbox.X)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				hy, err := checkInt16(fmt.Sprintf("sprite %q frame %d hitbox.y", spPath, fIdx), fm.Hitbox.Y)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				hw, err := checkInt16(fmt.Sprintf("sprite %q frame %d hitbox.w", spPath, fIdx), fm.Hitbox.W)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				hh, err := checkInt16(fmt.Sprintf("sprite %q frame %d hitbox.h", spPath, fIdx), fm.Hitbox.H)
+				if err != nil {
+					return BakedSpritePack{}, err
+				}
+				binary.BigEndian.PutUint16(fr[16:18], uint16(hx))
+				binary.BigEndian.PutUint16(fr[18:20], uint16(hy))
+				binary.BigEndian.PutUint16(fr[20:22], uint16(hw))
+				binary.BigEndian.PutUint16(fr[22:24], uint16(hh))
 			}
 			framesBuf = append(framesBuf, fr[:]...)
 			totalFrames++
@@ -579,8 +635,8 @@ func bakeSpriteDiscPack(
 		rec[9] = uint8(sheetIdx)
 		rec[10] = uint8(spec.FrameW)
 		rec[11] = uint8(spec.FrameH)
-		binary.BigEndian.PutUint16(rec[12:14], uint16(int16(anchorX)))
-		binary.BigEndian.PutUint16(rec[14:16], uint16(int16(anchorY)))
+		binary.BigEndian.PutUint16(rec[12:14], uint16(anchorX16))
+		binary.BigEndian.PutUint16(rec[14:16], uint16(anchorY16))
 		binary.BigEndian.PutUint16(rec[16:18], sheetFrameOff16)
 		binary.BigEndian.PutUint16(rec[18:20], sheetFrameCnt16)
 		binary.BigEndian.PutUint16(rec[20:22], sheetClipOff16)

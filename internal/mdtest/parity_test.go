@@ -28,6 +28,7 @@ import (
 
 	"github.com/danicat/chibiten"
 	"github.com/danicat/chibiten/asic"
+	"github.com/danicat/chibiten/audio/csb"
 	"github.com/danicat/chibiten/input"
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
 	"github.com/danicat/chibiten/internal/mdtest/libretro"
@@ -1010,4 +1011,523 @@ func (g *asicProbeGame) Draw(s *chibiten.Screen) {
 		ScaleY:  0x0100,
 		NoWrap:  true,
 	})
+}
+
+type extVBlankToggleScene struct {
+	inited bool
+	frame  uint16
+}
+
+var extVBlankSolidTile = [32]byte{
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+}
+
+func (g *extVBlankToggleScene) Layout(_, _ int) (int, int) {
+	return chibiten.ScreenWidth, chibiten.ScreenHeight
+}
+
+func (g *extVBlankToggleScene) Update() error {
+	g.frame++
+	return nil
+}
+
+func (g *extVBlankToggleScene) Draw(s *chibiten.Screen) {
+	if !g.inited {
+		g.inited = true
+		s.BeginBulkLoad()
+		s.SetPaletteColor(0, 0, 0, 0, 4) // Backdrop dark blue
+		s.SetPaletteColor(0, 1, 0, 7, 0) // Active Plane A bright green
+		s.LoadTile(1, extVBlankSolidTile)
+		for ty := uint8(0); ty < 28; ty++ {
+			for tx := uint8(0); tx < 40; tx++ {
+				s.SetTile(chibiten.PlaneA, tx, ty, 1, 0, false, false, false)
+			}
+		}
+		s.EndBulkLoad()
+		s.SetExtendedVBlank(32)
+		return
+	}
+	if g.frame == 20 {
+		// Clear extended VBlank without calling SetDisplayEnabled(true).
+		// Mega Drive VBlank end must re-enable VDP display output automatically.
+		s.SetExtendedVBlank(0)
+	}
+}
+
+const extVBlankToggleROMMain = `package main
+
+import "github.com/danicat/chibiten"
+
+type extVBlankToggleScene struct {
+	inited bool
+	frame  uint16
+}
+
+var (
+	game      extVBlankToggleScene
+	solidTile = [32]byte{
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+	}
+)
+
+func (g *extVBlankToggleScene) Layout(_, _ int) (int, int) {
+	return chibiten.ScreenWidth, chibiten.ScreenHeight
+}
+
+func (g *extVBlankToggleScene) Update() error {
+	g.frame++
+	return nil
+}
+
+func (g *extVBlankToggleScene) Draw(s *chibiten.Screen) {
+	if !g.inited {
+		g.inited = true
+		s.BeginBulkLoad()
+		s.SetPaletteColor(0, 0, 0, 0, 4)
+		s.SetPaletteColor(0, 1, 0, 7, 0)
+		s.LoadTile(1, solidTile)
+		for ty := uint8(0); ty < 28; ty++ {
+			for tx := uint8(0); tx < 40; tx++ {
+				s.SetTile(chibiten.PlaneA, tx, ty, 1, 0, false, false, false)
+			}
+		}
+		s.EndBulkLoad()
+		s.SetExtendedVBlank(32)
+		return
+	}
+	if g.frame == 20 {
+		s.SetExtendedVBlank(0)
+	}
+}
+
+func main() {
+	if err := chibiten.Run(&game); err != nil {
+		panic(err)
+	}
+}
+`
+
+// TestMegaDriveExtendedVBlankDisableReenablesDisplay verifies that turning
+// extended VBlank off (non-zero -> 0) automatically re-enables VDP display
+// output on Mega Drive hardware instead of leaving the screen blanked by the
+// previous frame's extended-VBlank H-Interrupt.
+func TestMegaDriveExtendedVBlankDisableReenablesDisplay(t *testing.T) {
+	corePath := requireOrSkipLibretro(t)
+	root := repoRootDir(t)
+
+	pkgDir := t.TempDir()
+	goMod := "module example.com/extvblanktoggle\n\n" +
+		"go 1.26.0\n\n" +
+		"require github.com/danicat/chibiten v0.0.0\n\n" +
+		"replace github.com/danicat/chibiten => " + root + "\n"
+	if err := os.WriteFile(filepath.Join(pkgDir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "main.go"), []byte(extVBlankToggleROMMain), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	buildRes, err := BuildMegaDrive(pkgDir, ".")
+	if err != nil {
+		t.Fatalf("BuildMegaDrive(extVBlank toggle): %v", err)
+	}
+	romPath := filepath.Join(t.TempDir(), "extvblank_toggle.md")
+	if err := os.WriteFile(romPath, buildRes.ROM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const totalFrames = 50
+	captureFrames := []int{15, 45}
+
+	var desktopScene extVBlankToggleScene
+	host := chibiten.NewHeadlessHost(&desktopScene)
+	host.SetAudioSynthesis(false)
+	desktopFrames := make(map[int]*image.RGBA, len(captureFrames))
+	for f := 1; f <= totalFrames; f++ {
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("HeadlessHost.Step frame %d: %v", f, err)
+		}
+		for _, want := range captureFrames {
+			if f == want {
+				desktopFrames[f] = RGBAImageFromBytes(host.VDP.FrameRGBA[:], ScreenWidth, ScreenHeight)
+			}
+		}
+	}
+
+	emuRep, err := libretro.Run(libretro.Config{
+		CorePath:      corePath,
+		ContentPath:   romPath,
+		Frames:        totalFrames,
+		CaptureFrames: captureFrames,
+	})
+	if err != nil {
+		t.Fatalf("libretro.Run(extVBlank toggle): %v", err)
+	}
+
+	// Frame 15: extended VBlank (32 lines) active -> top green, bottom backdrop blue.
+	emu15 := emuRep.CapturedFrames[15]
+	if emu15 == nil {
+		t.Fatalf("missing CapturedFrames[15]")
+	}
+	top15 := emu15.RGBAAt(160, 100)
+	bot15 := emu15.RGBAAt(160, 208)
+	if top15.G < 200 || top15.B > 50 {
+		t.Fatalf("frame 15 top pixel (160,100) = %+v, want bright green active display", top15)
+	}
+	if bot15.B < 100 || bot15.G > 50 {
+		t.Fatalf("frame 15 bottom pixel (160,208) = %+v, want dark blue extended-VBlank letterbox", bot15)
+	}
+
+	// Frame 45: extended VBlank cleared -> entire screen re-enabled (both top and bottom green).
+	emu45 := emuRep.CapturedFrames[45]
+	if emu45 == nil {
+		t.Fatalf("missing CapturedFrames[45]")
+	}
+	top45 := emu45.RGBAAt(160, 100)
+	bot45 := emu45.RGBAAt(160, 208)
+	if top45.G < 200 || top45.B > 50 {
+		t.Fatalf("frame 45 top pixel (160,100) = %+v, want bright green (display stayed blanked after clearing extended VBlank)", top45)
+	}
+	if bot45.G < 200 || bot45.B > 50 {
+		t.Fatalf("frame 45 bottom pixel (160,208) = %+v, want bright green after clearing extended VBlank", bot45)
+	}
+
+	for _, f := range captureFrames {
+		diff := CompareImagesRGB333(desktopFrames[f], emuRep.CapturedFrames[f], DiffOptions{})
+		CheckParityReport(t, diff, ParityThresholds{
+			MinMatchPct:           100.0,
+			CheckMaxDiffPixels:    true,
+			MaxDiffPixels:         0,
+			CheckMaxChannelDelta:  true,
+			MaxChannelDeltaRGB333: 0,
+		})
+	}
+}
+
+const scdDualCSBSwapFrameGo = `package shared
+
+import "github.com/danicat/chibiten/segacd"
+
+const (
+	AudioCueStartA uint16 = 1
+	AudioCueSwapB  uint16 = 2
+	Return2MTo1M   bool   = __RETURN_2M_TO_1M__
+)
+
+type FrameState struct {
+	Tick    uint16
+	PlayerX int16
+}
+
+func DualConfig() segacd.Config {
+	return segacd.Config{
+		Mode:        segacd.Mode1M,
+		Lockstep:    __LOCKSTEP__,
+		WindowTitle: "SCD CSB SWAP",
+		Plan: segacd.MemoryPlan{
+			MirroredCSBBytes: 4096,
+		},
+	}
+}
+`
+
+const scdDualCSBSwapSimGo = `//go:build chibiten_scd_sub && chibiten_scd_dual_sub
+
+package main
+
+import (
+	"example.com/scdcbswap/shared"
+	"github.com/danicat/chibiten/disc"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type simApp struct {
+	cache   disc.Cache
+	bankB   string
+	tick    uint16
+	swapped bool
+}
+
+func (s *simApp) Init(ctx *segacd.SubContext) error {
+	base, capBytes := ctx.PRGCacheRange()
+	s.cache = disc.NewCache(base, capBytes)
+	bankA, err := s.cache.Load("BANKA.CSB")
+	if err != nil {
+		return err
+	}
+	bankB, err := s.cache.Load("BANKB.CSB")
+	if err != nil {
+		return err
+	}
+	s.bankB = bankB
+	return ctx.WriteMirroredCSBString(bankA)
+}
+
+func (s *simApp) Update(ctx *segacd.SubContext, _ segacd.InputSnapshot, out *shared.FrameState) error {
+	s.tick++
+	if s.tick == 10 {
+		ctx.QueueAudioCue(shared.AudioCueStartA, 0)
+	}
+	if shared.Return2MTo1M {
+		if s.tick == 30 {
+			if err := ctx.RequestMode2M(); err != nil {
+				return err
+			}
+		}
+		if ctx.Mode() == segacd.Mode2M && s.tick >= 38 {
+			ctx.RequestMode1M()
+		}
+		if s.tick >= 39 && ctx.Mode() == segacd.Mode1M && !s.swapped {
+			s.swapped = true
+			if err := ctx.WriteMirroredCSBString(s.bankB); err != nil {
+				return err
+			}
+			ctx.QueueAudioCue(shared.AudioCueSwapB, 1)
+		}
+	} else if s.tick == 50 {
+		if err := ctx.WriteMirroredCSBString(s.bankB); err != nil {
+			return err
+		}
+		ctx.QueueAudioCue(shared.AudioCueSwapB, 1)
+	}
+	out.Tick = s.tick
+	out.PlayerX = int16((s.tick * 2) & 0xFF)
+	return nil
+}
+
+var app simApp
+
+func main() {
+	_ = segacd.RunSub(&app, shared.DualConfig())
+}
+`
+
+const scdDualCSBSwapViewGo = `//go:build chibiten_md && chibiten_scd
+
+//chibiten:title "SCD CSB SWAP"
+//chibiten:overseas_title "SCD CSB SWAP"
+//chibiten:copyright "(C)CHIBITEN 2026"
+//chibiten:region U
+
+package main
+
+import (
+	"example.com/scdcbswap/shared"
+	"github.com/danicat/chibiten/audio/csb"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type viewApp struct {
+	started   bool
+	swapped   bool
+	confirmed bool
+	swapErr   bool
+	lastTick  uint16
+}
+
+var (
+	app       viewApp
+	solidTile = [32]byte{
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+	}
+)
+
+func (v *viewApp) Init(ctx *segacd.MainContext) error {
+	ctx.Screen.BeginBulkLoad()
+	ctx.Screen.SetPaletteColor(0, 0, 0, 0, 4) // Blue before swap
+	ctx.Screen.SetPaletteColor(0, 1, 7, 7, 0) // Yellow sprite
+	ctx.Screen.LoadTile(1, solidTile)
+	ctx.Screen.EndBulkLoad()
+	return nil
+}
+
+func (v *viewApp) Draw(ctx *segacd.MainContext, f *shared.FrameState) {
+	if cue, ok := ctx.AudioCue(); ok {
+		if cue.Cmd == shared.AudioCueStartA && !v.started {
+			v.started = true
+			csb.Start(ctx.MirroredCSB())
+			csb.PlayBGM(0)
+		} else if cue.Cmd == shared.AudioCueSwapB && !v.swapped {
+			v.swapped = true
+			csb.SwapBank(ctx.MirroredCSB())
+			if csb.PlayingBGM() {
+				v.swapErr = true
+				ctx.Screen.SetPaletteColor(0, 0, 7, 0, 0) // Red: SwapBank failed to stop Bank A
+			} else {
+				csb.PlayBGM(uint8(cue.Arg))
+			}
+		}
+	}
+	if f.Tick < v.lastTick {
+		v.swapErr = true
+		ctx.Screen.SetPaletteColor(0, 0, 7, 0, 0) // Red: stale FrameState after extra bank flip
+	}
+	v.lastTick = f.Tick
+	if v.confirmed && !v.swapErr && !csb.PlayingBGM() {
+		v.swapErr = true
+		ctx.Screen.SetPaletteColor(0, 0, 7, 0, 0) // Red: sticky CSB swap flag silenced BGM on later frame
+	}
+	if v.swapped && !v.swapErr && !v.confirmed && csb.PlayingBGM() {
+		v.confirmed = true
+		ctx.Screen.SetPaletteColor(0, 0, 0, 7, 0) // Bright green: SwapBank stopped A and started B song 1
+	}
+	ctx.Screen.ClearSprites()
+	ctx.Screen.AddSprite(f.PlayerX, 96, 1, 2, 2, 0, false, false, false)
+}
+
+func main() {
+	if err := segacd.RunMain(&app, shared.DualConfig()); err != nil {
+		panic(err)
+	}
+}
+`
+
+// TestParitySegaCDDualCPUSoundBankSwap verifies live Sega CD Dual-CPU sound
+// bank swapping (WriteMirroredCSB + csb.SwapBank inside MainApp.Draw) in both
+// pipelined 1M/1M and Lockstep 1M/1M modes on headless Genesis Plus GX.
+func TestParitySegaCDDualCPUSoundBankSwap(t *testing.T) {
+	corePath := requireOrSkipLibretro(t)
+	root := repoRootDir(t)
+
+	brassSpec, _ := csb.LookupFMPreset("ym2612_brass")
+	bassSpec, _ := csb.LookupFMPreset("ym2612_slap_bass")
+	patchA := csb.PackFMPatch("lead", brassSpec.Alg, brassSpec.FB, 0xC0, 0, 0, brassSpec.Ops, 0xFF)
+	patchB := csb.PackFMPatch("bass", bassSpec.Alg, bassSpec.FB, 0xC0, 0, 0, bassSpec.Ops, 0xFF)
+
+	rawA, err := (&csb.Bank{
+		Flags:     csb.FlagOPN8MHz,
+		FMPatches: []csb.FMPatch{patchA},
+		Songs: []csb.Song{{
+			Name:         "act1",
+			ClockMode:    csb.ClockTimerB,
+			TimerB:       200,
+			TickDiv:      1,
+			BPM:          120,
+			TicksPerBeat: 12,
+			Tracks: [csb.ChannelCount][]byte{
+				0: {csb.OpSetPatch, 0, csb.OpSetVol, 115, csb.OpDurMin + 4, 48, 52, csb.OpLoop, 0xFB, 0xFF},
+			},
+		}},
+	}).Encode()
+	if err != nil {
+		t.Fatalf("encode BANKA.CSB: %v", err)
+	}
+	rawB, err := (&csb.Bank{
+		Flags:     csb.FlagOPN8MHz,
+		FMPatches: []csb.FMPatch{patchB},
+		Songs: []csb.Song{
+			{
+				Name:         "act2_a",
+				ClockMode:    csb.ClockTimerB,
+				TimerB:       200,
+				TickDiv:      1,
+				BPM:          126,
+				TicksPerBeat: 12,
+				Tracks: [csb.ChannelCount][]byte{
+					0: {csb.OpSetPatch, 0, csb.OpSetVol, 115, csb.OpDurMin + 4, 53, 57, csb.OpLoop, 0xFB, 0xFF},
+				},
+			},
+			{
+				Name:         "act2_b",
+				ClockMode:    csb.ClockTimerB,
+				TimerB:       195,
+				TickDiv:      1,
+				BPM:          146,
+				TicksPerBeat: 12,
+				Tracks: [csb.ChannelCount][]byte{
+					1: {csb.OpSetPatch, 0, csb.OpSetVol, 120, csb.OpDurMin + 3, 60, 63, csb.OpLoop, 0xFB, 0xFF},
+				},
+			},
+		},
+	}).Encode()
+	if err != nil {
+		t.Fatalf("encode BANKB.CSB: %v", err)
+	}
+
+	cases := []struct {
+		name         string
+		lockstep     bool
+		return2MTo1M bool
+	}{
+		{name: "Pipelined1M1M", lockstep: false, return2MTo1M: false},
+		{name: "Lockstep1M1M", lockstep: true, return2MTo1M: false},
+		{name: "Pipelined2MTo1MReturn", lockstep: false, return2MTo1M: true},
+		{name: "Lockstep2MTo1MReturn", lockstep: true, return2MTo1M: true},
+	}
+
+	for _, tc := range cases {
+		name := tc.name
+		lockstepStr := "false"
+		if tc.lockstep {
+			lockstepStr = "true"
+		}
+		return2MStr := "false"
+		if tc.return2MTo1M {
+			return2MStr = "true"
+		}
+		t.Run(name, func(t *testing.T) {
+			projDir := t.TempDir()
+			for _, sub := range []string{"shared", "sim", "view", "data"} {
+				if err := os.MkdirAll(filepath.Join(projDir, sub), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			goMod := "module example.com/scdcbswap\n\n" +
+				"go 1.26.0\n\n" +
+				"require github.com/danicat/chibiten v0.0.0\n\n" +
+				"replace github.com/danicat/chibiten => " + root + "\n"
+			toml := "title = \"SCD CSB SWAP\"\ntarget = \"segacd\"\nregion = \"us\"\n\n[segacd]\nmode = \"dual-cpu\"\nword_ram = \"1m\"\nmain_package = \"./view\"\nsub_package = \"./sim\"\ndata_dir = \"data\"\n"
+			frameSrc := strings.ReplaceAll(scdDualCSBSwapFrameGo, "__LOCKSTEP__", lockstepStr)
+			frameSrc = strings.ReplaceAll(frameSrc, "__RETURN_2M_TO_1M__", return2MStr)
+			files := map[string][]byte{
+				"go.mod":          []byte(goMod),
+				"chibiten.toml":   []byte(toml),
+				"shared/frame.go": []byte(frameSrc),
+				"sim/main.go":     []byte(scdDualCSBSwapSimGo),
+				"view/main.go":    []byte(scdDualCSBSwapViewGo),
+				"data/BANKA.CSB":  rawA,
+				"data/BANKB.CSB":  rawB,
+			}
+			for rel, content := range files {
+				if err := os.WriteFile(filepath.Join(projDir, rel), content, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			built := BuildSegaCDProject(t, projDir)
+			rep := VerifyLibretroSegaCD(t, built.CUEPath, VerifyLibretroSegaCDConfig{
+				CorePath:      corePath,
+				Frames:        260,
+				CaptureFrames: []int{240},
+				Thresholds: libretro.VerifyThresholds{
+					MinNonBlack:        100,
+					MinColors:          2,
+					MinUniqueFrames:    20,
+					MinAudioRMS:        0.01,
+					MaxAudioDropouts:   40,
+					CheckAudioDropouts: true,
+				},
+			})
+			if rep.AudioPeak < 0.05 {
+				t.Fatalf("%s AudioPeak = %.5f, want >= 0.05", name, rep.AudioPeak)
+			}
+			f240 := rep.CapturedFrames[240]
+			if f240 == nil {
+				t.Fatalf("%s missing CapturedFrames[240]", name)
+			}
+			bg := f240.RGBAAt(16, 16)
+			if bg.G < 200 || bg.B > 50 {
+				t.Fatalf("%s frame 240 backdrop = %+v, want bright green confirming csb.SwapBank + PlayBGM(1) succeeded without Z80 stall", name, bg)
+			}
+		})
+	}
 }

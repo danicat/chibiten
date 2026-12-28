@@ -165,6 +165,7 @@ type Player struct {
 	bpmOffset int
 	baseBPM   int
 	tickHz    float64
+	sfxAcc    float64
 
 	ticksPerBar  uint32
 	ticksPerBeat uint32
@@ -722,8 +723,14 @@ func (p *Player) StepSample() {
 		p.tickAcc += p.tickHz / p.sampleRate
 		for p.tickAcc >= 1.0 {
 			p.tickAcc -= 1.0
-			p.StepTick()
+			p.stepBGMTick()
 		}
+	}
+	// Step SFX at fixed 60 Hz (matching Z80 YM2612 Timer A), independent of song BPM.
+	p.sfxAcc += 60.0 / p.sampleRate
+	for p.sfxAcc >= 1.0 {
+		p.sfxAcc -= 1.0
+		p.stepSFXTick()
 	}
 	if p.pcm.active && p.pcm.rateHz > 0 {
 		p.pcm.phaseAcc += p.pcm.rateHz / p.sampleRate
@@ -777,8 +784,13 @@ func (p *Player) stepPCMSample() {
 	}
 }
 
-// StepTick advances all active BGM and SFX tracks by one musical tick.
+// StepTick advances all active BGM and SFX tracks by one tick.
 func (p *Player) StepTick() {
+	p.stepBGMTick()
+	p.stepSFXTick()
+}
+
+func (p *Player) stepBGMTick() {
 	if p.paused || p.bank == nil {
 		return
 	}
@@ -803,7 +815,12 @@ func (p *Player) StepTick() {
 			p.curBar++
 		}
 	}
+}
 
+func (p *Player) stepSFXTick() {
+	if p.paused || p.bank == nil {
+		return
+	}
 	// Step active SFX lanes (even when BGM is stopped).
 	for i := range p.sfxSlot {
 		if !p.sfxSlot[i].active {

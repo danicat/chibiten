@@ -626,6 +626,7 @@ func emitClearAudioTrackState(e *m68k.Emitter) {
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDAudioLp))
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubAudioActive))
 	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdBIOSSubAudioEnd))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubScanMode))
 }
 
 func emitQueueSimpleCDDCmd(e *m68k.Emitter, cmd uint8, clearState bool) {

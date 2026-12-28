@@ -310,11 +310,9 @@ func (c *compiler) compileAll(files []*File, baseDirs []string) (*CompileResult,
 			}
 		}
 
-		// Compile atomic multi-channel SFX cues in this file.
-		tickHz := float64(primarySong.Tempo) * float64(defaultTicksPerBeat) / 60.0
-		if len(f.Arranges) == 0 {
-			tickHz = 60.0
-		}
+		// Compile atomic multi-channel SFX cues in this file at the fixed 60 Hz
+		// hardware SFX clock (YM2612 Timer A), independent of song BPM.
+		const tickHz = 60.0
 		seenSFXInFile := map[string]bool{}
 		for _, fx := range f.SFX {
 			if seenSFXInFile[fx.Name] {

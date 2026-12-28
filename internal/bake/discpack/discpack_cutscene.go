@@ -374,7 +374,7 @@ func bakeCutsceneDiscPack(
 			panelPath := resolveRelPath(dir, shot.Panel)
 			pk := panelKey{path: panelPath, palIdx: palIdx, palSlot: palSlot, prio: shot.Priority}
 			panelID, exists := panelIndex[pk]
-			var panelTileCount int
+			var panelW, panelH, panelTileCount int
 			if !exists {
 				rawTiles, ptx, pty, perr := bake.EncodePNGToTiles(
 					panelPath, palSets[palIdx][palSlot], spec.Quantize, spec.AutoPalette, spec.ChromaKey, spec.ChromaKeyTol,
@@ -382,6 +382,7 @@ func bakeCutsceneDiscPack(
 				if perr != nil {
 					return BakedCutscenePack{}, perr
 				}
+				panelW, panelH = ptx, pty
 				panelPool := bake.NewTilePool(panelPath, maxPanelTiles+1)
 				mapBytes := make([]byte, ptx*pty*2)
 				for ty := 0; ty < pty; ty++ {
@@ -441,15 +442,19 @@ func bakeCutsceneDiscPack(
 				panelCount++
 			} else {
 				off := int(panelID) * disc.CutscenePanelRecordSize
+				panelW = int(binary.BigEndian.Uint16(panelsBuf[off : off+2]))
+				panelH = int(binary.BigEndian.Uint16(panelsBuf[off+2 : off+4]))
 				panelTileCount = int(binary.BigEndian.Uint16(panelsBuf[off+4 : off+6]))
 			}
 
-			// Track per-frame active VBlank DMA. If shot uses active_dma, frame 0 includes the panel swap!
+			// Track per-frame active VBlank DMA. If shot uses active_dma, frame 0 includes
+			// both the panel tile DMA and the panel nametable map DMA (panelW * panelH * 2 B).
 			frameDMAAccum := make(map[int]int)
 			if shot.ActiveDMA {
-				panelDMABytes := panelTileCount * int(md.TileBytes)
-				label := fmt.Sprintf("cutscene %q part[%d] shot[%d] active_dma panel %q (%d tiles)",
-					spec.PackName, pIdx, sIdx, shot.Panel, panelTileCount)
+				panelMapBytes := panelW * panelH * 2
+				panelDMABytes := panelTileCount*int(md.TileBytes) + panelMapBytes
+				label := fmt.Sprintf("cutscene %q part[%d] shot[%d] active_dma panel %q (%d tiles + %dx%d nametable)",
+					spec.PackName, pIdx, sIdx, shot.Panel, panelTileCount, panelW, panelH)
 				if err := CheckVBlankDMABudget(label, panelDMABytes, vblankBudget); err != nil {
 					return BakedCutscenePack{}, err
 				}
@@ -510,12 +515,24 @@ func bakeCutsceneDiscPack(
 				if derr != nil {
 					return BakedCutscenePack{}, derr
 				}
+				ocCel16, cerr := checkUint16("cutscene overlay cel", oc.Cel)
+				if cerr != nil {
+					return BakedCutscenePack{}, cerr
+				}
+				ocX16, xerr := checkInt16("cutscene overlay x", oc.X)
+				if xerr != nil {
+					return BakedCutscenePack{}, xerr
+				}
+				ocY16, yerr := checkInt16("cutscene overlay y", oc.Y)
+				if yerr != nil {
+					return BakedCutscenePack{}, yerr
+				}
 				var oRec [disc.CutsceneOverlayCueSize]byte
 				binary.BigEndian.PutUint16(oRec[0:2], uint16(oc.StartFrame))
 				binary.BigEndian.PutUint16(oRec[2:4], uint16(oc.Frames))
-				binary.BigEndian.PutUint16(oRec[4:6], uint16(oc.Cel))
-				binary.BigEndian.PutUint16(oRec[6:8], uint16(int16(oc.X)))
-				binary.BigEndian.PutUint16(oRec[8:10], uint16(int16(oc.Y)))
+				binary.BigEndian.PutUint16(oRec[4:6], ocCel16)
+				binary.BigEndian.PutUint16(oRec[6:8], uint16(ocX16))
+				binary.BigEndian.PutUint16(oRec[8:10], uint16(ocY16))
 				oRec[10] = uint8(wTiles)
 				oRec[11] = uint8(hTiles)
 				binary.BigEndian.PutUint16(oRec[12:14], cueDMA16)
@@ -607,16 +624,32 @@ func bakeCutsceneDiscPack(
 				return BakedCutscenePack{}, err
 			}
 
+			shotX16, err := checkInt16("cutscene shot x", shot.X)
+			if err != nil {
+				return BakedCutscenePack{}, err
+			}
+			shotY16, err := checkInt16("cutscene shot y", shot.Y)
+			if err != nil {
+				return BakedCutscenePack{}, err
+			}
+			shotPanX16, err := checkInt16("cutscene shot pan_x", shot.PanX)
+			if err != nil {
+				return BakedCutscenePack{}, err
+			}
+			shotPanY16, err := checkInt16("cutscene shot pan_y", shot.PanY)
+			if err != nil {
+				return BakedCutscenePack{}, err
+			}
 			var shotFlags uint8
 			if shot.ActiveDMA {
 				shotFlags |= disc.CutsceneShotFlagActiveDMA
 			}
 			var shRec [disc.CutsceneShotRecordSize]byte
 			binary.BigEndian.PutUint16(shRec[0:2], panelID)
-			binary.BigEndian.PutUint16(shRec[2:4], uint16(int16(shot.X)))
-			binary.BigEndian.PutUint16(shRec[4:6], uint16(int16(shot.Y)))
-			binary.BigEndian.PutUint16(shRec[6:8], uint16(int16(shot.PanX)))
-			binary.BigEndian.PutUint16(shRec[8:10], uint16(int16(shot.PanY)))
+			binary.BigEndian.PutUint16(shRec[2:4], uint16(shotX16))
+			binary.BigEndian.PutUint16(shRec[4:6], uint16(shotY16))
+			binary.BigEndian.PutUint16(shRec[6:8], uint16(shotPanX16))
+			binary.BigEndian.PutUint16(shRec[8:10], uint16(shotPanY16))
 			binary.BigEndian.PutUint16(shRec[10:12], uint16(shot.Frames))
 			shRec[12] = fxCode
 			shRec[13] = shotFlags

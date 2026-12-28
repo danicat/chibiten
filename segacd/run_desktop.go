@@ -470,6 +470,17 @@ func (e *dualDesktopEngine[F]) Step(screen *chibiten.Screen) error {
 
 		// Atomic bank flip so Main draws the frame Sub just wrote on the same frame.
 		e.mainBank = subBank
+		if returning1M && e.hasPendingCSBMirror {
+			// Match DualCmdReturn1MStep on hardware: mirror any CSB written during the
+			// 2M->1M return frame into the second 1M bank immediately and clear dirty.
+			otherBank := e.mainBank ^ 1
+			if len(e.csbMaster) > 0 {
+				copy(e.csbBanks[otherBank], e.csbMaster)
+			}
+			e.csbLen[otherBank] = uint32(len(e.csbMaster))
+			e.hasPendingCSBMirror = false
+			e.subCtx.csbDirty = false
+		}
 		e.hasNextFrame = false
 		e.mainCtx.Screen = screen
 		e.mainCtx.mode = Mode1M

@@ -30,13 +30,14 @@ import (
 )
 
 var (
-	desktopTrackMu     sync.RWMutex
+	desktopTrackMu     sync.Mutex
 	desktopTrackFiles  = map[uint16]string{}
 	desktopTrackWAVs   = map[uint16][]byte{}
-	desktopTrackPlayer *ebitenaudio.Player
-	desktopTrackCur    uint16
-	desktopTrackLoop   bool
-	desktopTrackState  TrackState
+	desktopTrackPlayer   *ebitenaudio.Player
+	desktopTrackCur      uint16
+	desktopTrackLoop     bool
+	desktopTrackHasAudio bool
+	desktopTrackState    TrackState
 )
 
 // RegisterTrackFile associates a desktop audio file path (such as a .wav file)
@@ -65,8 +66,8 @@ func RegisterTrackWAV(track uint16, wavData []byte) {
 
 // RegisteredTrackFile returns the desktop file path registered for track, if any.
 func RegisteredTrackFile(track uint16) (string, bool) {
-	desktopTrackMu.RLock()
-	defer desktopTrackMu.RUnlock()
+	desktopTrackMu.Lock()
+	defer desktopTrackMu.Unlock()
 	p, ok := desktopTrackFiles[track]
 	return p, ok
 }
@@ -85,9 +86,30 @@ func ResetTracks() {
 
 // IsTrackLooping reports whether the active desktop track was started with loop=true.
 func IsTrackLooping() bool {
-	desktopTrackMu.RLock()
-	defer desktopTrackMu.RUnlock()
+	desktopTrackMu.Lock()
+	defer desktopTrackMu.Unlock()
+	reconcileDesktopTrackStateLocked()
 	return desktopTrackState != TrackStopped && desktopTrackLoop
+}
+
+func reconcileDesktopTrackStateLocked() {
+	if desktopTrackState != TrackPlaying || !desktopTrackHasAudio || desktopTrackLoop {
+		return
+	}
+	if cdda := ebitenhost.ActiveCDDAPlayer(); cdda != nil {
+		if !cdda.IsPlaying() {
+			desktopTrackState = TrackStopped
+			desktopTrackCur = 0
+			desktopTrackHasAudio = false
+		}
+		return
+	}
+	if desktopTrackPlayer != nil && !desktopTrackPlayer.IsPlaying() {
+		desktopTrackPlayer = nil
+		desktopTrackState = TrackStopped
+		desktopTrackCur = 0
+		desktopTrackHasAudio = false
+	}
 }
 
 func closeDesktopTrackPlayerLocked() {
@@ -98,6 +120,7 @@ func closeDesktopTrackPlayerLocked() {
 		desktopTrackPlayer.PauseAndStopReading()
 		desktopTrackPlayer = nil
 	}
+	desktopTrackHasAudio = false
 }
 
 func loadDesktopTrackWAVLocked(track uint16) ([]byte, error) {
@@ -124,6 +147,7 @@ func startDesktopTrackPlayerLocked(track uint16, loop bool) error {
 		if err := cdda.PlayWAV(raw, loop); err != nil {
 			return fmt.Errorf("%w: %v", ErrTrackFailed, err)
 		}
+		desktopTrackHasAudio = true
 		return nil
 	}
 
@@ -159,6 +183,7 @@ func startDesktopTrackPlayerLocked(track uint16, loop bool) error {
 	}
 	player.Play()
 	desktopTrackPlayer = player
+	desktopTrackHasAudio = true
 	return nil
 }
 
@@ -193,6 +218,7 @@ func platformStopTrack() error {
 func platformPauseTrack() error {
 	desktopTrackMu.Lock()
 	defer desktopTrackMu.Unlock()
+	reconcileDesktopTrackStateLocked()
 	if desktopTrackState == TrackPlaying {
 		if cdda := ebitenhost.ActiveCDDAPlayer(); cdda != nil {
 			cdda.Pause()
@@ -243,13 +269,15 @@ func platformNotifyDiscAccess() {
 }
 
 func platformCurrentTrack() uint16 {
-	desktopTrackMu.RLock()
-	defer desktopTrackMu.RUnlock()
+	desktopTrackMu.Lock()
+	defer desktopTrackMu.Unlock()
+	reconcileDesktopTrackStateLocked()
 	return desktopTrackCur
 }
 
 func platformTrackState() TrackState {
-	desktopTrackMu.RLock()
-	defer desktopTrackMu.RUnlock()
+	desktopTrackMu.Lock()
+	defer desktopTrackMu.Unlock()
+	reconcileDesktopTrackStateLocked()
 	return desktopTrackState
 }

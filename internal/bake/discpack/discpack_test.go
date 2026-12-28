@@ -1385,3 +1385,185 @@ func TestBakeDiscPackAuditHardeningInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscPackFailFastHardeningAudit(t *testing.T) {
+	t.Run("conflicting sprite palette and inline colors rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		writeSynthPNG(t, filepath.Join(dir, "hero.png"), img)
+		writeJSONFixture(t, filepath.Join(dir, "pal.json"), map[string]any{
+			"palettes": []map[string]any{{"slot": 0, "colors": []string{"#FF0000"}}},
+		})
+		spPath := filepath.Join(dir, "hero.sprite.json")
+		writeJSONFixture(t, spPath, map[string]any{
+			"schema":  SchemaSpriteV1,
+			"name":    "HERO",
+			"image":   "hero.png",
+			"frame_w": 16,
+			"frame_h": 16,
+			"palette": "pal.json",
+			"colors":  []string{"#00FF00"},
+		})
+		if _, err := Bake(spPath, filepath.Join(dir, "out"), Options{}); err == nil || !strings.Contains(err.Error(), "cannot specify both palette") {
+			t.Fatalf("expected conflicting palette error, got %v", err)
+		}
+	})
+
+	t.Run("duplicate sprite frame metadata index rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		writeSynthPNG(t, filepath.Join(dir, "hero.png"), img)
+		spPath := filepath.Join(dir, "hero.sprite.json")
+		writeJSONFixture(t, spPath, map[string]any{
+			"schema":       SchemaSpriteV1,
+			"name":         "HERO",
+			"image":        "hero.png",
+			"frame_w":      16,
+			"frame_h":      16,
+			"auto_palette": true,
+			"frames": []map[string]any{
+				{"index": 0, "smear": true},
+				{"index": 0, "smear": false},
+			},
+		})
+		if _, err := Bake(spPath, filepath.Join(dir, "out"), Options{}); err == nil || !strings.Contains(err.Error(), "duplicate frames[]") {
+			t.Fatalf("expected duplicate frame metadata error, got %v", err)
+		}
+	})
+
+	t.Run("out-of-range int16 sprite anchor and hitbox rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		writeSynthPNG(t, filepath.Join(dir, "hero.png"), img)
+		spPath := filepath.Join(dir, "hero.sprite.json")
+		writeJSONFixture(t, spPath, map[string]any{
+			"schema":       SchemaSpriteV1,
+			"name":         "HERO",
+			"image":        "hero.png",
+			"frame_w":      16,
+			"frame_h":      16,
+			"auto_palette": true,
+			"anchor":       map[string]int{"x": 40000, "y": 16},
+		})
+		if _, err := Bake(spPath, filepath.Join(dir, "out"), Options{}); err == nil || !strings.Contains(err.Error(), "out of int16 range") {
+			t.Fatalf("expected int16 range error for anchor.x, got %v", err)
+		}
+	})
+
+	t.Run("parallax ratio_den > 32767 rejected and omitted stage id defaults cleanly in cdda manifest", func(t *testing.T) {
+		dir := t.TempDir()
+		tsImg := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		writeSynthPNG(t, filepath.Join(dir, "tiles.png"), tsImg)
+		writeSynthWAV(t, filepath.Join(dir, "bgm.wav"), 44100, 2, 16, make([]int16, 64))
+		writeJSONFixture(t, filepath.Join(dir, "map.tmj"), map[string]any{
+			"width": 2, "height": 2, "tilewidth": 16, "tileheight": 16,
+			"tilesets": []map[string]any{{"firstgid": 1, "image": "tiles.png", "tilewidth": 16, "tileheight": 16}},
+			"layers":   []map[string]any{{"name": "fg", "type": "tilelayer", "width": 2, "height": 2, "data": []int{1, 1, 1, 1}}},
+		})
+
+		// First: ratio_den = 65536 would wrap int16 to 0 (68000 divide-by-zero) — must fail fast.
+		badStage := filepath.Join(dir, "bad.stage.json")
+		writeJSONFixture(t, badStage, map[string]any{
+			"schema":       SchemaStageV1,
+			"pack_name":    "STG01.CPK",
+			"map":          "map.tmj",
+			"auto_palette": true,
+			"backdrop": map[string]any{
+				"bands": []map[string]any{{"row_start": 0, "row_end": 7, "ratio_num": 1, "ratio_den": 65536}},
+			},
+		})
+		if _, err := Bake(badStage, filepath.Join(dir, "out_bad"), Options{}); err == nil || !strings.Contains(err.Error(), "ratio_den") {
+			t.Fatalf("expected ratio_den range error, got %v", err)
+		}
+
+		// Second: omitted stage id must default to pack basename ("STG01_bgm"), not "_bgm".
+		okStage := filepath.Join(dir, "ok.stage.json")
+		writeJSONFixture(t, okStage, map[string]any{
+			"schema":       SchemaStageV1,
+			"pack_name":    "STG01.CPK",
+			"map":          "map.tmj",
+			"auto_palette": true,
+			"audio":        map[string]any{"stage_wav": "bgm.wav"},
+		})
+		res, err := Bake(okStage, filepath.Join(dir, "out_ok"), Options{})
+		if err != nil {
+			t.Fatalf("Bake stage with omitted id failed: %v", err)
+		}
+		if len(res.CDDAManifest.Tracks) != 1 || res.CDDAManifest.Tracks[0].ID != "STG01_bgm" {
+			t.Fatalf("expected defaulted CD-DA track id STG01_bgm, got %+v", res.CDDAManifest.Tracks)
+		}
+	})
+
+	t.Run("cutscene active_dma accounts for panel nametable DMA and rejects int16 overflow", func(t *testing.T) {
+		dir := t.TempDir()
+		// 40x28 full-screen panel (320x224) with 180 distinct tiles:
+		// tiles alone = 180*32 = 5,760 B (+ 752 B SAT/HScroll = 6,512 B <= 7,200 B),
+		// but with 40*28*2 = 2,240 B nametable DMA, total = 8,752 B > 7,200 B!
+		panel := image.NewNRGBA(image.Rect(0, 0, 320, 224))
+		palColors := [15]color.NRGBA{
+			{R: 255, G: 0, B: 0, A: 255},
+			{R: 0, G: 255, B: 0, A: 255},
+			{R: 0, G: 0, B: 255, A: 255},
+			{R: 255, G: 255, B: 0, A: 255},
+			{R: 255, G: 0, B: 255, A: 255},
+			{R: 0, G: 255, B: 255, A: 255},
+			{R: 255, G: 255, B: 255, A: 255},
+			{R: 128, G: 0, B: 0, A: 255},
+			{R: 0, G: 128, B: 0, A: 255},
+			{R: 0, G: 0, B: 128, A: 255},
+			{R: 128, G: 128, B: 0, A: 255},
+			{R: 128, G: 0, B: 128, A: 255},
+			{R: 0, G: 128, B: 128, A: 255},
+			{R: 192, G: 192, B: 192, A: 255},
+			{R: 64, G: 64, B: 64, A: 255},
+		}
+		for tIdx := 0; tIdx < 180; tIdx++ {
+			tx := tIdx % 40
+			ty := tIdx / 40
+			for py := 0; py < 8; py++ {
+				for px := 0; px < 8; px++ {
+					bit := (tIdx >> uint((py*8+px)%8)) & 1
+					c := palColors[(tIdx+bit)%15]
+					if py == 0 && px == 0 {
+						c = palColors[tIdx%15]
+					} else if py == 0 && px == 1 {
+						c = palColors[(tIdx/15)%15]
+					}
+					panel.SetNRGBA(tx*8+px, ty*8+py, c)
+				}
+			}
+		}
+		writeSynthPNG(t, filepath.Join(dir, "big.png"), panel)
+		cutPath := filepath.Join(dir, "big.cutscene.json")
+		writeJSONFixture(t, cutPath, map[string]any{
+			"schema":       SchemaCutsceneV1,
+			"pack_name":    "BIG.CPK",
+			"auto_palette": true,
+			"parts": []map[string]any{{
+				"shots": []map[string]any{{
+					"panel":      "big.png",
+					"frames":     30,
+					"active_dma": true,
+				}},
+			}},
+		})
+		if _, err := Bake(cutPath, filepath.Join(dir, "out_dma"), Options{}); err == nil || !strings.Contains(err.Error(), "nametable") {
+			t.Fatalf("expected active_dma nametable VBlank DMA budget error, got %v", err)
+		}
+
+		// Out-of-range int16 shot coordinate must also fail fast.
+		small := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+		writeSynthPNG(t, filepath.Join(dir, "small.png"), small)
+		badCoord := filepath.Join(dir, "coord.cutscene.json")
+		writeJSONFixture(t, badCoord, map[string]any{
+			"schema":    SchemaCutsceneV1,
+			"pack_name": "CRD.CPK",
+			"parts": []map[string]any{{
+				"shots": []map[string]any{{"panel": "small.png", "frames": 10, "pan_x": 50000}},
+			}},
+		})
+		if _, err := Bake(badCoord, filepath.Join(dir, "out_coord"), Options{}); err == nil || !strings.Contains(err.Error(), "out of int16 range") {
+			t.Fatalf("expected int16 range error for shot.pan_x, got %v", err)
+		}
+	})
+}

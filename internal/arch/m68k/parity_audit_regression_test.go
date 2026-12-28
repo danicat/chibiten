@@ -543,3 +543,35 @@ func main() {
 		t.Fatalf("string ordering flags: got 0x%08X, want 0x%08X", gotFlags, wantFlags)
 	}
 }
+
+func TestParityAudit_OpSarSaturationPreservesLiveCountReg(t *testing.T) {
+	src := `package main
+
+var outRes int32
+var outShift uint32
+
+//go:noinline
+func sarAndKeepShift(x int32, s uint32) (int32, uint32) {
+	// Keep s live across multiple arithmetic right shifts with s >= 32
+	// so s is register-allocated to D2..D7 and must not be overwritten by 31.
+	a := x >> s
+	b := (x + 1) >> s
+	return a + b, s
+}
+
+func main() {
+	r, s := sarAndKeepShift(-100, 40)
+	outRes = r
+	outShift = s
+}
+`
+	sim, cu, img := compileGoAndRunM68k(t, src)
+	resAddr := symAddrM68k(t, cu, img, "m68kregtest.outRes")
+	shiftAddr := symAddrM68k(t, cu, img, "m68kregtest.outShift")
+	if got := int32(simRead32(t, sim, resAddr)); got != -2 {
+		t.Fatalf("saturated OpSar sum: got %d, want -2", got)
+	}
+	if got := simRead32(t, sim, shiftAddr); got != 40 {
+		t.Fatalf("live shift count register clobbered by OpSar saturation: got %d, want 40", got)
+	}
+}

@@ -124,3 +124,22 @@ func TestPackFilename12NormalizationParity(t *testing.T) {
 		}
 	}
 }
+
+func TestReadWriteBURAMRejectsInsufficientStagingWindow(t *testing.T) {
+	// Sub-CPU _BURAM reads/writes the full 8,000-byte BackupRAMUsableSize record into
+	// Word RAM at wordRAMOffset, so wordRAMOffset must leave at least 8,000 bytes before 256 KB.
+	maxValid := WordRAM2MSize - BackupRAMUsableSize
+	if err := ValidateBURAMStagingWindow(0, 16, maxValid); err != nil {
+		t.Fatalf("ValidateBURAMStagingWindow(maxValid=0x%X) = %v, want nil", maxValid, err)
+	}
+	tooHigh := maxValid + 1
+	if err := ValidateBURAMStagingWindow(0, 16, tooHigh); err != ErrInvalidArg {
+		t.Fatalf("ValidateBURAMStagingWindow(tooHigh=0x%X) = %v, want ErrInvalidArg", tooHigh, err)
+	}
+	if err := ValidateBURAMStagingWindow(0, 0, 0); err != ErrInvalidArg {
+		t.Fatalf("ValidateBURAMStagingWindow(len=0) = %v, want ErrInvalidArg", err)
+	}
+	if err := ValidateBURAMStagingWindow(uint16(BackupRAMUsableSize-8), 16, 0); err != ErrInvalidArg {
+		t.Fatalf("ValidateBURAMStagingWindow(overflow) = %v, want ErrInvalidArg", err)
+	}
+}

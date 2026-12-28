@@ -514,6 +514,8 @@ func (s *subIntroM68kSim) write8(t *testing.T, addr uint32, v uint8) {
 		s.subBank()[addr-scdSubWordRAM1MBase] = v
 	case addr == scdSubMemModeByte:
 		s.memMode = v
+	case addr == scdBIOSSubCDDCtrl, addr == scdBIOSSubCDCRS0, addr == scdBIOSSubCDCRS1:
+		// HOCK / CDD control and LC89510 CDC register writes.
 	case addr == scdBIOSSubFader:
 		s.faderReg = (s.faderReg & 0x00FF) | (uint16(v) << 8)
 	case addr == scdBIOSSubFader+1:
@@ -1952,5 +1954,104 @@ func TestSubBIOSCDDALoopAndStop(t *testing.T) {
 	cmd = tickCDD([10]byte{0x0C, 0x00})                       // Lead-Out -> still loops back to PLAY(00:06:00)!
 	if cmd[0] != 0x03 || cmd[5] != 6 {
 		t.Fatalf("MSCPLAYR(3) after pause/resume + lead-out: got cmd=%X, want PLAY(00:06:00)", cmd)
+	}
+
+	// --- Case G: Out-of-range track numbers return Carry=1 without corrupting CDDState, and valid track clears ScanMode ---
+	sim.write8(t, scdBIOSSubScanMode, 1)
+	sim.write8(t, scdBIOSSubTOCValid, 1)
+	sim.write8(t, scdBIOSSubTOCLast, 3)
+	prevState := sim.read8(t, scdBIOSSubCDDState)
+	for _, badTrack := range []uint16{0, 4, 100} {
+		sim.write16(t, paramAddr, badTrack)
+		sim.a[0] = paramAddr
+		sim.d[0] = cdBIOSMSCPlay1
+		sim.callSub(t, cdBIOSAddr, 10000)
+		if !sim.c {
+			t.Fatalf("MSCPLAY1(%d) expected Carry=1 error, got Carry=0", badTrack)
+		}
+		if got := sim.read8(t, scdBIOSSubCDDState); got != prevState {
+			t.Fatalf("MSCPLAY1(%d) mutated CDDState from %d to %d on invalid track", badTrack, prevState, got)
+		}
+	}
+
+	// --- Case H: MSCSEEK1 resolves AudioEnd and stops at single-track boundary after MSCPAUSEOFF ---
+	callTrackCmd(cdBIOSMSCSeek1, 2)
+	if sm := sim.read8(t, scdBIOSSubScanMode); sm != 0 {
+		t.Fatalf("MSCSEEK1(2) did not clear ScanMode: got %d", sm)
+	}
+	_ = tickCDD([10]byte{0x04, 0x00})                           // REQUEST(5, 02)
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 4, 0, 0, 0, 0}) // SEEK(00:04:00), AudioEnd=00:06:00, CDDState=5
+	if cmd[0] != 0x04 || cmd[5] != 4 {
+		t.Fatalf("MSCSEEK1(2) expected SEEK(00:04:00), got %X", cmd)
+	}
+	if end := sim.read32(t, scdBIOSSubAudioEnd); end != 0x00060000 {
+		t.Fatalf("MSCSEEK1(2) AudioEnd = 0x%08X, want 0x00060000", end)
+	}
+	callSimpleCmd(cdBIOSMSCPauseOff)
+	_ = tickCDD([10]byte{0x04, 0x00})                           // RESUME (0x07)
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 5, 7, 4, 0, 0})   // Playing inside Track 2
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 0, 0, 0, 0}) // Reaches Track 3 boundary -> must STOP!
+	if cmd[0] != 0x01 || sim.read8(t, scdBIOSSubCDDState) != 0 {
+		t.Fatalf("MSCSEEK1(2) + MSCPAUSEOFF at Track 3 boundary: got cmd=%X state=%d, want STOP / 0",
+			cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+
+	// --- Case I: DRVINIT clears stale CDDState and TOCValid so background TOC scan can run ---
+	sim.write8(t, scdBIOSSubCDDState, 5)
+	sim.write8(t, scdBIOSSubTOCValid, 1)
+	callSimpleCmd(cdBIOSDRVInit)
+	if st := sim.read8(t, scdBIOSSubCDDState); st != 0 {
+		t.Fatalf("DRVINIT left stale CDDState=%d, want 0", st)
+	}
+	if tv := sim.read8(t, scdBIOSSubTOCValid); tv != 0 {
+		t.Fatalf("DRVINIT left stale TOCValid=%d, want 0", tv)
+	}
+
+	// --- Case J: MSCSEEKT, ROMSEEK, and ROMREAD clear sticky ScanMode after MSCSCANFF/MSCSCANFR ---
+	callSimpleCmd(cdBIOSMSCScanFF)
+	if sm := sim.read8(t, scdBIOSSubScanMode); sm != 1 {
+		t.Fatalf("MSCSCANFF did not set ScanMode=1: got %d", sm)
+	}
+	sim.write32(t, paramAddr, 0x00040000) // BCD 00:04:00
+	sim.a[0] = paramAddr
+	sim.d[0] = cdBIOSMSCSeekT
+	sim.callSub(t, cdBIOSAddr, 10000)
+	if sim.c {
+		t.Fatal("MSCSEEKT returned Carry=1")
+	}
+	if sm := sim.read8(t, scdBIOSSubScanMode); sm != 0 {
+		t.Fatalf("MSCSEEKT left sticky ScanMode=%d, want 0", sm)
+	}
+	callSimpleCmd(cdBIOSMSCPauseOff)
+	callSimpleCmd(cdBIOSCDBStat)
+	if status := sim.read16(t, sim.a[0]); status != 0x0100 {
+		t.Fatalf("CDBSTAT after MSCSCANFF -> MSCSEEKT -> MSCPAUSEOFF = 0x%04X, want 0x0100 (playing music)", status)
+	}
+
+	callSimpleCmd(cdBIOSMSCScanFR)
+	if sm := sim.read8(t, scdBIOSSubScanMode); sm != 2 {
+		t.Fatalf("MSCSCANFR did not set ScanMode=2: got %d", sm)
+	}
+	sim.write32(t, paramAddr, 16) // LBA 16
+	sim.a[0] = paramAddr
+	sim.d[0] = cdBIOSROMSeek
+	sim.callSub(t, cdBIOSAddr, 10000)
+	if sim.c {
+		t.Fatal("ROMSEEK returned Carry=1")
+	}
+	if sm := sim.read8(t, scdBIOSSubScanMode); sm != 0 {
+		t.Fatalf("ROMSEEK left sticky ScanMode=%d, want 0", sm)
+	}
+
+	callSimpleCmd(cdBIOSMSCScanFF)
+	sim.write32(t, paramAddr, 16) // LBA 16
+	sim.a[0] = paramAddr
+	sim.d[0] = cdBIOSROMRead
+	sim.callSub(t, cdBIOSAddr, 10000)
+	if sim.c {
+		t.Fatal("ROMREAD returned Carry=1")
+	}
+	if sm := sim.read8(t, scdBIOSSubScanMode); sm != 0 {
+		t.Fatalf("ROMREAD left sticky ScanMode=%d, want 0", sm)
 	}
 }

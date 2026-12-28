@@ -944,6 +944,13 @@ func (c *checkerState) checkExprTree(pkg *packages.Package, caller *types.Func, 
 				}
 			}
 		case *ast.AssignStmt:
+			if node.Tok == token.ADD_ASSIGN && len(node.Lhs) == 1 {
+				if lhsType := pkg.TypesInfo.TypeOf(node.Lhs[0]); lhsType != nil {
+					if b, isBasic := lhsType.Underlying().(*types.Basic); isBasic && b.Kind() == types.String {
+						c.addDiag(pkg.Fset, node.TokPos, CHB007, "runtime string concatenation is disallowed (use compile-time constant strings only)")
+					}
+				}
+			}
 			for _, lhs := range node.Lhs {
 				if node.Tok == token.DEFINE {
 					if id, ok := lhs.(*ast.Ident); ok {
@@ -1071,6 +1078,7 @@ func (c *checkerState) checkCompositeLit(pkg *packages.Package, lit *ast.Composi
 
 func (c *checkerState) checkFuncLit(pkg *packages.Package, lit *ast.FuncLit) {
 	c.checkFuncType(pkg, lit.Type)
+	c.checkEscapes(pkg, nil, lit, lit.Body)
 	litStart := lit.Pos()
 	litEnd := lit.End()
 	reported := make(map[*types.Var]bool)

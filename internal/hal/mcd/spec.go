@@ -344,6 +344,7 @@ const (
 	DualCmdSwapAndStep  uint8 = 0x02 // Toggle 1M RET bit immediately, then simulate next frame into Sub's new bank
 	DualCmdMode2MStep   uint8 = 0x03 // Enter/stay in 2M mode, wait RET==0, simulate + ASIC, return RET=1
 	DualCmdReturn1MStep uint8 = 0x04 // Switch 2M -> 1M/1M, re-mirror CSB if active, simulate next frame
+	DualCmdFlip1M       uint8 = 0x05 // Toggle 1M RET bit only (deferred Lockstep flip after Main stops/pins Z80)
 
 	// High byte of COMCMD0: Main-to-Sub mode flags.
 	DualMainFlagLockstep uint8 = 1 << 0 // Sub toggles 1M RET bit AFTER Update() for 0-frame latency

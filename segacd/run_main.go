@@ -18,6 +18,7 @@ package segacd
 
 import (
 	"github.com/danicat/chibiten"
+	"github.com/danicat/chibiten/audio/csb"
 	"github.com/danicat/chibiten/input"
 	"github.com/danicat/chibiten/internal/hal/mcd"
 	"github.com/danicat/chibiten/internal/hal/md"
@@ -150,17 +151,28 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 	if g.mode == Mode1M && g.wantMode2M {
 		g.mode = Mode2M
 		g.wantMode2M = false
-		g.csbSwapPending = false
 	} else if g.mode == Mode2M && g.wantMode1M {
 		g.mode = Mode1M
 		g.wantMode1M = false
-		g.csbSwapPending = false
 		returning1M = true
 	}
 
 	seq := mcd.NextDualSeq(g.lastSeq)
 	g.lastSeq = seq
 
+	var z80Pinned bool
+	err := g.stepDualHardware(seq, p0, p1, returning1M, &z80Pinned)
+	if z80Pinned {
+		md.Z80BusUnpin()
+	}
+	if err != nil {
+		return err
+	}
+	g.frameSeq++
+	return nil
+}
+
+func (g *dualMainFrameGame) stepDualHardware(seq uint8, p0, p1 uint16, returning1M bool, z80Pinned *bool) error {
 	if g.mode == Mode2M {
 		// Lockstep 2M Word RAM frame (100% parity with Desktop Mode2M):
 		// Main stays live in WRAM (VBlank/HBlank active), pauses Z80 BUSREQ ONLY when
@@ -169,9 +181,15 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		// and ASICImage are all guaranteed fresh and never dropped or overwritten).
 		needZ80Pause := g.plan.MirroredCSBSize > 0
 		in2MAlready := mcd.MainWordRAMMode() == mcd.WordRAM2M
+		csbChanged := g.csbSwapPending
+		g.csbSwapPending = false
 
 		if needZ80Pause {
+			if !in2MAlready && (csbChanged || g.plan.MirroredCSB2MOffset != g.plan.MirroredCSBOffset) {
+				csb.StopAllSync()
+			}
 			md.Z80BusPin()
+			*z80Pinned = true
 			g.ctx.z80BusPauseCount++
 		}
 		var err error
@@ -206,9 +224,6 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		if err == nil {
 			err = mcd.WaitWordRAMMain()
 		}
-		if needZ80Pause {
-			md.Z80BusUnpin()
-		}
 		if err != nil {
 			return ErrWordRAMTimeout
 		}
@@ -221,18 +236,28 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		g.ctx.bank = 0
 		g.ctx.wordRAMBase = mcd.MainWordRAM2MCDBoot
 		g.ctx.frameSeq = g.frameSeq
+		// Always release Z80 before drawFn so callers like csb.SwapBank can
+		// communicate with the running Z80 mailbox without stalling.
+		if *z80Pinned {
+			md.Z80BusUnpin()
+			*z80Pinned = false
+		}
 		if g.drawFn != nil {
 			g.drawFn(g.appPtr, &g.ctx, mcd.MainWordRAM2MCDBoot)
 		}
-		g.frameSeq++
 		return nil
 	}
 
 	if returning1M {
 		// Switch 2M -> 1M/1M and let Sub-68K re-mirror .CSB into both 1M banks cleanly.
-		needZ80Pause := g.plan.MirroredCSBSize > 0
-		if needZ80Pause {
+		csbChanged := g.csbSwapPending
+		g.csbSwapPending = false
+		if g.plan.MirroredCSBSize > 0 {
+			if csbChanged || g.plan.MirroredCSB2MOffset != g.plan.MirroredCSBOffset {
+				csb.StopAllSync()
+			}
 			md.Z80BusPin()
+			*z80Pinned = true
 			g.ctx.z80BusPauseCount++
 		}
 		mcd.DualMainSendCommand(seq, mcd.DualCommand{
@@ -244,14 +269,15 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 			FrameSize: g.frameSize,
 		})
 		st, err := mcd.DualMainWaitAck(seq)
-		if needZ80Pause {
-			md.Z80BusUnpin()
-		}
 		if err != nil {
 			return ErrWordRAMTimeout
 		}
 		if st.Status != mcd.DualStatusOK {
 			return ErrSubUpdateFailed
+		}
+		if *z80Pinned {
+			md.Z80BusUnpin()
+			*z80Pinned = false
 		}
 		g.hasNextFrame = false
 		g.applySubStatus(st)
@@ -262,12 +288,11 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		if g.drawFn != nil {
 			g.drawFn(g.appPtr, &g.ctx, mcd.MainWordRAM1MBankBase)
 		}
-		g.frameSeq++
 		return nil
 	}
 
 	if g.cfg.Lockstep {
-		// Opt-in 1M/1M Lockstep (0-frame latency, zero Z80 BUSREQ).
+		// Opt-in 1M/1M Lockstep (0-frame latency; zero Z80 BUSREQ unless Sub updated MirroredCSB).
 		mcd.DualMainSendCommand(seq, mcd.DualCommand{
 			Cmd:       mcd.DualCmdStep,
 			Flags:     mcd.DualMainFlagLockstep,
@@ -284,6 +309,34 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 			return ErrSubUpdateFailed
 		}
 		g.applySubStatus(st)
+		if g.csbSwapPending {
+			g.csbSwapPending = false
+			if g.plan.MirroredCSBSize > 0 {
+				// Sub deferred the 1M bank flip so Main can stop Z80 audio while
+				// Main still owns the old bank, then pin Z80 across the ~1 us flip.
+				csb.StopAllSync()
+				md.Z80BusPin()
+				*z80Pinned = true
+				flipSeq := mcd.NextDualSeq(g.lastSeq)
+				g.lastSeq = flipSeq
+				mcd.DualMainSendCommand(flipSeq, mcd.DualCommand{
+					Cmd:       mcd.DualCmdFlip1M,
+					Pad0:      p0,
+					Pad1:      p1,
+					FrameSeq:  uint16(g.frameSeq),
+					FrameSize: g.frameSize,
+				})
+				flipSt, flipErr := mcd.DualMainWaitAck(flipSeq)
+				md.Z80BusUnpin()
+				*z80Pinned = false
+				if flipErr != nil {
+					return ErrWordRAMTimeout
+				}
+				if flipSt.Status != mcd.DualStatusOK {
+					return ErrSubUpdateFailed
+				}
+			}
+		}
 		g.ctx.mode = Mode1M
 		g.ctx.bank = mcd.MainWordRAMBank()
 		g.ctx.wordRAMBase = mcd.MainWordRAM1MBankBase
@@ -291,7 +344,6 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		if g.drawFn != nil {
 			g.drawFn(g.appPtr, &g.ctx, mcd.MainWordRAM1MBankBase)
 		}
-		g.frameSeq++
 		return nil
 	}
 
@@ -306,12 +358,15 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 		})
 	} else {
 		oldBank := mcd.MainWordRAMBank()
-		// If Sub updated MirroredCSB in its bank on the previous frame, pin Z80 BUSREQ
-		// across the ~1 us bank flip so Z80 never tears across mismatched .CSB banks.
-		guardCSBSwap := g.csbSwapPending && g.plan.MirroredCSBSize > 0
-		g.csbSwapPending = false
-		if guardCSBSwap {
-			md.Z80BusPin()
+		// If Sub updated MirroredCSB in its bank on the previous frame, stop active Z80
+		// audio while Main still owns the old bank, then pin Z80 across the ~1 us bank flip.
+		if g.csbSwapPending {
+			g.csbSwapPending = false
+			if g.plan.MirroredCSBSize > 0 {
+				csb.StopAllSync()
+				md.Z80BusPin()
+				*z80Pinned = true
+			}
 		}
 		mcd.DualMainSendCommand(seq, mcd.DualCommand{
 			Cmd:       mcd.DualCmdSwapAndStep,
@@ -321,8 +376,9 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 			FrameSize: g.frameSize,
 		})
 		_, flipErr := mcd.DualMainWaitBankFlip(oldBank)
-		if guardCSBSwap {
+		if *z80Pinned {
 			md.Z80BusUnpin()
+			*z80Pinned = false
 		}
 		if flipErr != nil {
 			return ErrWordRAMTimeout
@@ -337,7 +393,6 @@ func (g *dualMainFrameGame) Step(screen *chibiten.Screen) error {
 	if g.drawFn != nil {
 		g.drawFn(g.appPtr, &g.ctx, mcd.MainWordRAM1MBankBase)
 	}
-	g.frameSeq++
 	return nil
 }
 

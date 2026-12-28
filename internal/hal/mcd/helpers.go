@@ -14,6 +14,19 @@
 
 package mcd
 
+// ValidateBURAMStagingWindow verifies that a Backup RAM slice (offset, length)
+// and Word RAM staging offset fit within BackupRAMUsableSize and leave room for
+// the full 8,000-byte _BURAM staging record in 2M Word RAM.
+func ValidateBURAMStagingWindow(offset, length uint16, wordRAMOffset uint32) error {
+	if length == 0 || uint32(offset)+uint32(length) > BackupRAMUsableSize {
+		return ErrInvalidArg
+	}
+	if wordRAMOffset > WordRAM2MSize-BackupRAMUsableSize {
+		return ErrInvalidArg
+	}
+	return nil
+}
+
 // PackFilename12 encodes up to 12 ASCII characters of an ISO-9660 8.3 filename
 // into six big-endian 16-bit words for Gate Array COMCMD1..6.
 // A leading '/' and any trailing ';1' version suffix are stripped, lowercase

@@ -22,14 +22,31 @@ import (
 	"github.com/danicat/chibiten/internal/hal/reg"
 )
 
+// mdRasterSplit stores a pre-packed CRAM command and packed longwords so
+// mdRasterHBlankCallback writes CRAM inside H40 HBlank with zero shift/loop
+// overhead. For odd counts, the trailing color is stored in words[count>>1].
+type mdRasterSplit struct {
+	line    uint8
+	count   uint8
+	cramCmd uint32
+	words   [MaxColorsPerLine / 2]uint32
+}
+
+type mdRasterBuf struct {
+	splits [MaxRasterSplits]mdRasterSplit
+	count  uint8
+}
+
 // All hardware raster state is zero-initialized flat package globals in .bss
 // so 68000 code uses direct absolute addressing with zero struct-offset bloat.
 var (
-	mdRasterTable0       RasterTable
-	mdRasterTable1       RasterTable
+	mdRasterTable0       mdRasterBuf
+	mdRasterTable1       mdRasterBuf
 	mdRasterFront        uint8
 	mdRasterPendingFront uint8
+	mdRasterPendingSeq   uint16
 	mdRasterPendingSwap  bool
+	mdRasterLastSeq      uint16
 	mdRasterCursor       uint8
 	mdRasterInterval     uint8
 
@@ -63,49 +80,63 @@ func mdRasterHBlankCallback(line uint8, _ *chibiten.HBlankContext) {
 	if mdRasterInterval == 0 {
 		return
 	}
+	frameSeq := md.HintFrameSeq
+	newFrame := frameSeq != mdRasterLastSeq
+	if newFrame {
+		mdRasterLastSeq = frameSeq
+		if mdRasterPendingSwap && frameSeq != mdRasterPendingSeq {
+			mdRasterFront = mdRasterPendingFront
+			mdRasterPendingSwap = false
+		}
+	}
 	tbl := &mdRasterTable0
 	if mdRasterFront != 0 {
 		tbl = &mdRasterTable1
 	}
-	if md.HintNewFrame {
-		md.HintNewFrame = false
-		if mdRasterPendingSwap {
-			mdRasterFront = mdRasterPendingFront
-			mdRasterPendingSwap = false
-			if mdRasterFront == 0 {
-				tbl = &mdRasterTable0
-			} else {
-				tbl = &mdRasterTable1
-			}
-		}
+	if newFrame {
 		mdRasterCursor = 0
-		if tbl.Count > 0 && tbl.Splits[0].Line == 0 {
+		if tbl.count > 0 && tbl.splits[0].line == 0 {
 			mdRasterCursor = 1
 		}
 	}
-	for mdRasterCursor < tbl.Count && tbl.Splits[mdRasterCursor].Line < line {
+	for mdRasterCursor < tbl.count && tbl.splits[mdRasterCursor].line < line {
 		mdRasterCursor++
 	}
-	if mdRasterCursor >= tbl.Count {
+	if mdRasterCursor >= tbl.count {
 		return
 	}
-	sp := &tbl.Splits[mdRasterCursor]
-	if sp.Line != line {
+	sp := &tbl.splits[mdRasterCursor]
+	if sp.line != line {
 		return
 	}
 	mdRasterCursor++
 
-	n := sp.Count
+	n := sp.count
 	if n > 1 {
 		md.VDPRegWrite(15, md.VDPReg15AutoInc2)
 	}
-	reg.Write32(md.VDPControl, md.CRAMWriteCmd(uint16(sp.StartIndex)<<1))
-	i := uint8(0)
-	for ; i+1 < n; i += 2 {
-		reg.Write32(md.VDPData, (uint32(sp.Colors[i])<<16)|uint32(sp.Colors[i+1]))
+	// Wait for the start of HBlank so CRAM writes never land in active display
+	// and cause visible CRAM dots on H40 YM7101 silicon. Bursts > 4 words
+	// (5..8 entries) briefly blank display around the writes to avoid spilling
+	// past the ~122-cycle H40 HBlank window, without overriding active display blanking.
+	blank := false
+	if md.DisplayBlankMask == 0 {
+		md.WaitHBlank()
+		if n > 4 {
+			blank = true
+			md.VDPRegWrite(1, md.VDPReg1Blank)
+		}
 	}
-	if i < n {
-		reg.Write16(md.VDPData, sp.Colors[i])
+	reg.Write32(md.VDPControl, sp.cramCmd)
+	pairs := n >> 1
+	for i := uint8(0); i < pairs; i++ {
+		reg.Write32(md.VDPData, sp.words[i])
+	}
+	if (n & 1) != 0 {
+		reg.Write16(md.VDPData, uint16(sp.words[pairs]))
+	}
+	if blank {
+		md.VDPRegWrite(1, md.VDPReg1Default)
 	}
 }
 
@@ -122,17 +153,25 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 	if back != 0 {
 		dstTbl = &mdRasterTable1
 	}
-	dstTbl.Count = count
+	dstTbl.count = count
 	var firstIdx, interval uint8
 	for i := uint8(0); i < count; i++ {
 		src := &tbl.Splits[i]
-		dst := &dstTbl.Splits[i]
+		dst := &dstTbl.splits[i]
 		line := src.Line
-		dst.Line = line
-		dst.StartIndex = src.StartIndex
-		dst.Count = src.Count
-		for c := uint8(0); c < src.Count; c++ {
-			dst.Colors[c] = src.Colors[c] & cramMask
+		dst.line = line
+		dst.count = src.Count
+		dst.cramCmd = md.CRAMWriteCmd(uint16(src.StartIndex) << 1)
+		for p := uint8(0); p < MaxColorsPerLine/2; p++ {
+			c := p << 1
+			if c >= src.Count {
+				break
+			}
+			w := uint32(src.Colors[c] & cramMask)
+			if c+1 < src.Count {
+				w = (w << 16) | uint32(src.Colors[c+1]&cramMask)
+			}
+			dst.words[p] = w
 		}
 		if i == 0 && line == 0 {
 			firstIdx = 1
@@ -142,7 +181,7 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 	}
 
 	if firstIdx == 1 {
-		sp0 := &dstTbl.Splits[0]
+		sp0 := &tbl.Splits[0]
 		saveOrig := !mdLine0Saved || mdLine0Start != sp0.StartIndex || mdLine0Count != sp0.Count
 		if saveOrig {
 			restoreLine0MD(screen)
@@ -158,8 +197,9 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 			if saveOrig || cur != mdLine0Applied[i] {
 				mdLine0Orig[i] = cur
 			}
-			screen.SetPaletteEntry(pal, idx, chibiten.ColorFromRaw(sp0.Colors[i]))
-			mdLine0Applied[i] = sp0.Colors[i]
+			cVal := sp0.Colors[i] & cramMask
+			screen.SetPaletteEntry(pal, idx, chibiten.ColorFromRaw(cVal))
+			mdLine0Applied[i] = cVal
 		}
 	} else {
 		restoreLine0MD(screen)
@@ -173,7 +213,6 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 	}
 	if interval == 0 {
 		mdRasterInterval = 0
-		mdRasterPendingSwap = false
 		mdRasterFront = back
 		if prevInterval != 0 {
 			screen.SetHBlankCallback(0, nil)
@@ -182,13 +221,14 @@ func applyRasterPlatform(screen *chibiten.Screen, tbl *RasterTable) error {
 	}
 	if prevInterval == 0 {
 		mdRasterFront = back
-		mdRasterPendingSwap = false
 		mdRasterCursor = firstIdx
+		mdRasterLastSeq = md.HintFrameSeq
 		mdRasterInterval = interval
 		screen.SetHBlankCallback(interval, mdRasterHBlankCallback)
 		return nil
 	}
 	mdRasterPendingFront = back
+	mdRasterPendingSeq = md.HintFrameSeq
 	mdRasterPendingSwap = true
 	if prevInterval != interval {
 		mdRasterInterval = interval

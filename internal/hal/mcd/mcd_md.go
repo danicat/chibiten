@@ -203,12 +203,16 @@ func DualBootSub(initialMode WordRAMMode) (DualStatus, error) {
 	const bootWaitLimit uint32 = 0x04000000
 	for i := uint32(0); i < bootWaitLimit; i++ {
 		if reg.Read8(RegCommSubFlag) == DualFlagReady {
+			st := DualMainReadStatus()
+			if st.Status != DualStatusOK {
+				return st, nil
+			}
 			if initialMode == WordRAM2M {
 				if err := WaitWordRAMMain(); err != nil {
 					return DualStatus{}, err
 				}
 			}
-			return DualMainReadStatus(), nil
+			return st, nil
 		}
 		reg.Nop()
 	}
@@ -683,10 +687,10 @@ func CopyPRGToWordRAM(prgSrc uint32, wordRAMOff uint32, byteLen uint32) error {
 // ReadBURAM reads length bytes from Sega CD internal Backup RAM (8000 B usable) at offset via Sub-CPU _BURAM.
 // Uses Word RAM at wordRAMOffset as the transfer staging buffer.
 func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {
-	if length == 0 || uint32(offset)+uint32(length) > BackupRAMUsableSize {
-		return ErrInvalidArg
+	if err := ValidateBURAMStagingWindow(offset, length, wordRAMOffset); err != nil {
+		return err
 	}
-	if wordRAMOffset > WordRAM2MSize || uint32(length) > WordRAM2MSize-wordRAMOffset || len(dst) < int(length) {
+	if len(dst) < int(length) {
 		return ErrInvalidArg
 	}
 	var cmd IPCCommand
@@ -716,11 +720,11 @@ func ReadBURAM(offset, length uint16, wordRAMOffset uint32, dst []byte) error {
 // into 2048-byte IPC RMW transfers so existing Backup RAM blocks are preserved safely.
 func WriteBURAM(offset uint16, wordRAMOffset uint32, src []byte) error {
 	n := uint32(len(src))
-	if n == 0 || uint32(offset)+n > BackupRAMUsableSize {
+	if n > BackupRAMUsableSize {
 		return ErrInvalidArg
 	}
-	if wordRAMOffset > WordRAM2MSize || n > WordRAM2MSize-wordRAMOffset {
-		return ErrInvalidArg
+	if err := ValidateBURAMStagingWindow(offset, uint16(n), wordRAMOffset); err != nil {
+		return err
 	}
 	base := WordRAM2MAddrMain(wordRAMOffset)
 	if offset == 0 && n == BackupRAMUsableSize {

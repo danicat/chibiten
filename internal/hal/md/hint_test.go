@@ -29,6 +29,7 @@ func resetHintStateForTest() {
 	hintNextLine = 0
 	hintReg10 = 0
 	hintNextCbLine = 0
+	DisplayBlankMask = 0
 }
 
 // simulateYM7101Frame faithfully emulates real YM7101 VDP H-Int Reg 10 reload timing across
@@ -444,6 +445,88 @@ func TestHBlankISRIgnoresStaleVBlankInterrupt(t *testing.T) {
 	}
 	if bus.regs[0] != VDPReg0Default || bus.regs[10] != 0xFF {
 		t.Fatalf("after final active split: Reg0=0x%02X Reg10=0x%02X, want Reg0=0x%02X Reg10=0xFF",
+			bus.regs[0], bus.regs[10], VDPReg0Default)
+	}
+}
+
+func TestHBlankSplitPaletteRespectsDisplayBlanking(t *testing.T) {
+	bus := newMDTestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer resetHintStateForTest()
+
+	var pal [16]uint16
+	pal[0] = PackBGR333(7, 0, 0)
+
+	// 1. Active display: palette burst re-enables display (VDPReg1Default) after CRAM writes.
+	SetDisplayEnabled(true)
+	SetHBlankSplits([]HBlankSplit{{Line: 40, Kind: HBlankSplitPalette, Pal: 1, PaletteIdx: 0}}, [][16]uint16{pal})
+	ArmHBlankFrame()
+	applyHBlankSplit(&hintSplits[0])
+	if bus.regs[1] != VDPReg1Default {
+		t.Fatalf("active display HBlankSplitPalette: Reg1=0x%02X, want 0x%02X", bus.regs[1], VDPReg1Default)
+	}
+
+	// 2. Intentional display blanking via SetDisplayEnabled(false): must stay blanked.
+	SetDisplayEnabled(false)
+	ArmHBlankFrame()
+	applyHBlankSplit(&hintSplits[0])
+	if bus.regs[1] != VDPReg1Blank {
+		t.Fatalf("HBlankSplitPalette re-enabled intentionally blanked display: Reg1=0x%02X, want 0x%02X", bus.regs[1], VDPReg1Blank)
+	}
+
+	// 3. Earlier HBlankSplitDisplayOff on the same frame: subsequent palette split must stay blanked.
+	SetDisplayEnabled(true)
+	SetHBlankSplits([]HBlankSplit{
+		{Line: 80, Kind: HBlankSplitDisplayOff},
+		{Line: 120, Kind: HBlankSplitPalette, Pal: 1, PaletteIdx: 0},
+	}, [][16]uint16{pal})
+	ArmHBlankFrame()
+	simulateYM7101Frame(bus, nil)
+	if bus.regs[1] != VDPReg1Blank {
+		t.Fatalf("HBlankSplitPalette re-enabled display after HBlankSplitDisplayOff: Reg1=0x%02X, want 0x%02X", bus.regs[1], VDPReg1Blank)
+	}
+
+	// 4. Extended VBlank already turned display off: palette split must stay blanked.
+	SetDisplayEnabled(true)
+	SetHBlankSplits([]HBlankSplit{{Line: 200, Kind: HBlankSplitPalette, Pal: 1, PaletteIdx: 0}}, [][16]uint16{pal})
+	ArmHBlankFrame()
+	bus.regs[1] = VDPReg1Blank
+	DisplayBlankMask |= 4
+	applyHBlankSplit(&hintSplits[0])
+	if bus.regs[1] != VDPReg1Blank {
+		t.Fatalf("HBlankSplitPalette re-enabled display after extVBlank: Reg1=0x%02X, want 0x%02X", bus.regs[1], VDPReg1Blank)
+	}
+}
+
+func TestExtendedVBlankAloneArmsAndDisablesHInt(t *testing.T) {
+	bus := newMDTestBus()
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+	defer resetHintStateForTest()
+
+	SetDisplayEnabled(true)
+	SetExtendedVBlank(32) // blank at line 192 with no other HBlank splits or callbacks
+	ArmHBlankFrame()
+	if bus.regs[0] != VDPReg0HIntEnable || bus.regs[10] != 191 {
+		t.Fatalf("extVBlank-only ArmHBlankFrame: Reg0=0x%02X Reg10=%d, want Reg0=0x%02X Reg10=191",
+			bus.regs[0], bus.regs[10], VDPReg0HIntEnable)
+	}
+	blankAt := -1
+	simulateYM7101Frame(bus, func(visLine int) {
+		if blankAt < 0 && bus.regs[1] == VDPReg1Blank {
+			blankAt = visLine
+		}
+	})
+	if blankAt != 192 {
+		t.Fatalf("extVBlank-only blanked at line %d, want 192", blankAt)
+	}
+
+	// Clearing extended VBlank disables H-Interrupt on the next ArmHBlankFrame.
+	SetExtendedVBlank(0)
+	ArmHBlankFrame()
+	if bus.regs[0] != VDPReg0Default || bus.regs[10] != 0xFF {
+		t.Fatalf("after clearing extVBlank: Reg0=0x%02X Reg10=0x%02X, want Reg0=0x%02X Reg10=0xFF",
 			bus.regs[0], bus.regs[10], VDPReg0Default)
 	}
 }

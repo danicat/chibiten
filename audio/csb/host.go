@@ -102,6 +102,17 @@ func StopAll() {
 	sendCmd(CmdStopBGM, 1, 0, 0)
 }
 
+// StopAllSync silences active BGM and SFX channels and waits for the Z80 sound
+// driver to drain the command mailbox if it is initialized and ready.
+// If the CSB driver has not been started, StopAllSync returns immediately.
+func StopAllSync() {
+	if (z80.GetByte(MBStatus) & StatusReady) == 0 {
+		return
+	}
+	StopAll()
+	waitMailboxDrained()
+}
+
 // FadeBGM smoothly attenuates active BGM channels to silence.
 // speed=0 selects the default step divider (2 Timer A ticks per step);
 // non-zero sets a custom Timer A divider.

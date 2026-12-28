@@ -147,13 +147,20 @@ func InitVDP() {
 	}
 
 	VDPRegWrite(1, VDPReg1Default)
+	DisplayBlankMask = 0
 }
+
+// DisplayBlankMask tracks active display-blank sources as a bitmask:
+// bit 0 = SetDisplayEnabled(false), bit 1 = HBlankSplitDisplayOff, bit 2 = extended VBlank.
+var DisplayBlankMask uint8
 
 // SetDisplayEnabled toggles VDP display output (Reg 1 bit 6) while keeping VInt and DMA enabled.
 func SetDisplayEnabled(on bool) {
 	if on {
+		DisplayBlankMask &^= 1
 		VDPRegWrite(1, VDPReg1Default)
 	} else {
+		DisplayBlankMask |= 1
 		VDPRegWrite(1, VDPReg1Blank)
 	}
 }

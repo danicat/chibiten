@@ -191,6 +191,9 @@ func platformReadFile(name string, dst []byte) (int, error) {
 }
 
 func platformArenaLoad(a *Arena, name string) (string, error) {
+	if halmcd.SubWordRAMMode() != halmcd.WordRAM2M || !halmcd.SubHasWordRAM() {
+		return "", ErrInvalidWordRAM
+	}
 	audio.NotifyDiscAccess()
 	info, err := halmcd.SubFindISOFile(name)
 	if err != nil {
