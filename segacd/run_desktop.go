@@ -603,7 +603,13 @@ func (r *HeadlessRunner[F]) LastDrawnFrame() F { return r.eng.lastDrawn }
 
 // Run executes sub and main together on desktop Ebitengine over a [2]F double buffer
 // faithfully reproducing Sega CD pipelined 1M/1M, Lockstep, Mode2M, and 1M <-> 2M semantics.
+// On native desktop hosts, if chibiten.toml is present in the working directory, Run
+// automatically configures target="scd", [segacd].data_dir (when no disc FS is set),
+// [segacd].audio_tracks (Tracks 2..99), and the window title.
 func Run[F any](sub SubApp[F], main MainApp[F], cfg Config) error {
+	if err := configureDesktopFromManifest("."); err != nil {
+		return err
+	}
 	eng, err := newDualDesktopEngine(sub, main, cfg)
 	if err != nil {
 		return err

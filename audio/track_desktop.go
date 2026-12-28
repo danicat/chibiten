@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"sync"
 
@@ -29,10 +30,16 @@ import (
 	ebitenhost "github.com/danicat/chibiten/internal/host/ebiten"
 )
 
+type desktopTrackSource struct {
+	filePath string
+	fsys     fs.FS
+	fsPath   string
+	wavData  []byte
+}
+
 var (
-	desktopTrackMu     sync.Mutex
-	desktopTrackFiles  = map[uint16]string{}
-	desktopTrackWAVs   = map[uint16][]byte{}
+	desktopTrackMu       sync.Mutex
+	desktopTracks        = map[uint16]desktopTrackSource{}
 	desktopTrackPlayer   *ebitenaudio.Player
 	desktopTrackCur      uint16
 	desktopTrackLoop     bool
@@ -46,10 +53,10 @@ func RegisterTrackFile(track uint16, path string) {
 	desktopTrackMu.Lock()
 	defer desktopTrackMu.Unlock()
 	if path == "" {
-		delete(desktopTrackFiles, track)
+		delete(desktopTracks, track)
 		return
 	}
-	desktopTrackFiles[track] = path
+	desktopTracks[track] = desktopTrackSource{filePath: path}
 }
 
 // RegisterTrackWAV associates in-memory WAV bytes (such as //go:embed data)
@@ -58,18 +65,41 @@ func RegisterTrackWAV(track uint16, wavData []byte) {
 	desktopTrackMu.Lock()
 	defer desktopTrackMu.Unlock()
 	if len(wavData) == 0 {
-		delete(desktopTrackWAVs, track)
+		delete(desktopTracks, track)
 		return
 	}
-	desktopTrackWAVs[track] = wavData
+	desktopTracks[track] = desktopTrackSource{wavData: wavData}
+}
+
+// RegisterTrackFS associates a WAV file inside an fs.FS (such as embed.FS)
+// with a portable CD-DA track number for desktop and WASM Ebitengine playback.
+func RegisterTrackFS(track uint16, fsys fs.FS, path string) {
+	desktopTrackMu.Lock()
+	defer desktopTrackMu.Unlock()
+	if fsys == nil || path == "" {
+		delete(desktopTracks, track)
+		return
+	}
+	desktopTracks[track] = desktopTrackSource{fsys: fsys, fsPath: path}
+}
+
+// HasRegisteredTrack reports whether track has any registered desktop/WASM WAV source.
+func HasRegisteredTrack(track uint16) bool {
+	desktopTrackMu.Lock()
+	defer desktopTrackMu.Unlock()
+	_, ok := desktopTracks[track]
+	return ok
 }
 
 // RegisteredTrackFile returns the desktop file path registered for track, if any.
 func RegisteredTrackFile(track uint16) (string, bool) {
 	desktopTrackMu.Lock()
 	defer desktopTrackMu.Unlock()
-	p, ok := desktopTrackFiles[track]
-	return p, ok
+	src, ok := desktopTracks[track]
+	if !ok || src.filePath == "" {
+		return "", false
+	}
+	return src.filePath, true
 }
 
 // ResetTracks clears all registered desktop tracks and resets track playback state.
@@ -77,8 +107,7 @@ func ResetTracks() {
 	desktopTrackMu.Lock()
 	defer desktopTrackMu.Unlock()
 	closeDesktopTrackPlayerLocked()
-	clear(desktopTrackFiles)
-	clear(desktopTrackWAVs)
+	clear(desktopTracks)
 	desktopTrackCur = 0
 	desktopTrackLoop = false
 	desktopTrackState = TrackStopped
@@ -124,11 +153,18 @@ func closeDesktopTrackPlayerLocked() {
 }
 
 func loadDesktopTrackWAVLocked(track uint16) ([]byte, error) {
-	if data, ok := desktopTrackWAVs[track]; ok && len(data) > 0 {
-		return data, nil
+	src, ok := desktopTracks[track]
+	if !ok {
+		return nil, nil
 	}
-	if path, ok := desktopTrackFiles[track]; ok && path != "" {
-		return os.ReadFile(path)
+	if len(src.wavData) > 0 {
+		return src.wavData, nil
+	}
+	if src.fsys != nil && src.fsPath != "" {
+		return fs.ReadFile(src.fsys, src.fsPath)
+	}
+	if src.filePath != "" {
+		return os.ReadFile(src.filePath)
 	}
 	return nil, nil
 }

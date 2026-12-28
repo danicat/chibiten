@@ -83,7 +83,12 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	}
 
 	emuChoice := strings.TrimSpace(*emu)
-	if emuChoice == "" && normTarget == compiler.TargetMegaDrive {
+	hasConsoleFlags := setFlags["o"] || setFlags["region"] || setFlags["cd-bios"] ||
+		setFlags["cd-security"] || setFlags["cd-dir"] || setFlags["cd-audio"] ||
+		setFlags["cd-mode"] || setFlags["cd-word-ram"] || setFlags["cd-main"] ||
+		setFlags["cd-sub"] || setFlags["cd-sub-raw"] || setFlags["cd-layout"] ||
+		(manifest != nil && strings.TrimSpace(manifest.SegaCD.BIOS) != "")
+	if emuChoice == "" && !hasConsoleFlags {
 		cmd := exec.Command("go", "run", pkgs[0])
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr

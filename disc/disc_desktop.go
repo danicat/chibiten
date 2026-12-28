@@ -35,7 +35,8 @@ var (
 	desktopOnAccess func()
 )
 
-// SetRootDir configures the desktop host directory backing disc.FileSize and disc.ReadFile.
+// SetRootDir configures the host directory backing disc.FileSize and disc.ReadFile
+// on desktop and WebAssembly hosts with a virtual filesystem bridge (such as Game Studio Playtest).
 // Passing an empty string clears the active filesystem.
 func SetRootDir(dir string) {
 	desktopMu.Lock()
@@ -48,11 +49,18 @@ func SetRootDir(dir string) {
 }
 
 // SetFS configures an arbitrary fs.FS (such as embed.FS or fstest.MapFS) backing
-// disc.FileSize and disc.ReadFile on desktop hosts.
+// disc.FileSize and disc.ReadFile on desktop and WebAssembly hosts.
 func SetFS(fsys fs.FS) {
 	desktopMu.Lock()
 	defer desktopMu.Unlock()
 	desktopFS = fsys
+}
+
+// HasDesktopFS reports whether a desktop or WebAssembly disc filesystem has been configured.
+func HasDesktopFS() bool {
+	desktopMu.RLock()
+	defer desktopMu.RUnlock()
+	return desktopFS != nil
 }
 
 // SetOnAccess registers an optional desktop callback invoked whenever disc

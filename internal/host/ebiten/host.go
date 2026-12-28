@@ -20,6 +20,7 @@ import (
 	"image/color"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -27,6 +28,28 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
+
+var (
+	windowTitleMu sync.RWMutex
+	windowTitle   = "Chibiten (Mega Drive H40)"
+)
+
+// SetWindowTitle configures the desktop Ebitengine window title used by Run.
+func SetWindowTitle(title string) {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return
+	}
+	windowTitleMu.Lock()
+	windowTitle = trimmed
+	windowTitleMu.Unlock()
+}
+
+func currentWindowTitle() string {
+	windowTitleMu.RLock()
+	defer windowTitleMu.RUnlock()
+	return windowTitle
+}
 
 // Joypad bitmask constants aligned with internal/hal/md and chibiten/input.
 const (
@@ -113,7 +136,10 @@ func Run(d Driver) error {
 	mixer.SetXGM(xgm)
 	SetActiveAudioMixer(mixer)
 	defer SetActiveAudioMixer(nil)
-	audioCtx := audio.NewContext(psgDefaultSR)
+	audioCtx := audio.CurrentContext()
+	if audioCtx == nil {
+		audioCtx = audio.NewContext(psgDefaultSR)
+	}
 	player, err := audioCtx.NewPlayerF32(mixer.StreamF32())
 	if err != nil {
 		return fmt.Errorf("ebiten host: create audio player: %w", err)
@@ -141,7 +167,7 @@ func Run(d Driver) error {
 	}
 
 	ebiten.SetWindowSize(ScreenWidth*2, ScreenHeight*2)
-	ebiten.SetWindowTitle("Chibiten (Mega Drive H40)")
+	ebiten.SetWindowTitle(currentWindowTitle())
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 
 	return ebiten.RunGame(hg)

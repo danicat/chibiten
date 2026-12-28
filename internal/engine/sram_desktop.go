@@ -16,20 +16,15 @@
 
 package engine
 
-import (
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
+import "github.com/danicat/chibiten/internal/hal/md"
 
-	"github.com/danicat/chibiten/internal/hal/md"
-)
-
-// DesktopSRAMState holds simulated cartridge SRAM bytes and optional file persistence on desktop.
+// DesktopSRAMState holds simulated cartridge SRAM bytes and optional file or
+// browser localStorage persistence on desktop and WebAssembly hosts.
 type DesktopSRAMState struct {
-	buf      [md.SRAMSize]byte
-	filePath string
-	dirty    bool
+	buf        [md.SRAMSize]byte
+	filePath   string
+	dirty      bool
+	wasmLoaded bool
 }
 
 var (
@@ -37,7 +32,8 @@ var (
 	activeDesktopSRAM  = &defaultDesktopSRAM
 )
 
-// NewDesktopSRAMState allocates a DesktopSRAMState optionally backed by filePath.
+// NewDesktopSRAMState allocates a DesktopSRAMState optionally backed by filePath
+// (or a localStorage key suffix on WebAssembly).
 func NewDesktopSRAMState(filePath string) *DesktopSRAMState {
 	return &DesktopSRAMState{filePath: filePath}
 }
@@ -68,6 +64,7 @@ func ReadSRAM(offset uint32, dst []byte) error {
 	if uint32(len(dst)) > md.SRAMSize || offset > md.SRAMSize-uint32(len(dst)) {
 		return errSRAMReadBounds
 	}
+	activeDesktopSRAM.ensureWASMLoaded()
 	copy(dst, activeDesktopSRAM.buf[offset:offset+uint32(len(dst))])
 	return nil
 }
@@ -77,24 +74,22 @@ func WriteSRAM(offset uint32, src []byte) error {
 	if uint32(len(src)) > md.SRAMSize || offset > md.SRAMSize-uint32(len(src)) {
 		return errSRAMWriteBounds
 	}
+	activeDesktopSRAM.ensureWASMLoaded()
 	copy(activeDesktopSRAM.buf[offset:offset+uint32(len(src))], src)
 	activeDesktopSRAM.dirty = true
 	return nil
 }
 
-// CommitSRAM flushes simulated desktop SRAM to its backing file if configured.
+// CommitSRAM flushes simulated desktop SRAM to its backing store (file or WASM localStorage).
 func CommitSRAM() error {
-	if activeDesktopSRAM.filePath == "" {
-		activeDesktopSRAM.dirty = false
-		return nil
-	}
-	return activeDesktopSRAM.FlushToFile()
+	return activeDesktopSRAM.commitPlatformSRAM()
 }
 
 // ClearSRAM zeroes all bytes in simulated desktop SRAM.
 func ClearSRAM() error {
 	activeDesktopSRAM.buf = [md.SRAMSize]byte{}
 	activeDesktopSRAM.dirty = true
+	activeDesktopSRAM.wasmLoaded = true
 	return nil
 }
 
@@ -113,63 +108,5 @@ func (d *DesktopSRAMState) LoadBytes(data []byte) {
 	d.buf = [md.SRAMSize]byte{}
 	copy(d.buf[:], data)
 	d.dirty = false
-}
-
-// LoadFromFile loads SRAM bytes from filePath if it exists, or initializes zeroed SRAM.
-func (d *DesktopSRAMState) LoadFromFile() error {
-	data, err := os.ReadFile(d.filePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			d.buf = [md.SRAMSize]byte{}
-			d.dirty = false
-			return nil
-		}
-		return fmt.Errorf("chibiten: read SRAM file %q: %w", d.filePath, err)
-	}
-	if uint32(len(data)) > md.SRAMSize {
-		return fmt.Errorf("chibiten: SRAM file %q size %d exceeds %d bytes", d.filePath, len(data), md.SRAMSize)
-	}
-	d.buf = [md.SRAMSize]byte{}
-	copy(d.buf[:], data)
-	d.dirty = false
-	return nil
-}
-
-// FlushToFile atomically writes SRAM bytes to filePath.
-func (d *DesktopSRAMState) FlushToFile() error {
-	dir := filepath.Dir(d.filePath)
-	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("chibiten: create SRAM directory %q: %w", dir, err)
-		}
-	}
-	tmp, err := os.CreateTemp(dir, ".chibiten-sram-*")
-	if err != nil {
-		return fmt.Errorf("chibiten: create temp SRAM file for %q: %w", d.filePath, err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if _, err := tmp.Write(d.buf[:]); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chibiten: write temp SRAM file %q: %w", tmpName, err)
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chibiten: chmod temp SRAM file %q: %w", tmpName, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("chibiten: close temp SRAM file %q: %w", tmpName, err)
-	}
-	if err := os.Rename(tmpName, d.filePath); err != nil {
-		return fmt.Errorf("chibiten: commit SRAM file %q: %w", d.filePath, err)
-	}
-	cleanup = false
-	d.dirty = false
-	return nil
+	d.wasmLoaded = true
 }
