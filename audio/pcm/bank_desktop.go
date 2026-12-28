@@ -32,6 +32,12 @@ func (b *Bank) platformLoadFromBytes(data string) error {
 	if err := b.parseHeader(data[:HeaderPageBytes]); err != nil {
 		return err
 	}
+	// Silence all active RF5C164 voices before overwriting Wave RAM,
+	// matching Sub-CPU SubPCMInit() hardware behavior across bank reloads.
+	if err := halmcd.StopPCM(0xFF); err != nil {
+		b.loaded = false
+		return ErrLoadFailed
+	}
 
 	// Upload entire CPCM image to desktop software RF5C164 Wave RAM at addr 0.
 	const chunkSize = 1024

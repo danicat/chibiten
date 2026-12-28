@@ -132,6 +132,7 @@ type Report struct {
 	AudioPeak          float64                `json:"audio_peak"`
 	AudioActiveFrames  int                    `json:"audio_active_frames"`
 	AudioDropoutFrames int                    `json:"audio_dropout_frames"`
+	FrameAudioPeaks    []int                  `json:"-"`
 	Elapsed            time.Duration          `json:"-"`
 	ElapsedMS          int64                  `json:"elapsed_ms"`
 	Screenshots        []string               `json:"screenshots,omitempty"`

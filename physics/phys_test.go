@@ -143,3 +143,152 @@ func main() {
 		t.Fatalf("compiler.Build Mega Drive failed:\n%v", err)
 	}
 }
+
+func TestSub68KCompileTilemapAndPhysics(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(wd)
+
+	modDir := t.TempDir()
+	goMod := "module subphyscheck\n\ngo 1.26.0\n\nrequire github.com/danicat/chibiten v0.0.0\n\nreplace github.com/danicat/chibiten => " + root + "\n"
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(modDir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", goMod)
+	write("shared/frame.go", `package shared
+
+type FrameState struct {
+	PlayerX int16
+	PlayerY int16
+	CamX    int16
+	CamY    int16
+	Flags   uint16
+}
+`)
+	write("view/main.go", `//go:build chibiten_md && chibiten_scd && chibiten_scd_dual_main
+
+package main
+
+import (
+	"subphyscheck/shared"
+
+	"github.com/danicat/chibiten/segacd"
+)
+
+type viewApp struct{ lastX int16 }
+
+func (v *viewApp) Init(ctx *segacd.MainContext) error {
+	ctx.Screen.SetBackdrop(0, 0)
+	return nil
+}
+
+func (v *viewApp) Draw(ctx *segacd.MainContext, f *shared.FrameState) {
+	v.lastX = f.PlayerX
+	ctx.Screen.SetScroll(0, f.CamX, f.CamY)
+}
+
+var app viewApp
+
+func main() {
+	_ = segacd.RunMain(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 2048},
+	})
+}
+`)
+	write("sim/main.go", `//go:build chibiten_scd_sub && chibiten_scd_dual_sub
+
+package main
+
+import (
+	"subphyscheck/shared"
+
+	"github.com/danicat/chibiten/physics"
+	"github.com/danicat/chibiten/segacd"
+	"github.com/danicat/chibiten/tilemap"
+)
+
+type simApp struct {
+	body  physics.Body
+	m     tilemap.Map
+	cm    tilemap.ChunkMap
+	cam   tilemap.Camera2D
+	flags physics.ContactFlags
+}
+
+var app simApp
+var rawChunk [tilemap.ChunkGridBytes + tilemap.ChunkStride]byte
+
+func (s *simApp) Init(ctx *segacd.SubContext) error {
+	_ = ctx
+	rawChunk[0] = 1
+	s.cm.Init(rawChunk[:])
+	s.body.HitBox = physics.Box{Left: 6, Right: 6, Top: 8, Bottom: 8}
+	s.cam.SubShift = physics.SubShift9
+	s.cam.HalfW = 160
+	s.cam.HalfH = 112
+	return nil
+}
+
+func (s *simApp) Update(ctx *segacd.SubContext, in segacd.InputSnapshot, out *shared.FrameState) error {
+	_, _ = ctx, in
+	s.body.ApplyGravity(0x20, 0x5FF)
+	s.body.ClampSpeed(0x300, 0x5FF)
+	_, _ = s.body.MoveAndCollide(&s.m, physics.SubShift9, true)
+	s.flags = physics.ResolveChunkMapBody(&s.body, &s.cm, physics.SubShift9, true)
+	s.flags |= physics.ResolveMapBody(&s.body, &s.m, physics.SubShift9, true)
+	s.cam.Approach(s.body.X, s.body.Y, 2)
+	cx, cy := s.cam.TopLeftPx()
+	out.PlayerX = int16(s.body.X >> physics.SubShift9)
+	out.PlayerY = int16(s.body.Y >> physics.SubShift9)
+	out.CamX = cx
+	out.CamY = cy
+	out.Flags = uint16(s.flags)
+	return nil
+}
+
+func main() {
+	_ = segacd.RunSub(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 2048},
+	})
+}
+`)
+
+	chk, err := compiler.CheckSegaCDDual(compiler.SegaCDDualCheckConfig{
+		Dir:         modDir,
+		WordRAM:     compiler.SegaCDWordRAM1M,
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+		Profile:     true,
+	})
+	if err != nil {
+		t.Fatalf("CheckSegaCDDual(tilemap+physics on Sub-68K) failed:\n%v", err)
+	}
+	if chk.SubPRGRAMProfile == nil || chk.SubPRGRAMProfile.CodeBytes == 0 {
+		t.Fatalf("expected non-zero Sub-68K code profile, got %+v", chk.SubPRGRAMProfile)
+	}
+
+	outISO := filepath.Join(t.TempDir(), "sub_phys.iso")
+	if _, err := compiler.BuildToFile(compiler.BuildConfig{
+		Target:            compiler.TargetSegaCD,
+		Dir:               modDir,
+		Title:             "SUB PHYS CHECK",
+		SegaCDRegion:      "us",
+		SegaCDMode:        compiler.SegaCDModeDualCPU,
+		SegaCDWordRAM:     compiler.SegaCDWordRAM1M,
+		SegaCDMainPackage: "./view",
+		SegaCDSubPackage:  "./sim",
+	}, outISO); err != nil {
+		t.Fatalf("BuildToFile(Dual-CPU Sub-68K tilemap+physics) failed:\n%v", err)
+	}
+}

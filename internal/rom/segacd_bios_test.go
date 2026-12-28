@@ -452,14 +452,22 @@ type subIntroM68kSim struct {
 	pc uint32
 	// CCR flags
 	n, z, v, c bool
+	sr         uint16 // upper SR bits (supervisor + interrupt mask)
 
 	prgRAM  [512 * 1024]byte // $000000..$07FFFF
 	bank0   [128 * 1024]byte // 1M Word RAM Bank 0
 	bank1   [128 * 1024]byte // 1M Word RAM Bank 1
 	memMode uint8            // $FF8003 (bit2=MODE, bit0=RET: 0->Sub=Bank1, 1->Sub=Bank0)
 	comcmd  [8]uint16        // $FF8010..$FF801F
-	insns   int
-	cycles  int
+
+	faderReg    uint16     // $FF8034 last written 16-bit Fader value
+	faderWrites []uint16   // log of every 16-bit write to $FF8034
+	cddStat     [10]byte   // $FF8038..$FF8041 RS0..RS9
+	cddCmd      [10]byte   // $FF8042..$FF804B CMD0..CMD9
+	cddCmdLog   [][10]byte // committed CDD commands (on write to $FF804B)
+
+	insns  int
+	cycles int
 }
 
 func (s *subIntroM68kSim) subBank() []byte {
@@ -485,6 +493,12 @@ func (s *subIntroM68kSim) read8(t *testing.T, addr uint32) uint8 {
 			return uint8(w >> 8)
 		}
 		return uint8(w)
+	case addr >= scdBIOSSubCDDStat0 && addr < scdBIOSSubCDDStat0+10:
+		return s.cddStat[addr-scdBIOSSubCDDStat0]
+	case addr == scdBIOSSubFader:
+		return uint8(s.faderReg >> 8)
+	case addr == scdBIOSSubFader+1:
+		return uint8(s.faderReg)
 	default:
 		t.Fatalf("sim read8 out of bounds: $%06X at PC=$%06X", addr, s.pc)
 		return 0
@@ -500,6 +514,17 @@ func (s *subIntroM68kSim) write8(t *testing.T, addr uint32, v uint8) {
 		s.subBank()[addr-scdSubWordRAM1MBase] = v
 	case addr == scdSubMemModeByte:
 		s.memMode = v
+	case addr == scdBIOSSubFader:
+		s.faderReg = (s.faderReg & 0x00FF) | (uint16(v) << 8)
+	case addr == scdBIOSSubFader+1:
+		s.faderReg = (s.faderReg & 0xFF00) | uint16(v)
+		s.faderWrites = append(s.faderWrites, s.faderReg)
+	case addr >= scdBIOSSubCDDCmd0 && addr < scdBIOSSubCDDCmd0+10:
+		idx := addr - scdBIOSSubCDDCmd0
+		s.cddCmd[idx] = v & 0x0F
+		if idx == 9 {
+			s.cddCmdLog = append(s.cddCmdLog, s.cddCmd)
+		}
 	default:
 		t.Fatalf("sim write8 out of bounds: $%06X=$%02X at PC=$%06X", addr, v, s.pc)
 	}
@@ -777,6 +802,20 @@ func (s *subIntroM68kSim) callSub(t *testing.T, entry uint32, maxInsns int) int 
 	s.a[7] -= 4
 	s.write32(t, s.a[7], sentinelPC)
 	s.pc = entry
+	return s.runLoop(t, sentinelPC, maxInsns)
+}
+
+func (s *subIntroM68kSim) callIRQ(t *testing.T, entry uint32, maxInsns int) int {
+	const sentinelPC = uint32(0x00DEAD00)
+	s.a[7] -= 4
+	s.write32(t, s.a[7], sentinelPC)
+	s.a[7] -= 2
+	s.write16(t, s.a[7], s.getSR())
+	s.pc = entry
+	return s.runLoop(t, sentinelPC, maxInsns)
+}
+
+func (s *subIntroM68kSim) runLoop(t *testing.T, sentinelPC uint32, maxInsns int) int {
 	start := s.insns
 	startCyc := s.cycles
 	for s.pc != sentinelPC {
@@ -791,10 +830,90 @@ func (s *subIntroM68kSim) callSub(t *testing.T, entry uint32, maxInsns int) int 
 		switch {
 		case op == 0x4E71: // NOP
 			s.cycles += 4
+		case op == 0x4E73: // RTE
+			s.cycles += 20
+			sr := s.read16(t, s.a[7])
+			s.a[7] += 2
+			s.pc = s.read32(t, s.a[7])
+			s.a[7] += 4
+			s.setSR(sr)
 		case op == 0x4E75: // RTS
 			s.cycles += 16
 			s.pc = s.read32(t, s.a[7])
 			s.a[7] += 4
+		case op == 0x007C: // ORI #imm, SR
+			s.cycles += 20
+			imm := s.fetch16(t)
+			s.setSR(s.getSR() | imm)
+		case op == 0x023C: // ANDI #imm, CCR
+			s.cycles += 20
+			imm := s.fetch16(t) & 0x1F
+			s.setSR((s.getSR() & 0xFFE0) | (s.getSR() & imm))
+		case op == 0x003C: // ORI #imm, CCR
+			s.cycles += 20
+			imm := s.fetch16(t) & 0x1F
+			s.setSR(s.getSR() | imm)
+		case (op & 0xFFC0) == 0x40C0: // MOVE SR, <ea>
+			s.cycles += 8
+			mode, reg := (op>>3)&7, op&7
+			if mode == 0 {
+				s.writeD(reg, uint32(s.getSR()), 2)
+			} else {
+				addr := s.resolveAddr(t, mode, reg, 2)
+				s.write16(t, addr, s.getSR())
+			}
+		case (op & 0xFFC0) == 0x46C0: // MOVE <ea>, SR
+			s.cycles += 12
+			mode, reg := (op>>3)&7, op&7
+			v, _, _ := s.readEA(t, mode, reg, 2)
+			s.setSR(uint16(v))
+		case (op & 0xFFF8) == 0x4840: // SWAP Dn
+			s.cycles += 4
+			reg := op & 7
+			v := s.d[reg]
+			s.d[reg] = (v >> 16) | (v << 16)
+			s.setNZ(s.d[reg], 4)
+		case (op & 0xFF00) == 0x4600 && ((op>>6)&3) != 3: // NOT
+			s.cycles += 4
+			sz := 1 << ((op >> 6) & 3)
+			mode, reg := (op>>3)&7, op&7
+			if mode != 0 {
+				t.Fatalf("sim unsupported NOT ea at PC=$%06X", opPC)
+			}
+			res := ^s.d[reg]
+			s.writeD(reg, res, sz)
+			s.setNZ(res, sz)
+		case top == 0x8 && ((op>>6)&7) == 3: // DIVU.W <ea>, Dn
+			s.cycles += 140
+			reg := (op >> 9) & 7
+			srcMode, srcReg := (op>>3)&7, op&7
+			v, _, _ := s.readEA(t, srcMode, srcReg, 2)
+			div := v & 0xFFFF
+			if div == 0 {
+				t.Fatalf("sim DIVU by zero at PC=$%06X", opPC)
+			}
+			q := s.d[reg] / div
+			r := s.d[reg] % div
+			s.d[reg] = (r << 16) | (q & 0xFFFF)
+			s.setNZ(q, 2)
+		case top == 0x8 && ((op>>6)&3) != 3: // OR
+			reg := (op >> 9) & 7
+			opmode := (op >> 6) & 7
+			sz := 1 << (opmode & 3)
+			srcMode, srcReg := (op>>3)&7, op&7
+			s.cycles += 4 + m68kEACycles(srcMode, srcReg, sz)
+			if (opmode & 4) == 0 {
+				v, _, _ := s.readEA(t, srcMode, srcReg, sz)
+				res := s.d[reg] | v
+				s.writeD(reg, res, sz)
+				s.setNZ(res, sz)
+			} else {
+				addr := s.resolveAddr(t, srcMode, srcReg, sz)
+				cur := s.readSized(t, addr, sz)
+				res := cur | s.d[reg]
+				s.writeSized(t, addr, res, sz)
+				s.setNZ(res, sz)
+			}
 		case top == 0x1 || top == 0x2 || top == 0x3: // MOVE / MOVEA
 			sz := 1
 			if top == 0x3 {
@@ -1102,7 +1221,7 @@ func (s *subIntroM68kSim) callSub(t *testing.T, entry uint32, maxInsns int) int 
 			res := (s.d[reg] & 0xFFFF) * (v & 0xFFFF)
 			s.d[reg] = res
 			s.setNZ(res, 4)
-		case top == 0xE && ((op>>6)&3) != 3: // ASL / ASR / LSL / LSR immediate on Dn
+		case top == 0xE && ((op>>6)&3) != 3: // ASL / ASR / LSL / LSR / ROL / ROR immediate on Dn
 			cnt := uint((op >> 9) & 7)
 			if cnt == 0 {
 				cnt = 8
@@ -1110,18 +1229,54 @@ func (s *subIntroM68kSim) callSub(t *testing.T, entry uint32, maxInsns int) int 
 			s.cycles += 6 + 2*int(cnt)
 			isLeft := (op & 0x0100) != 0
 			sz := 1 << ((op >> 6) & 3)
-			kind := (op >> 3) & 3 // 0=AS, 1=LS
+			kind := (op >> 3) & 3 // 0=AS, 1=LS, 3=RO
 			reg := op & 7
 			var res uint32
 			switch sz {
+			case 1:
+				v := uint8(s.d[reg])
+				if kind == 3 {
+					if isLeft {
+						res = uint32((v << (cnt & 7)) | (v >> ((8 - cnt) & 7)))
+					} else {
+						res = uint32((v >> (cnt & 7)) | (v << ((8 - cnt) & 7)))
+					}
+				} else if isLeft {
+					res = uint32(v << cnt)
+				} else if kind == 0 {
+					res = uint32(uint8(int8(v) >> cnt))
+				} else {
+					res = uint32(v >> cnt)
+				}
 			case 2:
 				v := uint16(s.d[reg])
-				if isLeft {
+				if kind == 3 {
+					if isLeft {
+						res = uint32((v << (cnt & 15)) | (v >> ((16 - cnt) & 15)))
+					} else {
+						res = uint32((v >> (cnt & 15)) | (v << ((16 - cnt) & 15)))
+					}
+				} else if isLeft {
 					res = uint32(v << cnt)
 				} else if kind == 0 {
 					res = uint32(uint16(int16(v) >> cnt))
 				} else {
 					res = uint32(v >> cnt)
+				}
+			case 4:
+				v := s.d[reg]
+				if kind == 3 {
+					if isLeft {
+						res = (v << (cnt & 31)) | (v >> ((32 - cnt) & 31))
+					} else {
+						res = (v >> (cnt & 31)) | (v << ((32 - cnt) & 31))
+					}
+				} else if isLeft {
+					res = v << cnt
+				} else if kind == 0 {
+					res = uint32(int32(v) >> cnt)
+				} else {
+					res = v >> cnt
 				}
 			default:
 				t.Fatalf("sim unsupported shift size %d op=$%04X at PC=$%06X", sz, op, opPC)
@@ -1411,5 +1566,391 @@ func TestCleanRoomSubBIOSStackHeadroom(t *testing.T) {
 	headroom := scdBIOSSubInitialSSP - varsEnd
 	if headroom < 1024 {
 		t.Fatalf("Sub-CPU BIOS stack headroom = %d bytes, want >= 1024 bytes", headroom)
+	}
+}
+
+func (s *subIntroM68kSim) getSR() uint16 {
+	sr := s.sr & 0xFFE0
+	if s.n {
+		sr |= 0x0008
+	}
+	if s.z {
+		sr |= 0x0004
+	}
+	if s.v {
+		sr |= 0x0002
+	}
+	if s.c {
+		sr |= 0x0001
+	}
+	return sr
+}
+
+func (s *subIntroM68kSim) setSR(sr uint16) {
+	s.sr = sr & 0xFFE0
+	s.n = (sr & 0x0008) != 0
+	s.z = (sr & 0x0004) != 0
+	s.v = (sr & 0x0002) != 0
+	s.c = (sr & 0x0001) != 0
+}
+
+func newSubBIOSSim(t *testing.T) (sim *subIntroM68kSim, cdBIOSAddr, cddISRAddr uint32) {
+	t.Helper()
+	bios, err := BuildCleanRoomSegaCDBIOS()
+	if err != nil {
+		t.Fatalf("BuildCleanRoomSegaCDBIOS: %v", err)
+	}
+	sub := bios[scdBIOSMainSubImageOff : scdBIOSMainSubImageOff+scdBIOSSubImageSize]
+	sim = &subIntroM68kSim{sr: 0x2000}
+	copy(sim.prgRAM[:len(sub)], sub)
+	sim.a[7] = scdBIOSSubInitialSSP
+	// Mirror boot init of fader shadow/target = $0400.
+	sim.write16(t, scdBIOSSubFaderVol, 0x0400)
+	sim.write16(t, scdBIOSSubFaderTarg, 0x0400)
+	sim.faderReg = 0x4000
+
+	cdBIOSAddr = binary.BigEndian.Uint32(sub[scdSubCDBIOS+2 : scdSubCDBIOS+6])
+	cddISRAddr = binary.BigEndian.Uint32(sub[28*4 : 28*4+4])
+	return sim, cdBIOSAddr, cddISRAddr
+}
+
+func TestSubBIOSFDRSetAndSteppedFDRChg(t *testing.T) {
+	sim, cdBIOSAddr, cddISRAddr := newSubBIOSSim(t)
+
+	callCDBIOS := func(fn uint16, d1 uint32) {
+		t.Helper()
+		sim.d[0] = uint32(fn)
+		sim.d[1] = d1
+		sim.callSub(t, cdBIOSAddr, 10000)
+		if sim.c {
+			t.Fatalf("_CDBIOS(0x%04X) returned Carry=1", fn)
+		}
+	}
+	tickCDD := func() {
+		t.Helper()
+		sim.cddStat = [10]byte{0x04, 0x00}
+		sim.callIRQ(t, cddISRAddr, 10000)
+	}
+
+	// 1. FDRSET ($0085) snaps volume immediately and cancels any ramp.
+	sim.faderWrites = nil
+	callCDBIOS(scdBIOSFDRSet, 0x0400)
+	if got := sim.read16(t, scdBIOSSubFaderVol); got != 0x0400 {
+		t.Fatalf("after FDRSET($0400): FaderVol = 0x%04X, want 0x0400", got)
+	}
+	if sim.faderReg != 0x4000 || len(sim.faderWrites) != 1 {
+		t.Fatalf("after FDRSET($0400): faderReg=0x%04X writes=%d, want (0x4000, 1)", sim.faderReg, len(sim.faderWrites))
+	}
+
+	// 2. FDRCHG ($0086) fade DOWN from $0400 -> $0000 at step $0100/tick must NOT snap immediately.
+	sim.faderWrites = nil
+	callCDBIOS(scdBIOSFDRChg, (0x0000<<16)|0x0100)
+	if len(sim.faderWrites) != 0 || sim.read16(t, scdBIOSSubFaderVol) != 0x0400 {
+		t.Fatalf("FDRCHG snapped immediately: writes=%d FaderVol=0x%04X", len(sim.faderWrites), sim.read16(t, scdBIOSSubFaderVol))
+	}
+	wantDown := []uint16{0x0300, 0x0200, 0x0100, 0x0000}
+	for i, wantVol := range wantDown {
+		tickCDD()
+		gotVol := sim.read16(t, scdBIOSSubFaderVol)
+		if gotVol != wantVol {
+			t.Fatalf("fade-down tick %d: FaderVol = 0x%04X, want 0x%04X", i+1, gotVol, wantVol)
+		}
+		if sim.faderReg != wantVol<<4 {
+			t.Fatalf("fade-down tick %d: $FF8034 = 0x%04X, want 0x%04X", i+1, sim.faderReg, wantVol<<4)
+		}
+	}
+	if step := sim.read16(t, scdBIOSSubFaderStep); step != 0 {
+		t.Fatalf("after fade-down completion: FaderStep = 0x%04X, want 0", step)
+	}
+	// Extra tick must not write to $FF8034 again.
+	writesBefore := len(sim.faderWrites)
+	tickCDD()
+	if len(sim.faderWrites) != writesBefore {
+		t.Fatalf("idle tick wrote $FF8034 unexpectedly (%d -> %d)", writesBefore, len(sim.faderWrites))
+	}
+
+	// 3. FDRCHG fade UP with non-divisible step ($0000 -> $0300 at $0150/tick) clamps cleanly at target.
+	callCDBIOS(scdBIOSFDRChg, (0x0300<<16)|0x0150)
+	wantUp := []uint16{0x0150, 0x02A0, 0x0300}
+	for i, wantVol := range wantUp {
+		tickCDD()
+		if got := sim.read16(t, scdBIOSSubFaderVol); got != wantVol {
+			t.Fatalf("fade-up tick %d: FaderVol = 0x%04X, want 0x%04X", i+1, got, wantVol)
+		}
+	}
+	if step := sim.read16(t, scdBIOSSubFaderStep); step != 0 {
+		t.Fatalf("after fade-up completion: FaderStep = 0x%04X, want 0", step)
+	}
+
+	// 4. Fade DOWN underflow guard ($0010 -> $0000 at step $0030) must clamp to $0000, never wrap.
+	callCDBIOS(scdBIOSFDRSet, 0x0010)
+	callCDBIOS(scdBIOSFDRChg, (0x0000<<16)|0x0030)
+	tickCDD()
+	if got := sim.read16(t, scdBIOSSubFaderVol); got != 0x0000 {
+		t.Fatalf("fade-down underflow check: FaderVol = 0x%04X, want 0x0000", got)
+	}
+
+	// 5. FDRSET mid-fade cancels active FDRCHG immediately.
+	callCDBIOS(scdBIOSFDRChg, (0x0400<<16)|0x0020)
+	tickCDD() // -> 0x0020
+	callCDBIOS(scdBIOSFDRSet, 0x0200)
+	if step := sim.read16(t, scdBIOSSubFaderStep); step != 0 {
+		t.Fatalf("FDRSET did not clear FaderStep: got 0x%04X", step)
+	}
+	tickCDD()
+	if got := sim.read16(t, scdBIOSSubFaderVol); got != 0x0200 {
+		t.Fatalf("after FDRSET mid-fade + tick: FaderVol = 0x%04X, want 0x0200", got)
+	}
+
+	// 6. FDRCHG with stepRate == 0 or >= $0400 snaps immediately.
+	callCDBIOS(scdBIOSFDRChg, 0x0380<<16)
+	if got := sim.read16(t, scdBIOSSubFaderVol); got != 0x0380 {
+		t.Fatalf("FDRCHG(rate=0) FaderVol = 0x%04X, want 0x0380", got)
+	}
+	callCDBIOS(scdBIOSFDRChg, (0x0100<<16)|0x0400)
+	if got := sim.read16(t, scdBIOSSubFaderVol); got != 0x0100 {
+		t.Fatalf("FDRCHG(rate=$0400) FaderVol = 0x%04X, want 0x0100", got)
+	}
+}
+
+func TestSubBIOSCDDALoopAndStop(t *testing.T) {
+	sim, cdBIOSAddr, cddISRAddr := newSubBIOSSim(t)
+
+	const paramAddr = uint32(0x00005800)
+	callTrackCmd := func(fn, track uint16) {
+		t.Helper()
+		sim.write16(t, paramAddr, track)
+		sim.d[0] = uint32(fn)
+		sim.a[0] = paramAddr
+		sim.callSub(t, cdBIOSAddr, 10000)
+		if sim.c {
+			t.Fatalf("_CDBIOS(0x%04X, track=%d) returned Carry=1", fn, track)
+		}
+	}
+	tickCDD := func(rs [10]byte) [10]byte {
+		t.Helper()
+		sim.cddStat = rs
+		before := len(sim.cddCmdLog)
+		sim.callIRQ(t, cddISRAddr, 10000)
+		if len(sim.cddCmdLog) != before+1 {
+			t.Fatalf("CDD ISR committed %d commands, want 1", len(sim.cddCmdLog)-before)
+		}
+		return sim.cddCmdLog[len(sim.cddCmdLog)-1]
+	}
+
+	// --- Case A: Last-track disc (Track 1 data, Track 2 audio @ 00:04:00) ---
+	sim.write8(t, scdBIOSSubTOCFirst, 1)
+	sim.write8(t, scdBIOSSubTOCLast, 2)
+	sim.write8(t, scdBIOSSubTOCValid, 1)
+
+	// MSCPLAYR on Track 2: queues REQUEST(5, 02).
+	callTrackCmd(cdBIOSMSCPlayR, 2)
+	cmd := tickCDD([10]byte{0x04, 0x00})
+	if cmd[0] != 0x02 || cmd[3] != 0x05 || cmd[4] != 0x00 || cmd[5] != 0x02 {
+		t.Fatalf("MSCPLAYR(2) tick 1 cmd = %X, want REQUEST(5, 02)", cmd)
+	}
+	// Feed RS1=5 (Track 2 start 00:04:00 audio): BIOS queues PLAY(00:04:00).
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 4, 0, 0, 0, 0})
+	if cmd[0] != 0x03 || cmd[2] != 0 || cmd[3] != 0 || cmd[4] != 0 || cmd[5] != 4 || cmd[6] != 0 || cmd[7] != 0 {
+		t.Fatalf("MSCPLAYR(2) tick 2 cmd = %X, want PLAY(00:04:00)", cmd)
+	}
+	// Before RS0==1 (Playing) is observed, RS0=4 (Paused) must NOT trigger premature restart.
+	cmd = tickCDD([10]byte{0x04, 0x00})
+	if cmd[0] != 0x00 {
+		t.Fatalf("before Playing observed, expected NOP, got cmd=%X", cmd)
+	}
+	// Playing (RS0=1, RS1=0, 00:04:15).
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 4, 1, 5, 0, 0})
+	if cmd[0] != 0x00 {
+		t.Fatalf("during Playing, expected NOP, got cmd=%X", cmd)
+	}
+	// Track hits Lead-Out (RS0=0 Stopped/End): MSCPLAYR must automatically restart PLAY(00:04:00)!
+	cmd = tickCDD([10]byte{0x00, 0x00})
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAYR(2) at RS0=0 lead-out: got cmd=%X, want PLAY(00:04:00)", cmd)
+	}
+	if st := sim.read8(t, scdBIOSSubCDDState); st != 3 {
+		t.Fatalf("MSCPLAYR(2) after loop restart: CDDState=%d, want 3", st)
+	}
+	// Play again and test RS0=0x0C (CD_END Lead-Out, real Sega CD / Genesis Plus GX) and RS0=4 restart too.
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 4, 2, 0, 0, 0})
+	cmd = tickCDD([10]byte{0x0C, 0x00})
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAYR(2) at RS0=0x0C lead-out: got cmd=%X, want PLAY(00:04:00)", cmd)
+	}
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 4, 2, 0, 0, 0})
+	cmd = tickCDD([10]byte{0x04, 0x00})
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAYR(2) at RS0=4 lead-out: got cmd=%X, want PLAY(00:04:00)", cmd)
+	}
+
+	// MSCPLAY1 on Track 2 (non-looping): stops cleanly at Lead-Out.
+	callTrackCmd(cdBIOSMSCPlay1, 2)
+	_ = tickCDD([10]byte{0x04, 0x00})                                // sends REQUEST(5, 02)
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 4, 0, 0, 0, 0})      // sends PLAY(00:04:00)
+	if cmd[0] != 0x03 {
+		t.Fatalf("MSCPLAY1(2) expected PLAY, got %X", cmd)
+	}
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 4, 1, 0, 0, 0})        // Playing
+	cmd = tickCDD([10]byte{0x00, 0x00})                               // Lead-Out
+	if cmd[0] != 0x01 {
+		t.Fatalf("MSCPLAY1(2) at track end: got cmd=%X, want STOP (0x01)", cmd)
+	}
+	if st := sim.read8(t, scdBIOSSubCDDState); st != 0 {
+		t.Fatalf("MSCPLAY1(2) after stop: CDDState=%d, want 0", st)
+	}
+
+	// --- Case B: Mid-disc Track 2 followed by Track 3 @ 00:06:00 (not yet cached in TOC) ---
+	sim.write8(t, scdBIOSSubTOCLast, 3)
+	sim.write32(t, scdBIOSSubTOCTable+3*4, 0) // Track 3 uncached
+
+	callTrackCmd(cdBIOSMSCPlayR, 2)
+	_ = tickCDD([10]byte{0x04, 0x00}) // sends REQUEST(5, 02)
+	// RS1=5 for Track 2: BIOS sees Track 3 uncached -> enters State 6 and queries REQUEST(5, 03).
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 4, 0, 0, 0, 0})
+	if cmd[0] != 0x02 || cmd[3] != 0x05 || cmd[4] != 0 || cmd[5] != 3 {
+		t.Fatalf("MSCPLAYR(2) mid-disc uncached Track 3: got cmd=%X, want REQUEST(5, 03)", cmd)
+	}
+	// RS1=5 for Track 3 (00:06:00): BIOS records AudioEnd=00:06:00, restores ReqTrack=2, sends PLAY(00:04:00).
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 6, 0, 0, 0, 0})
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAYR(2) State 6 finish: got cmd=%X, want PLAY(00:04:00)", cmd)
+	}
+	if req := sim.read8(t, scdBIOSSubCDDReqTrack); req != 2 {
+		t.Fatalf("ReqTrack after State 6 = %d, want 2", req)
+	}
+	// Still inside Track 2 (00:05:74) -> NOP.
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 5, 7, 4, 0, 0})
+	if cmd[0] != 0x00 {
+		t.Fatalf("inside Track 2 (00:05:74): got cmd=%X, want NOP", cmd)
+	}
+	// Reaches Track 3 boundary (00:06:00) -> MSCPLAYR loops back to PLAY(00:04:00)!
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 0, 0, 0, 0})
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAYR(2) at Track 3 boundary 00:06:00: got cmd=%X, want PLAY(00:04:00)", cmd)
+	}
+
+	// MSCPLAY1 on mid-disc Track 2 (Track 3 now cached -> 0 extra ticks) stops at 00:06:00 instead of rolling into Track 3.
+	callTrackCmd(cdBIOSMSCPlay1, 2)
+	_ = tickCDD([10]byte{0x04, 0x00})                           // REQUEST(5, 02)
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 4, 0, 0, 0, 0}) // immediately PLAY(00:04:00)
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAY1(2) with cached Track 3: got cmd=%X, want immediate PLAY(00:04:00)", cmd)
+	}
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 5, 7, 4, 0, 0}) // Playing
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 0, 0, 0, 0})
+	if cmd[0] != 0x01 {
+		t.Fatalf("MSCPLAY1(2) at Track 3 boundary 00:06:00: got cmd=%X, want STOP (0x01)", cmd)
+	}
+	if st := sim.read8(t, scdBIOSSubCDDState); st != 0 {
+		t.Fatalf("MSCPLAY1(2) after Track 3 stop: CDDState=%d, want 0", st)
+	}
+
+	// --- Case C: MSCPLAY ($0011) continuous playback crosses Track 2 -> Track 3 without stopping ---
+	callTrackCmd(cdBIOSMSCPlay, 2)
+	_ = tickCDD([10]byte{0x04, 0x00})                           // REQUEST(5, 02)
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 4, 0, 0, 0, 0}) // PLAY(00:04:00), AudioEnd=0
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAY(2) expected PLAY(00:04:00), got %X", cmd)
+	}
+	if end := sim.read32(t, scdBIOSSubAudioEnd); end != 0 {
+		t.Fatalf("MSCPLAY(2) continuous mode AudioEnd = 0x%08X, want 0", end)
+	}
+	// Crossing Track 3 boundary (00:06:00 and 00:06:30) must keep playing continuously (NOP).
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 0, 0, 0, 0})
+	if cmd[0] != 0x00 || sim.read8(t, scdBIOSSubCDDState) != 3 {
+		t.Fatalf("MSCPLAY(2) stopped at Track 3 boundary: cmd=%X state=%d", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 3, 0, 0, 0})
+	if cmd[0] != 0x00 || sim.read8(t, scdBIOSSubCDDState) != 3 {
+		t.Fatalf("MSCPLAY(2) did not continue into Track 3: cmd=%X state=%d", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+	// Only stops at disc Lead-Out (RS0=0x0C).
+	cmd = tickCDD([10]byte{0x0C, 0x00})
+	if cmd[0] != 0x01 || sim.read8(t, scdBIOSSubCDDState) != 0 {
+		t.Fatalf("MSCPLAY(2) at lead-out: got cmd=%X state=%d, want STOP / 0", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+
+	// --- Case D: Stale RS1==5 arriving while CDDPending==1 must NOT corrupt TOCTable[newTrack] or clobber REQUEST ---
+	sim.write32(t, scdBIOSSubTOCTable+3*4, 0x00060000) // known Track 3 = 00:06:00
+	callTrackCmd(cdBIOSMSCPlay1, 3)                    // sets CDDReqTrack=3, CDDState=2, CDDPending=1
+	// Stale in-flight RS1==5 response from an earlier Track 1 query (00:02:00 data) arrives on the tick REQUEST(5,03) is sent!
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 2, 0, 0, 0x04, 0})
+	if cmd[0] != 0x02 || cmd[3] != 0x05 || cmd[4] != 0 || cmd[5] != 3 {
+		t.Fatalf("stale RS1==5 while CDDPending==1 clobbered queued REQUEST(5,03): got cmd=%X", cmd)
+	}
+	if got := sim.read32(t, scdBIOSSubTOCTable+3*4); got != 0x00060000 {
+		t.Fatalf("stale RS1==5 corrupted TOCTable[3]: got 0x%08X, want 0x00060000", got)
+	}
+	if st := sim.read8(t, scdBIOSSubCDDState); st != 2 {
+		t.Fatalf("stale RS1==5 prematurely advanced CDDState to %d, want 2", st)
+	}
+	// Now the real RS1==5 for Track 3 (00:06:00 audio) arrives cleanly.
+	cmd = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 6, 0, 0, 0, 0})
+	if cmd[0] != 0x03 || cmd[5] != 6 {
+		t.Fatalf("real RS1==5 for Track 3: got cmd=%X, want PLAY(00:06:00)", cmd)
+	}
+
+	// --- Case E: Track switch from higher MSF (00:08:01) to MSCPLAY1(2) (00:04:00..00:06:00) ---
+	// A stale pipelined RS0=1, RS1=0 packet from 00:08:01 arriving before seek lands must NOT stop Track 2!
+	callTrackCmd(cdBIOSMSCPlay1, 2)
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 8, 0, 0, 0, 0})   // sends REQUEST(5, 02)
+	cmd = tickCDD([10]byte{0x01, 0x05, 0, 0, 0, 4, 0, 0, 0, 0}) // sends PLAY(00:04:00), AudioEnd=00:06:00, AudioActive=0
+	if cmd[0] != 0x03 || cmd[5] != 4 {
+		t.Fatalf("MSCPLAY1(2) switch expected PLAY(00:04:00), got %X", cmd)
+	}
+	// Stale pipelined AbsTime=00:08:01 (>= 00:06:00) before seek lands -> must be ignored (NOP, stay State 3)!
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 8, 0, 1, 0, 0})
+	if cmd[0] != 0x00 || sim.read8(t, scdBIOSSubCDDState) != 3 {
+		t.Fatalf("stale pipelined AbsTime=00:08:01 prematurely stopped Track 2: cmd=%X state=%d", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+	// Seek lands at 00:04:00 (< 00:06:00) -> latches AudioActive=1!
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 4, 0, 0, 0, 0})
+	if cmd[0] != 0x00 || sim.read8(t, scdBIOSSubAudioActive) != 1 {
+		t.Fatalf("after seek landed at 00:04:00: cmd=%X AudioActive=%d, want NOP / 1", cmd, sim.read8(t, scdBIOSSubAudioActive))
+	}
+	// Track 2 reaches 00:06:00 -> now stops cleanly!
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 0, 0, 0, 0})
+	if cmd[0] != 0x01 || sim.read8(t, scdBIOSSubCDDState) != 0 {
+		t.Fatalf("MSCPLAY1(2) after reaching 00:06:00: cmd=%X state=%d, want STOP / 0", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+
+	// --- Case F: MSCPAUSEON / MSCPAUSEOFF preserves MSCPLAYR loop mode ---
+	callSimpleCmd := func(fn uint16) {
+		t.Helper()
+		sim.d[0] = uint32(fn)
+		sim.callSub(t, cdBIOSAddr, 10000)
+		if sim.c {
+			t.Fatalf("_CDBIOS(0x%04X) returned Carry=1", fn)
+		}
+	}
+	callTrackCmd(cdBIOSMSCPlayR, 3)
+	_ = tickCDD([10]byte{0x04, 0x00})                           // REQUEST(5, 03)
+	_ = tickCDD([10]byte{0x04, 0x05, 0, 0, 0, 6, 0, 0, 0, 0})   // PLAY(00:06:00)
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 1, 0, 0, 0})   // Playing (AudioActive=1)
+	callSimpleCmd(cdBIOSMSCPauseOn)
+	cmd = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 1, 1, 0, 0}) // sends PAUSE (0x06)
+	if cmd[0] != 0x06 || sim.read8(t, scdBIOSSubCDDState) != 5 {
+		t.Fatalf("MSCPAUSEON: got cmd=%X state=%d, want PAUSE / 5", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+	// While paused, RS0=4 must NOT trigger track-end or clear loop mode.
+	cmd = tickCDD([10]byte{0x04, 0x00})
+	if cmd[0] != 0x00 || sim.read8(t, scdBIOSSubCDDAudioLp) != scdAudioModeSingleLoop {
+		t.Fatalf("while paused: cmd=%X AudioLp=%d", cmd, sim.read8(t, scdBIOSSubCDDAudioLp))
+	}
+	// Resume via MSCPAUSEOFF: atomic state restore + RESUME (0x07), ignores initial RS0=4 before RS0=1 returns.
+	callSimpleCmd(cdBIOSMSCPauseOff)
+	cmd = tickCDD([10]byte{0x04, 0x00}) // sends RESUME (0x07)
+	if cmd[0] != 0x07 || sim.read8(t, scdBIOSSubCDDState) != 3 {
+		t.Fatalf("MSCPAUSEOFF: got cmd=%X state=%d, want RESUME / 3", cmd, sim.read8(t, scdBIOSSubCDDState))
+	}
+	cmd = tickCDD([10]byte{0x04, 0x00}) // still paused 1 tick before drive resumes -> must NOT fire track-end
+	if cmd[0] != 0x00 {
+		t.Fatalf("RS0=4 right after MSCPAUSEOFF triggered premature cmd=%X, want NOP", cmd)
+	}
+	_ = tickCDD([10]byte{0x01, 0x00, 0, 0, 0, 6, 2, 0, 0, 0}) // Resumed playing
+	cmd = tickCDD([10]byte{0x0C, 0x00})                       // Lead-Out -> still loops back to PLAY(00:06:00)!
+	if cmd[0] != 0x03 || cmd[5] != 6 {
+		t.Fatalf("MSCPLAYR(3) after pause/resume + lead-out: got cmd=%X, want PLAY(00:06:00)", cmd)
 	}
 }

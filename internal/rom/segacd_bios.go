@@ -133,9 +133,9 @@ const (
 	scdBIOSSubCDDStatus   uint32 = 0x00005A00 // [10]byte last CDD RS0..RS9
 	scdBIOSSubCDDCmd      uint32 = 0x00005A0A // [10]byte queued CDD CMD0..CMD9
 	scdBIOSSubCDDPending  uint32 = 0x00005A14 // byte: 1 if CDDCmd queued
-	scdBIOSSubCDDState    uint32 = 0x00005A15 // byte: 0=idle, 1=data, 2=waitTOC-play, 3=audio, 4=waitTOC-seek, 5=paused
+	scdBIOSSubCDDState    uint32 = 0x00005A15 // byte: 0=idle, 1=data, 2=waitTOC-play, 3=audio, 4=waitTOC-seek, 5=paused, 6=waitTOC-next-play
 	scdBIOSSubCDDReqTrack uint32 = 0x00005A16 // byte: requested audio track (1..99)
-	scdBIOSSubCDDAudioLp  uint32 = 0x00005A17 // byte: 1=loop audio track
+	scdBIOSSubCDDAudioLp  uint32 = 0x00005A17 // byte: 0=continuous (MSCPLAY), 1=single-stop (MSCPLAY1), 2=single-loop (MSCPLAYR)
 	scdBIOSSubCDCTargLBA  uint32 = 0x00005A18 // uint32: target LBA
 	scdBIOSSubCDCRemSec   uint32 = 0x00005A1C // uint32: remaining sectors in ROMREADN
 	scdBIOSSubCDCTargMSF  uint32 = 0x00005A20 // uint32: (M_bcd<<24)|(S_bcd<<16)|(F_bcd<<8)
@@ -167,9 +167,19 @@ const (
 	scdBIOSSubAbsTime     uint32 = 0x00005A64 // uint32: last CDD absolute time (BCD mm:ss:ff:flag)
 	scdBIOSSubRelTime     uint32 = 0x00005A68 // uint32: last CDD relative time (BCD mm:ss:ff:flag)
 	scdBIOSSubLeadOut     uint32 = 0x00005A6C // uint32: disc lead-out start time (BCD mm:ss:ff:00)
+	scdBIOSSubFaderTarg   uint32 = 0x00005A70 // uint16: target volume ($0000..$0400) for stepped FDRCHG
+	scdBIOSSubFaderStep   uint32 = 0x00005A72 // uint16: per-75Hz-tick fader step rate (0=idle)
+	scdBIOSSubAudioStart  uint32 = 0x00005A74 // uint32: active CD-DA track start MSF (M_bcd<<24|S_bcd<<16|F_bcd<<8)
+	scdBIOSSubAudioEnd    uint32 = 0x00005A78 // uint32: active CD-DA track end MSF (next track start, or 0 for lead-out)
+	scdBIOSSubAudioActive uint32 = 0x00005A7C // byte: 1 once active playback inside track bounds observed
 	scdBIOSSubCDBStatBuf  uint32 = 0x00005A80 // 32-byte status struct returned by CDBSTAT ($5A80..$5A9F)
 	scdBIOSSubCDCFIFOBuf  uint32 = 0x00005AA0 // 32-byte 4-entry CDC sector FIFO ($5AA0..$5ABF: 4x[hdr.L, pt.W, 0.W])
 	scdBIOSSubInitialSSP  uint32 = 0x00005F00 // Sub-CPU BIOS stack top (pre-decrements below $5F00 jump table; 1024 B headroom above $5AFF)
+
+	// Red Book CD-DA playback modes stored in scdBIOSSubCDDAudioLp.
+	scdAudioModeContinuous = 0 // MSCPLAY ($0011): play continuously until disc lead-out
+	scdAudioModeSingleStop = 1 // MSCPLAY1 ($0012): play single track and stop
+	scdAudioModeSingleLoop = 2 // MSCPLAYR ($0013): play single track and loop
 
 	// Full _CDBIOS function codes supported by the clean-room BIOS
 	// (complementing constants in segacd_boot.go).
@@ -438,6 +448,7 @@ type subBIOSBuilder struct {
 	lblQueuePlayMSF    m68k.Label
 	lblQueueSeekMSF    m68k.Label
 	lblQueueCDDMSFCmd  m68k.Label
+	lblQueueTrackReq   m68k.Label
 	lblInitDefaultTOC  m68k.Label
 	lblBootReadSectors m68k.Label
 	lblSetJmpTbl       m68k.Label
@@ -463,6 +474,7 @@ func newSubBIOSBuilder() *subBIOSBuilder {
 		lblQueuePlayMSF:    e.NewLabel(),
 		lblQueueSeekMSF:    e.NewLabel(),
 		lblQueueCDDMSFCmd:  e.NewLabel(),
+		lblQueueTrackReq:   e.NewLabel(),
 		lblInitDefaultTOC:  e.NewLabel(),
 		lblBootReadSectors: e.NewLabel(),
 		lblSetJmpTbl:       e.NewLabel(),
@@ -610,6 +622,12 @@ func emitBinToBCDByte(e *m68k.Emitter, reg, tmp m68k.DReg) {
 	_ = e.AndI(m68k.SizeL, 0xFF, m68k.Dn(reg))
 }
 
+func emitClearAudioTrackState(e *m68k.Emitter) {
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDAudioLp))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubAudioActive))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdBIOSSubAudioEnd))
+}
+
 func emitQueueSimpleCDDCmd(e *m68k.Emitter, cmd uint8, clearState bool) {
 	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
 	_ = e.OrISR(0x0700)
@@ -619,6 +637,7 @@ func emitQueueSimpleCDDCmd(e *m68k.Emitter, cmd uint8, clearState bool) {
 	}
 	if clearState {
 		emitResetCDCFIFO(e)
+		emitClearAudioTrackState(e)
 		_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDState))
 	}
 	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDDPending))

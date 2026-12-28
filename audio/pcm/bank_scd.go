@@ -53,6 +53,10 @@ func (b *Bank) platformLoad(discFilename string) error {
 	if err := b.parseHeader(hdr); err != nil {
 		return err
 	}
+	if err := halmcd.StopPCM(0xFF); err != nil {
+		b.loaded = false
+		return ErrLoadFailed
+	}
 	if err := halmcd.LoadPCMFromDisc(info.LBA, 0, uint16(info.Size)); err != nil {
 		b.loaded = false
 		return ErrLoadFailed

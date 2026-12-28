@@ -33,6 +33,7 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	lblCBDRVOpen := e.NewLabel()
 	lblCBDRVInit := e.NewLabel()
 	lblCBPlay := e.NewLabel()
+	lblCBPlay1 := e.NewLabel()
 	lblCBPlayR := e.NewLabel()
 	lblCBPlayT := e.NewLabel()
 	lblCBSeek := e.NewLabel()
@@ -74,7 +75,7 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 		{cdBIOSDRVOpen, lblCBDRVOpen},
 		{cdBIOSDRVInit, lblCBDRVInit},
 		{cdBIOSMSCPlay, lblCBPlay},
-		{cdBIOSMSCPlay1, lblCBPlay},
+		{cdBIOSMSCPlay1, lblCBPlay1},
 		{cdBIOSMSCPlayR, lblCBPlayR},
 		{cdBIOSMSCPlayT, lblCBPlayT},
 		{cdBIOSMSCSeek, lblCBSeek},
@@ -124,10 +125,18 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	emitQueueSimpleCDDCmd(e, 0x06, false)
 	_ = e.BraW(lblCBOK)
 
-	// MSCPAUSEOFF ($0004): queue CDD RESUME ($07).
+	// MSCPAUSEOFF ($0004): atomically reset AudioActive, restore CDDState=3, and queue CDD RESUME ($07).
 	_ = e.Bind(lblCBPauseOff)
+	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
+	_ = e.OrISR(0x0700)
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubAudioActive))
 	_ = e.Move(m68k.SizeB, m68k.Imm(3), m68k.AbsL(scdBIOSSubCDDState))
-	emitQueueSimpleCDDCmd(e, 0x07, false)
+	_ = e.Move(m68k.SizeB, m68k.Imm(0x07), m68k.AbsL(scdBIOSSubCDDCmd+0))
+	for i := 1; i <= 8; i++ {
+		_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+uint32(i)))
+	}
+	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDDPending))
+	_ = e.MoveToSR(m68k.PostInc(m68k.SP))
 	_ = e.BraW(lblCBOK)
 
 	// MSCSCANFF ($0005): queue CDD FAST FORWARD ($08).
@@ -180,6 +189,7 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.OrISR(0x0700)
 	_ = e.Move(m68k.SizeB, m68k.Imm(0x04), m68k.AbsL(scdBIOSSubCDDCtrl))
 	emitResetCDCFIFO(e)
+	emitClearAudioTrackState(e)
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubScanMode))
 	_ = e.MoveToSR(m68k.PostInc(m68k.SP))
 	_ = e.BsrW(b.lblInitDefaultTOC)
@@ -191,14 +201,21 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.Bind(lblCBPlayR)
 	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
 	_ = e.OrISR(0x0700)
-	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDDAudioLp))
+	_ = e.Move(m68k.SizeB, m68k.Imm(scdAudioModeSingleLoop), m68k.AbsL(scdBIOSSubCDDAudioLp))
+	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdBIOSSubCDDState)) // waitTOC-play
+	_ = e.BraS(lblCBTrackCommon)
+
+	_ = e.Bind(lblCBPlay1)
+	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
+	_ = e.OrISR(0x0700)
+	_ = e.Move(m68k.SizeB, m68k.Imm(scdAudioModeSingleStop), m68k.AbsL(scdBIOSSubCDDAudioLp))
 	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdBIOSSubCDDState)) // waitTOC-play
 	_ = e.BraS(lblCBTrackCommon)
 
 	_ = e.Bind(lblCBPlay)
 	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
 	_ = e.OrISR(0x0700)
-	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDAudioLp))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDAudioLp))             // scdAudioModeContinuous
 	_ = e.Move(m68k.SizeB, m68k.Imm(2), m68k.AbsL(scdBIOSSubCDDState)) // waitTOC-play
 	_ = e.BraS(lblCBTrackCommon)
 
@@ -209,26 +226,13 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.Move(m68k.SizeB, m68k.Imm(4), m68k.AbsL(scdBIOSSubCDDState)) // waitTOC-seek
 
 	_ = e.Bind(lblCBTrackCommon)
-	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD0|m68k.MaskD1, m68k.PreDec(m68k.SP))
-	_ = e.MoveQ(0, m68k.D0)
-	_ = e.Move(m68k.SizeW, m68k.Ind(m68k.A0), m68k.Dn(m68k.D0))
-	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubCDDReqTrack))
-	emitBinToBCDByte(e, m68k.D0, m68k.D1)                                 // D0.B = track BCD
-	_ = e.Move(m68k.SizeB, m68k.Imm(0x02), m68k.AbsL(scdBIOSSubCDDCmd+0)) // REQUEST
-	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+1))
-	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+2))
-	_ = e.Move(m68k.SizeB, m68k.Imm(0x05), m68k.AbsL(scdBIOSSubCDDCmd+3)) // Track start time
-	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.Dn(m68k.D1))
-	_ = e.LsrImm(m68k.SizeB, 4, m68k.D1)
-	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubCDDCmd+4)) // track hi
-	_ = e.AndI(m68k.SizeB, 0x0F, m68k.Dn(m68k.D0))
-	_ = e.Move(m68k.SizeB, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubCDDCmd+5)) // track lo
-	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+6))
-	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+7))
-	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDDCmd+8))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.PreDec(m68k.SP))
+	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubAudioActive))
+	_ = e.Clr(m68k.SizeL, m68k.AbsL(scdBIOSSubAudioEnd))
 	emitResetCDCFIFO(e)
-	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDDPending))
-	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD0|m68k.MaskD1)
+	_ = e.Move(m68k.SizeW, m68k.Ind(m68k.A0), m68k.Dn(m68k.D0))
+	_ = e.BsrW(b.lblQueueTrackReq)
+	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D0))
 	_ = e.MoveToSR(m68k.PostInc(m68k.SP))
 	_ = e.BraW(lblCBOK)
 
@@ -238,8 +242,10 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.OrISR(0x0700)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.PreDec(m68k.SP))
 	emitResetCDCFIFO(e)
+	emitClearAudioTrackState(e)
 	_ = e.Move(m68k.SizeB, m68k.Imm(3), m68k.AbsL(scdBIOSSubCDDState))
 	_ = e.Move(m68k.SizeL, m68k.Ind(m68k.A0), m68k.Dn(m68k.D0))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubAudioStart))
 	_ = e.BsrW(b.lblQueuePlayMSF)
 	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D0))
 	_ = e.MoveToSR(m68k.PostInc(m68k.SP))
@@ -251,6 +257,7 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.OrISR(0x0700)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.PreDec(m68k.SP))
 	emitResetCDCFIFO(e)
+	emitClearAudioTrackState(e)
 	_ = e.Move(m68k.SizeB, m68k.Imm(5), m68k.AbsL(scdBIOSSubCDDState))
 	_ = e.Move(m68k.SizeL, m68k.Ind(m68k.A0), m68k.Dn(m68k.D0))
 	_ = e.BsrW(b.lblQueueSeekMSF)
@@ -268,6 +275,7 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.BsrW(b.lblLbaToBCD)
 	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubCDCTargMSF))
 	emitResetCDCFIFO(e)
+	emitClearAudioTrackState(e)
 	_ = e.Move(m68k.SizeB, m68k.Imm(5), m68k.AbsL(scdBIOSSubCDDState))
 	_ = e.BsrW(b.lblQueueSeekMSF)
 	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D0))
@@ -305,6 +313,7 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDCFIFOHead))
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDCFIFOTail))
 	_ = e.Clr(m68k.SizeB, m68k.AbsL(scdBIOSSubCDCFIFOCnt))
+	emitClearAudioTrackState(e)
 	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDCReading))
 	_ = e.Move(m68k.SizeB, m68k.Imm(1), m68k.AbsL(scdBIOSSubCDDState))
 	_ = e.BsrW(b.lblQueuePlayMSF)
@@ -342,6 +351,8 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.CmpI(m68k.SizeB, 3, m68k.Dn(m68k.D0))
 	_ = e.BccS(m68k.CondEQ, lblStatAudio)
 	_ = e.CmpI(m68k.SizeB, 4, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondEQ, lblStatSeek)
+	_ = e.CmpI(m68k.SizeB, 6, m68k.Dn(m68k.D0))
 	_ = e.BccS(m68k.CondEQ, lblStatSeek)
 	_ = e.CmpI(m68k.SizeB, 5, m68k.Dn(m68k.D0))
 	_ = e.BccS(m68k.CondEQ, lblStatPaused)
@@ -427,25 +438,47 @@ func (b *subBIOSBuilder) emitCDBIOS() {
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubPauseDelay))
 	_ = e.BraW(lblCBOK)
 
-	// FDRSET ($0085): D1.W = volume ($0000..$0400) -> drive Sega CD Fader ($FF8034).
+	// FDRSET ($0085): D1.W = volume ($0000..$0400) -> immediate snap (stepRate = 0).
+	// FDRCHG ($0086): D1.L = (targetVol<<16)|stepRate -> snap if rate==0||>=$0400, else ramp at 75 Hz.
+	lblFDRCommon := e.NewLabel()
+	lblFDRClamped := e.NewLabel()
+	lblFDRSnap := e.NewLabel()
+	lblFDRDone := e.NewLabel()
 	_ = e.Bind(lblCBFDRSet)
-	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.PreDec(m68k.SP))
-	_ = e.AndI(m68k.SizeW, 0x07FF, m68k.Dn(m68k.D1))
-	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubFaderVol))
-	_ = e.LslImm(m68k.SizeW, 4, m68k.D1)
-	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubFader))
-	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D1))
-	_ = e.BraW(lblCBOK)
+	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
+	_ = e.OrISR(0x0700)
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD0|m68k.MaskD1, m68k.PreDec(m68k.SP))
+	_ = e.MoveQ(0, m68k.D0)
+	_ = e.BraS(lblFDRCommon)
 
-	// FDRCHG ($0086): D1.L = (targetVol<<16)|stepRate -> drive Sega CD Fader ($FF8034).
 	_ = e.Bind(lblCBFDRChg)
-	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D1), m68k.PreDec(m68k.SP))
-	_ = e.Swap(m68k.D1)
+	_ = e.MoveFromSR(m68k.PreDec(m68k.SP))
+	_ = e.OrISR(0x0700)
+	_ = e.MoveMToMem(m68k.SizeL, m68k.MaskD0|m68k.MaskD1, m68k.PreDec(m68k.SP))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.Dn(m68k.D0)) // D0.W = stepRate
+	_ = e.Swap(m68k.D1)                                        // D1.W = targetVol
+
+	_ = e.Bind(lblFDRCommon)
 	_ = e.AndI(m68k.SizeW, 0x07FF, m68k.Dn(m68k.D1))
+	_ = e.CmpI(m68k.SizeW, 0x0400, m68k.Dn(m68k.D1))
+	_ = e.BccS(m68k.CondLS, lblFDRClamped)
+	_ = e.Move(m68k.SizeW, m68k.Imm(0x0400), m68k.Dn(m68k.D1))
+	_ = e.Bind(lblFDRClamped)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubFaderTarg))
+	_ = e.Tst(m68k.SizeW, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondEQ, lblFDRSnap)
+	_ = e.CmpI(m68k.SizeW, 0x0400, m68k.Dn(m68k.D0))
+	_ = e.BccS(m68k.CondHS, lblFDRSnap)
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D0), m68k.AbsL(scdBIOSSubFaderStep))
+	_ = e.BraS(lblFDRDone)
+	_ = e.Bind(lblFDRSnap)
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubFaderVol))
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(scdBIOSSubFaderStep))
 	_ = e.LslImm(m68k.SizeW, 4, m68k.D1)
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D1), m68k.AbsL(scdBIOSSubFader))
-	_ = e.Move(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.Dn(m68k.D1))
+	_ = e.Bind(lblFDRDone)
+	_ = e.MoveMFromMem(m68k.SizeL, m68k.PostInc(m68k.SP), m68k.MaskD0|m68k.MaskD1)
+	_ = e.MoveToSR(m68k.PostInc(m68k.SP))
 	_ = e.BraW(lblCBOK)
 
 	// CDCSTART ($0087) / CDCSTARTP ($0088): enable LC89510 decoder and mark reading.

@@ -33,9 +33,7 @@ const subCSBPendingCap = 32 * 1024
 // persistent ROM/PRG-RAM storage (such as disc.Cache).
 var subCSBPendingBuf [subCSBPendingCap]byte
 
-type subContextHost struct {
-	csbPendingInBuf bool
-}
+type subContextHost struct{}
 
 func subWriteBytesToAddr(dstAddr uint32, data []byte) {
 	n := uint32(len(data))
@@ -113,7 +111,6 @@ func (c *SubContext) writeMirroredCSBFromAddr(srcAddr, length uint32) error {
 	}
 	c.csbPendingSrcAddr = srcAddr
 	c.csbPendingLen = length
-	c.host.csbPendingInBuf = false
 	if c.mode == Mode1M && c.inInit {
 		// During Init (Main waiting for DualFlagReady), immediately mirror the second 1M bank too.
 		_ = mcd.SubReturnWordRAM()
@@ -134,7 +131,6 @@ func (c *SubContext) platformWriteMirroredCSB(data []byte) error {
 	if n == 0 {
 		c.csbPendingSrcAddr = 0
 		c.csbPendingLen = 0
-		c.host.csbPendingInBuf = false
 		c.csbDirty = c.mode == Mode1M && !c.inInit
 		return nil
 	}
@@ -144,28 +140,13 @@ func (c *SubContext) platformWriteMirroredCSB(data []byte) error {
 	for i := uint32(0); i < n; i++ {
 		subCSBPendingBuf[i] = data[i]
 	}
-	off := c.mirroredCSBActiveOffset()
-	subWriteBytesToAddr(c.wordRAMBase+off, subCSBPendingBuf[:n])
-	c.csbPendingSrcAddr = 0
-	c.csbPendingLen = n
-	c.host.csbPendingInBuf = true
-	if c.mode == Mode1M && c.inInit {
-		// During Init (Main waiting for DualFlagReady), immediately mirror the second 1M bank too.
-		_ = mcd.SubReturnWordRAM()
-		subWriteBytesToAddr(mcd.SubWordRAM1MBase+off, subCSBPendingBuf[:n])
-		_ = mcd.SubReturnWordRAM()
-		c.csbDirty = false
-		return nil
-	}
-	c.csbDirty = c.mode == Mode1M
-	return nil
+	return c.writeMirroredCSBFromAddr(reg.BytesDataAddr(subCSBPendingBuf[:n]), n)
 }
 
 func (c *SubContext) platformWriteMirroredCSBString(data string) error {
 	if len(data) == 0 {
 		c.csbPendingSrcAddr = 0
 		c.csbPendingLen = 0
-		c.host.csbPendingInBuf = false
 		c.csbDirty = c.mode == Mode1M && !c.inInit
 		return nil
 	}
@@ -182,41 +163,29 @@ func (c *SubContext) platformWriteASICImageString(data string) {
 }
 
 func (c *SubContext) mirrorPendingCSBToActive1MBank() error {
-	if c.plan.MirroredCSBSize == 0 || c.csbPendingLen == 0 {
+	if c.plan.MirroredCSBSize == 0 || c.csbPendingLen == 0 || c.csbPendingSrcAddr == 0 {
 		return nil
 	}
 	dst := mcd.SubWordRAM1MBase + c.plan.MirroredCSBOffset
-	if c.csbPendingSrcAddr != 0 {
-		if err := mcd.SubCopyToWordRAM(c.csbPendingSrcAddr, dst, c.csbPendingLen); err != nil {
-			return ErrCSBOverflow
-		}
-		return nil
-	}
-	if c.host.csbPendingInBuf {
-		subWriteBytesToAddr(dst, subCSBPendingBuf[:c.csbPendingLen])
+	if err := mcd.SubCopyToWordRAM(c.csbPendingSrcAddr, dst, c.csbPendingLen); err != nil {
+		return ErrCSBOverflow
 	}
 	return nil
 }
 
 func (c *SubContext) mirrorPendingCSBTo2M() error {
-	if c.plan.MirroredCSBSize == 0 || c.csbPendingLen == 0 {
+	if c.plan.MirroredCSBSize == 0 || c.csbPendingLen == 0 || c.csbPendingSrcAddr == 0 {
 		return nil
 	}
 	dst := mcd.SubWordRAM2MBase + c.plan.MirroredCSB2MOffset
-	if c.csbPendingSrcAddr != 0 {
-		if err := mcd.SubCopyToWordRAM(c.csbPendingSrcAddr, dst, c.csbPendingLen); err != nil {
-			return ErrCSBOverflow
-		}
-		return nil
-	}
-	if c.host.csbPendingInBuf {
-		subWriteBytesToAddr(dst, subCSBPendingBuf[:c.csbPendingLen])
+	if err := mcd.SubCopyToWordRAM(c.csbPendingSrcAddr, dst, c.csbPendingLen); err != nil {
+		return ErrCSBOverflow
 	}
 	return nil
 }
 
 func (c *SubContext) reMirrorBoth1MBanks() error {
-	if c.plan.MirroredCSBSize == 0 || c.csbPendingLen == 0 {
+	if c.plan.MirroredCSBSize == 0 || c.csbPendingLen == 0 || c.csbPendingSrcAddr == 0 {
 		return nil
 	}
 	err1 := c.mirrorPendingCSBToActive1MBank()

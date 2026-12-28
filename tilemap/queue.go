@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build !chibiten_scd_sub
+
 package tilemap
 
 import "github.com/danicat/chibiten"
@@ -28,22 +30,6 @@ const (
 	// MapQueueCap is the maximum deferred single-tile or FillRect operations in MapQueue.
 	MapQueueCap = 144
 )
-
-// PackCell packs a Mega Drive VDP nametable word from tile index, palette line (0..3),
-// flip flags, and high-priority bit.
-func PackCell(tileIdx uint16, pal uint8, hFlip, vFlip, prio bool) uint16 {
-	w := (tileIdx & 0x07FF) | (uint16(pal&0x03) << 13)
-	if hFlip {
-		w |= 1 << 11
-	}
-	if vFlip {
-		w |= 1 << 12
-	}
-	if prio {
-		w |= 1 << 15
-	}
-	return w
-}
 
 // StreamQueue buffers 8-way offscreen VDP nametable column and row writes built during Update
 // and flushes them to VRAM during Draw with zero heap allocations.

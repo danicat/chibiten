@@ -932,6 +932,182 @@ type FrameState struct {
 	}
 }
 
+func TestSegaCDDualSubCSBPendingBufDCE(t *testing.T) {
+	root := repoRoot(t)
+
+	// 1. Project with MirroredCSBBytes: 0 and no WriteMirroredCSB calls must DCE the 32 KB subCSBPendingBuf.
+	noCSBDir := writeDualCPUTestProject(t, root, "", "")
+	if err := os.WriteFile(filepath.Join(noCSBDir, "view", "main.go"), []byte(`//go:build chibiten_md && chibiten_scd && chibiten_scd_dual_main
+
+package main
+
+import (
+	"compilertest/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type viewApp struct{ lastTick uint16 }
+
+func (v *viewApp) Init(ctx *segacd.MainContext) error {
+	ctx.Screen.SetBackdrop(0, 0)
+	return nil
+}
+
+func (v *viewApp) Draw(ctx *segacd.MainContext, state *shared.FrameState) {
+	_ = ctx
+	v.lastTick = state.Tick
+}
+
+var app viewApp
+
+func main() {
+	_ = segacd.RunMain(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 4096},
+	})
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noCSBDir, "sim", "main.go"), []byte(`//go:build chibiten_scd_sub && chibiten_scd_dual_sub
+
+package main
+
+import (
+	"compilertest/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type simApp struct{ tick uint16 }
+
+func (s *simApp) Init(ctx *segacd.SubContext) error {
+	_, _ = ctx.PRGCacheRange()
+	return nil
+}
+
+func (s *simApp) Update(ctx *segacd.SubContext, in segacd.InputSnapshot, out *shared.FrameState) error {
+	_, _ = ctx, in
+	s.tick++
+	out.Tick = s.tick
+	return nil
+}
+
+var app simApp
+
+func main() {
+	_ = segacd.RunSub(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 4096},
+	})
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	chkNoCSB, err := CheckSegaCDDual(SegaCDDualCheckConfig{
+		Dir:         noCSBDir,
+		WordRAM:     SegaCDWordRAM1M,
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+		Profile:     true,
+	})
+	if err != nil {
+		t.Fatalf("CheckSegaCDDual(MirroredCSBBytes=0) failed: %v", err)
+	}
+	if chkNoCSB.SubPRGRAMProfile == nil {
+		t.Fatal("missing SubPRGRAMProfile")
+	}
+	if chkNoCSB.SubPRGRAMProfile.BSSBytes >= 4096 {
+		t.Fatalf("unused 32 KB subCSBPendingBuf was not stripped by DCE: Sub BSSBytes=%d, want < 4096", chkNoCSB.SubPRGRAMProfile.BSSBytes)
+	}
+	for _, sym := range chkNoCSB.SubCheck.WRAMProfile.Symbols {
+		if sym.Name == "subCSBPendingBuf" {
+			t.Fatalf("subCSBPendingBuf (%d B) should be DCE-eliminated when WriteMirroredCSB is unused", sym.Bytes)
+		}
+	}
+
+	// 1b. Project using WriteMirroredCSBString (MirroredCSBBytes > 0) must ALSO DCE-eliminate subCSBPendingBuf.
+	strCSBDir := writeDualCPUTestProject(t, root, "", "")
+	chkStrCSB, err := CheckSegaCDDual(SegaCDDualCheckConfig{
+		Dir:         strCSBDir,
+		WordRAM:     SegaCDWordRAM1M,
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+		Profile:     true,
+	})
+	if err != nil {
+		t.Fatalf("CheckSegaCDDual(WriteMirroredCSBString) failed: %v", err)
+	}
+	if chkStrCSB.SubPRGRAMProfile == nil || chkStrCSB.SubPRGRAMProfile.BSSBytes >= 4096 {
+		t.Fatalf("WriteMirroredCSBString should DCE subCSBPendingBuf: Sub BSSBytes=%d, want < 4096", chkStrCSB.SubPRGRAMProfile.BSSBytes)
+	}
+	for _, sym := range chkStrCSB.SubCheck.WRAMProfile.Symbols {
+		if sym.Name == "subCSBPendingBuf" {
+			t.Fatalf("subCSBPendingBuf (%d B) should be DCE-eliminated when only WriteMirroredCSBString is used", sym.Bytes)
+		}
+	}
+
+	// 2. Project that calls WriteMirroredCSB([]byte) must still compile cleanly and allocate subCSBPendingBuf.
+	sliceCSBDir := writeDualCPUTestProject(t, root, "", "")
+	if err := os.WriteFile(filepath.Join(sliceCSBDir, "sim", "main.go"), []byte(`//go:build chibiten_scd_sub && chibiten_scd_dual_sub
+
+package main
+
+import (
+	"compilertest/shared"
+	"github.com/danicat/chibiten/segacd"
+)
+
+type simApp struct {
+	tick uint16
+	buf  [16]byte
+}
+
+func (s *simApp) Init(ctx *segacd.SubContext) error {
+	s.buf[0] = 'C'
+	s.buf[1] = 'S'
+	s.buf[2] = 'B'
+	return ctx.WriteMirroredCSB(s.buf[:])
+}
+
+func (s *simApp) Update(ctx *segacd.SubContext, in segacd.InputSnapshot, out *shared.FrameState) error {
+	_, _ = ctx, in
+	s.tick++
+	out.Tick = s.tick
+	return nil
+}
+
+var app simApp
+
+func main() {
+	_ = segacd.RunSub(&app, segacd.Config{
+		Mode: segacd.Mode1M,
+		Plan: segacd.MemoryPlan{TileStageBytes: 4096, MirroredCSBBytes: 8192},
+	})
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	chkSliceCSB, err := CheckSegaCDDual(SegaCDDualCheckConfig{
+		Dir:         sliceCSBDir,
+		WordRAM:     SegaCDWordRAM1M,
+		MainPackage: "./view",
+		SubPackage:  "./sim",
+		Profile:     true,
+	})
+	if err != nil {
+		t.Fatalf("CheckSegaCDDual(WriteMirroredCSB slice) failed: %v", err)
+	}
+	if chkSliceCSB.SubPRGRAMProfile.BSSBytes < 32768 {
+		t.Fatalf("expected subCSBPendingBuf (32768 B) when WriteMirroredCSB is called, got BSSBytes=%d", chkSliceCSB.SubPRGRAMProfile.BSSBytes)
+	}
+	saved := int(chkSliceCSB.SubPRGRAMProfile.BSSBytes) - int(chkNoCSB.SubPRGRAMProfile.BSSBytes)
+	if saved < 32768 {
+		t.Fatalf("expected >= 32768 B reclaimed when WriteMirroredCSB is unused, got %d B", saved)
+	}
+}
+
 func makeTestPCM16StereoWAV(frames int) []byte {
 	dataSize := uint32(frames * 4)
 	buf := make([]byte, 44+dataSize)

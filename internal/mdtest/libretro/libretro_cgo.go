@@ -763,6 +763,7 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 	audioActiveStreak := 0
 	audioActiveFrames := 0
 	audioDropoutFrames := 0
+	frameAudioPeaks := make([]int, 0, cfg.Frames)
 
 	for frame := 1; frame <= cfg.Frames; frame++ {
 		mask := buttonToRetroMask(buttonsAtFrame(cfg.Inputs, frame))
@@ -774,6 +775,7 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 			uniqueHashes[h] = struct{}{}
 		}
 
+		frameAudioPeaks = append(frameAudioPeaks, int(st.frame_audio_peak))
 		if st.frame_audio_samples > 0 && int(st.frame_audio_peak) >= AudioActivePeakThreshold {
 			audioActiveFrames++
 			audioActiveStreak++
@@ -834,6 +836,7 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 		AudioPeak:          audioPeak,
 		AudioActiveFrames:  audioActiveFrames,
 		AudioDropoutFrames: audioDropoutFrames,
+		FrameAudioPeaks:    frameAudioPeaks,
 		Elapsed:            elapsed,
 		ElapsedMS:          elapsed.Milliseconds(),
 		Screenshots:        screenshots,

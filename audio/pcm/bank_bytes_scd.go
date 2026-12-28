@@ -34,6 +34,10 @@ func (b *Bank) platformLoadFromBytes(data string) error {
 		b.loaded = false
 		return ErrLoadFailed
 	}
+	if err := halmcd.StopPCM(0xFF); err != nil {
+		b.loaded = false
+		return ErrLoadFailed
+	}
 	const chunkSize = 256
 	var buf [chunkSize]byte
 	for off := 0; off < n; off += chunkSize {

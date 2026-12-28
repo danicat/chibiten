@@ -373,6 +373,93 @@ func TestBankLoadFromBytesAndBounds(t *testing.T) {
 	}
 }
 
+func TestBankReloadSilencesActiveVoices(t *testing.T) {
+	psg := ebitenhost.NewPSGSynth(44100)
+	ym := ebitenhost.NewYM2612Synth(44100)
+	mixer := ebitenhost.NewAudioMixer(psg, ym)
+	ebitenhost.SetActiveAudioMixer(mixer)
+	t.Cleanup(func() {
+		ebitenhost.SetActiveAudioMixer(nil)
+		disc.SetFS(nil)
+	})
+
+	makeToneBank := func(t *testing.T, amp int16) []byte {
+		t.Helper()
+		samples := make([]int16, 4096)
+		for i := range samples {
+			if (i & 8) == 0 {
+				samples[i] = amp
+			} else {
+				samples[i] = -amp
+			}
+		}
+		raw, err := BuildBank(16000, []SlotInput{{Samples: samples}})
+		if err != nil {
+			t.Fatalf("BuildBank: %v", err)
+		}
+		return raw
+	}
+
+	peakAbs := func(pcm []int16) int32 {
+		var peak int32
+		for _, s := range pcm {
+			v := int32(s)
+			if v < 0 {
+				v = -v
+			}
+			if v > peak {
+				peak = v
+			}
+		}
+		return peak
+	}
+
+	rawA := makeToneBank(t, 28000)
+	rawB := makeToneBank(t, 22000)
+	disc.SetFS(fstest.MapFS{
+		"BANK_A.BIN": &fstest.MapFile{Data: rawA},
+		"BANK_B.BIN": &fstest.MapFile{Data: rawB},
+	})
+
+	var bank Bank
+	buf := make([]int16, 1470) // ~1 NTSC frame of interleaved stereo 44.1 kHz
+
+	// 1. Disc reload (Load): active voices from Bank A must silence cleanly when Bank B loads.
+	if err := bank.Load("BANK_A.BIN"); err != nil {
+		t.Fatalf("bank.Load(BANK_A.BIN): %v", err)
+	}
+	bank.Play(0, 0, 0xFF, PanCenter)
+	bank.Play(3, 0, 0xFF, PanCenter)
+	mixer.RenderPCM16(buf)
+	if peak := peakAbs(buf); peak < 500 {
+		t.Fatalf("expected active Bank A audio before reload, got peak=%d", peak)
+	}
+
+	if err := bank.Load("BANK_B.BIN"); err != nil {
+		t.Fatalf("bank.Load(BANK_B.BIN): %v", err)
+	}
+	mixer.RenderPCM16(buf)
+	if peak := peakAbs(buf); peak != 0 {
+		t.Fatalf("stale PCM leaked after Load(BANK_B.BIN): peak=%d, want 0", peak)
+	}
+
+	// Playing from Bank B after reload must produce fresh audio immediately.
+	bank.Play(1, 0, 0xFF, PanCenter)
+	mixer.RenderPCM16(buf)
+	if peak := peakAbs(buf); peak < 500 {
+		t.Fatalf("expected active Bank B audio after reload, got peak=%d", peak)
+	}
+
+	// 2. Memory reload (LoadFromBytes): active voice from Bank B must silence cleanly when Bank A reloads.
+	if err := bank.LoadFromBytes(string(rawA)); err != nil {
+		t.Fatalf("bank.LoadFromBytes(rawA): %v", err)
+	}
+	mixer.RenderPCM16(buf)
+	if peak := peakAbs(buf); peak != 0 {
+		t.Fatalf("stale PCM leaked after LoadFromBytes(rawA): peak=%d, want 0", peak)
+	}
+}
+
 func TestSub68KCompilePCMDriver(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {

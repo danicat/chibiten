@@ -254,6 +254,10 @@ func StopPCM(channelMask uint8) error {
 	if rf == nil {
 		return ErrHardwareRequired
 	}
+	if channelMask == 0xFF {
+		rf.Silence()
+		return nil
+	}
 	for i := uint8(0); i < PCMChannelCount; i++ {
 		if (channelMask & (1 << i)) != 0 {
 			rf.KeyOff(i)

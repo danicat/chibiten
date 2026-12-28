@@ -292,3 +292,19 @@ func (m *Map) ProbeCeiling(leftX, rightX, wy int16) bool {
 	}
 	return false
 }
+
+// PackCell packs a Mega Drive VDP nametable word from tile index, palette line (0..3),
+// flip flags, and high-priority bit.
+func PackCell(tileIdx uint16, pal uint8, hFlip, vFlip, prio bool) uint16 {
+	w := (tileIdx & 0x07FF) | (uint16(pal&0x03) << 13)
+	if hFlip {
+		w |= 1 << 11
+	}
+	if vFlip {
+		w |= 1 << 12
+	}
+	if prio {
+		w |= 1 << 15
+	}
+	return w
+}
