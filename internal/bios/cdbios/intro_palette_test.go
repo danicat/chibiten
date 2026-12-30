@@ -240,3 +240,62 @@ func TestCDBIOSIntroBeat2NoHaloWrapAndCleanSkip(t *testing.T) {
 			biosIntroFrames, g2.seamlessHome, g2.intro.rainbowCols, g2.intro.homeWinPopulated)
 	}
 }
+
+func TestCDBIOSIgnoreHomeInputDuringSettleAndClearOnSwitch(t *testing.T) {
+	cleanupDesktopVDP(t)
+	audio.ResetTracks()
+	audio.RegisterTrackWAV(2, track02WAV)
+
+	var g cdBIOSGame
+	host := chibiten.NewHeadlessHost(&g)
+	for i := 0; i < 40; i++ {
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("Step setup %d: %v", i, err)
+		}
+	}
+	if err := host.Step(input.BtnStart, 0); err != nil {
+		t.Fatalf("Step Start skip: %v", err)
+	}
+	if g.activeScreen != screenHome || !g.seamlessHome {
+		t.Fatalf("after mid-intro skip: activeScreen=%d seamlessHome=%v, want screenHome/true",
+			g.activeScreen, g.seamlessHome)
+	}
+
+	// Home input while seamlessHome is settling must be ignored (no ghost cursor, no premature boot/switch).
+	for _, btn := range []input.Button{0, input.BtnDown, 0, input.BtnA, 0, input.BtnStart, 0} {
+		if err := host.Step(btn, 0); err != nil {
+			t.Fatalf("Step during settle btn=%d: %v", btn, err)
+		}
+		if g.homeCursor != homeOptBoot {
+			t.Fatalf("homeCursor changed to %d while seamlessHome settling", g.homeCursor)
+		}
+		if g.activeScreen != screenHome || g.bootPending {
+			t.Fatalf("unexpected screen switch/boot while settling: activeScreen=%d bootPending=%v",
+				g.activeScreen, g.bootPending)
+		}
+	}
+
+	// Finish settling, then verify Home input works cleanly with matching cursor state.
+	for i := 0; i < biosIntroFrames; i++ {
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("Step settle %d: %v", i, err)
+		}
+	}
+	if g.seamlessHome || !g.homeDrawn || g.homeCursor != homeOptBoot || g.prevHomeCursor != homeOptBoot {
+		t.Fatalf("post-settle state mismatch: seamless=%v drawn=%v cur=%d prev=%d",
+			g.seamlessHome, g.homeDrawn, g.homeCursor, g.prevHomeCursor)
+	}
+	if err := host.Step(input.BtnDown, 0); err != nil {
+		t.Fatalf("Step Down after settle: %v", err)
+	}
+	if g.homeCursor != homeOptPlayer || g.prevHomeCursor != homeOptPlayer {
+		t.Fatalf("after settle Down: cur=%d prev=%d, want %d", g.homeCursor, g.prevHomeCursor, homeOptPlayer)
+	}
+
+	// Verify switchScreen defensively clears seamlessHome.
+	g.seamlessHome = true
+	g.switchScreen(screenCDPlayer)
+	if g.seamlessHome {
+		t.Fatal("expected switchScreen to clear seamlessHome")
+	}
+}

@@ -48,32 +48,26 @@ type introState struct {
 	rainbowCols      uint8
 	skipStep         uint8
 	homeWinPopulated bool
-	rasterReady      bool
-	raster           palette.RasterTable
 }
 
 func (g *cdBIOSGame) introInit() {
 	g.intro.rainbowCols = 0
 	g.intro.skipStep = 0
 	g.intro.homeWinPopulated = false
-	g.intro.rasterReady = false
 }
 
 func (g *cdBIOSGame) introEnter(screen *chibiten.Screen) {
-	g.menuEffectsOn = false
 	g.intro.homeWinPopulated = false
-	g.buildIntroRaster()
-	_ = palette.ApplyRasterTable(screen, &g.intro.raster)
+	_ = palette.ApplyRasterTable(screen, &g.menuRaster)
 	palette.SetShadowHighlight(screen, true)
-	g.intro.rasterReady = true
+	g.menuEffectsOn = true
 }
 
 func (g *cdBIOSGame) introLeave() {
-	g.intro.rasterReady = false
 	// Plane A already holds the Chibiten logo and the identical menuAuroraStops HBlank
-	// raster is already armed, so both natural end and button skip hand off seamlessly
-	// with zero BeginBulkLoad() blanking and zero HBlank aurora dropout.
-	g.seamlessHome = true
+	// raster is already armed once VDP is initialized, so both natural end and button
+	// skip hand off seamlessly with zero BeginBulkLoad() blanking and zero HBlank aurora dropout.
+	g.seamlessHome = g.vdpInit
 }
 
 // introFinishHome completes any remaining rainbow columns and Home Window tiles
@@ -147,14 +141,6 @@ func (g *cdBIOSGame) drawIntroStatic(screen *chibiten.Screen) {
 		screen.SetVScrollColumn(chibiten.PlaneA, c, 0)
 	}
 	screen.SetWindow(false, 0, false, 28)
-}
-
-// buildIntroRaster builds the steady 11-band CRAM[0] HBlank RasterTable once at
-// intro start (10 HBlank ISRs/frame, step=20, 24 scanlines of VBlank margin).
-// Keeping the raster table steady eliminates mid-intro 68k CPU spikes and guarantees
-// locked 60 FPS with zero missed VBlanks and zero sky flicker.
-func (g *cdBIOSGame) buildIntroRaster() {
-	fillAuroraRaster11(&g.intro.raster, &menuAuroraStops)
 }
 
 // populateHomeWindowStep writes the Home menu onto PlaneWindow incrementally
@@ -278,13 +264,6 @@ func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 		g.intro.rainbowCols++
 	}
 	applyRainbowWave(screen, g.frame)
-
-	// Apply the steady 11-band HBlank twilight aurora table once (zero mid-intro CPU spikes).
-	if !g.intro.rasterReady {
-		g.buildIntroRaster()
-		_ = palette.ApplyRasterTable(screen, &g.intro.raster)
-		g.intro.rasterReady = true
-	}
 
 	mascotBob := sinLookup(g.frame>>1) >> 4
 	mascotVOff := mascotBob

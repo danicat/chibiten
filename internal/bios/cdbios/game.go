@@ -210,19 +210,15 @@ func setPlaneBRainbow(screen *chibiten.Screen, enabled bool) {
 
 //go:noinline
 func (g *cdBIOSGame) setMenuEffects(screen *chibiten.Screen, enabled bool) {
-	if enabled && g.seamlessHome {
-		// Intro already armed the identical menuAuroraStops raster and Shadow/Highlight;
-		// return directly for a 100% flicker-free handoff.
-		g.menuEffectsOn = true
-		return
-	}
 	g.introClearOverlay()
 	if enabled {
 		_ = palette.ApplyRasterTable(screen, &g.menuRaster)
 	} else {
 		palette.ClearRasterTable(screen)
 	}
-	setPlaneBRainbow(screen, enabled && g.activeScreen == screenHome)
+	if !enabled || !g.screenDirty {
+		setPlaneBRainbow(screen, enabled && g.activeScreen == screenHome)
+	}
 	palette.SetShadowHighlight(screen, enabled)
 	g.menuEffectsOn = enabled
 }
@@ -302,6 +298,7 @@ func (g *cdBIOSGame) updateIntro(pressed input.Button) {
 
 func (g *cdBIOSGame) switchScreen(next biosScreen) {
 	g.activeScreen = next
+	g.seamlessHome = false
 	g.screenDirty = true
 	g.uiDirty = true
 	g.memConfirm = memConfirmNone
@@ -347,6 +344,9 @@ func stepCursor(cur, count uint8, dec, inc bool) (uint8, bool) {
 }
 
 func (g *cdBIOSGame) updateHome(pressed input.Button) {
+	if g.seamlessHome {
+		return
+	}
 	if next, ok := stepCursor(g.homeCursor, homeOptCount, pressed&input.BtnUp != 0, pressed&input.BtnDown != 0); ok {
 		g.homeCursor = next
 		g.bootNotice = 0
@@ -640,8 +640,10 @@ func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
 			// Switch backdrop CRAM[0] to deep space navy {0,0,1} on the first active VBlank
 			// and launch the 132 BPM BIOS theme in exact sync with intro frame 0.
 			screen.SetPaletteColor(0, 0, 0, 0, 1)
-			csb.PlayBGM(bgmBiosTheme)
-			g.bgmPlaying = true
+			if !g.bgmPlaying {
+				csb.PlayBGM(bgmBiosTheme)
+				g.bgmPlaying = true
+			}
 		}
 	} else {
 		if g.uiDirty && !g.seamlessHome {

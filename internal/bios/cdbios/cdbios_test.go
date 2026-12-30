@@ -30,6 +30,8 @@ import (
 	"github.com/danicat/chibiten/x/palette"
 )
 
+const biosIntroFrames = 32
+
 type rgbKey struct{ r, g, b uint8 }
 
 func cleanupDesktopVDP(t *testing.T) {
@@ -348,6 +350,64 @@ func TestCDBIOSMenuXPaletteAndDiscBootReset(t *testing.T) {
 	if host.VDP.FrameRGBA[midOff] != topR || host.VDP.FrameRGBA[midOff+1] != topG || host.VDP.FrameRGBA[midOff+2] != topB {
 		t.Fatalf("expected flat CRAM[0] backdrop after ClearRasterTable, got top=(%d,%d,%d) vs y=112=(%d,%d,%d)",
 			topR, topG, topB, host.VDP.FrameRGBA[midOff], host.VDP.FrameRGBA[midOff+1], host.VDP.FrameRGBA[midOff+2])
+	}
+}
+
+func TestCDBIOSFrame0SkipAndFailedBootMenuEffects(t *testing.T) {
+	cleanupDesktopVDP(t)
+	audio.ResetTracks()
+	audio.RegisterTrackWAV(2, track02WAV)
+
+	// 1. Frame-0 skip (Start held on first Update before Draw/initVDP has run) must
+	// still initialize HBlank aurora + Shadow/Highlight and draw the Home menu cleanly.
+	var g cdBIOSGame
+	host := chibiten.NewHeadlessHost(&g)
+	if err := host.Step(input.BtnStart, 0); err != nil {
+		t.Fatalf("Step frame-0 Start: %v", err)
+	}
+	if g.activeScreen != screenHome {
+		t.Fatalf("frame-0 skip: activeScreen = %d, want screenHome", g.activeScreen)
+	}
+	if g.seamlessHome {
+		t.Fatal("frame-0 skip: expected seamlessHome == false when skipping before VDP init")
+	}
+	if !g.menuEffectsOn || !palette.IsShadowHighlightEnabled() {
+		t.Fatalf("frame-0 skip: expected menuEffectsOn=true and S/H enabled, got menuEffectsOn=%v sh=%v",
+			g.menuEffectsOn, palette.IsShadowHighlightEnabled())
+	}
+	if !g.homeDrawn || !g.bgmPlaying {
+		t.Fatalf("frame-0 skip: expected homeDrawn=true bgmPlaying=true, got %v/%v", g.homeDrawn, g.bgmPlaying)
+	}
+	gradColors := make(map[rgbKey]struct{})
+	for y := 0; y < chibiten.ScreenHeight; y += 8 {
+		off := (y * chibiten.ScreenWidth) * 4
+		gradColors[rgbKey{host.VDP.FrameRGBA[off], host.VDP.FrameRGBA[off+1], host.VDP.FrameRGBA[off+2]}] = struct{}{}
+	}
+	if len(gradColors) < 5 {
+		t.Fatalf("frame-0 skip: expected HBlank aurora gradient (>= 5 shades), got %d", len(gradColors))
+	}
+
+	// 2. Failed disc boot must re-arm HBlank aurora and Shadow/Highlight.
+	if err := host.Step(0, 0); err != nil {
+		t.Fatalf("Step release Start: %v", err)
+	}
+	if err := host.Step(input.BtnA, 0); err != nil {
+		t.Fatalf("Step failed BOOT DISC: %v", err)
+	}
+	if g.bootNotice == 0 {
+		t.Fatal("expected bootNotice set after failed disc boot")
+	}
+	if !g.menuEffectsOn || !palette.IsShadowHighlightEnabled() {
+		t.Fatalf("after failed boot: expected menuEffectsOn=true and S/H enabled, got menuEffectsOn=%v sh=%v",
+			g.menuEffectsOn, palette.IsShadowHighlightEnabled())
+	}
+	gradColors = make(map[rgbKey]struct{})
+	for y := 0; y < chibiten.ScreenHeight; y += 8 {
+		off := (y * chibiten.ScreenWidth) * 4
+		gradColors[rgbKey{host.VDP.FrameRGBA[off], host.VDP.FrameRGBA[off+1], host.VDP.FrameRGBA[off+2]}] = struct{}{}
+	}
+	if len(gradColors) < 5 {
+		t.Fatalf("after failed boot: expected HBlank aurora gradient (>= 5 shades), got %d", len(gradColors))
 	}
 }
 

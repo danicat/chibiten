@@ -31,8 +31,6 @@ var biosSin64 = [64]int8{
 	-45, -41, -36, -30, -24, -19, -12, -6,
 }
 
-const biosIntroFrames = 32
-
 func sinLookup(idx uint32) int16 {
 	return int16(biosSin64[idx&63])
 }
