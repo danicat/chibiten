@@ -4,9 +4,9 @@
 
 Modern Sega demoscene productions and homebrew engines (such as TiTAN's *Overdrive 2*, SGDK's *XGM2*, Victor Luchitz's *Doom 32X Resurrection*, and XProger's *OpenLara* for 32X) achieve major performance gains by exploiting underused documented hardware features rather than fragile silicon bugs.
 
-Chibiten already covers several high-payoff techniques: extended VBlank DMA budgeting (`DMAScheduler`), Shadow/Highlight and CRAM-dot-free HBlank palette splits (`x/palette`), 512-color Direct Color CRAM DMA (`x/directcolor`), Sega CD `1M/1M` and `2M` Word RAM pipelines (`segacd`), and Graphics ASIC stamp viewports (`asic`).
+Chibiten already covers many high-payoff techniques: extended VBlank DMA budgeting (`DMAScheduler`), Shadow/Highlight and CRAM-dot-free HBlank palette splits (`x/palette`), 512-color Direct Color CRAM DMA (`x/directcolor`), per-column VScroll and per-line HScroll (`Screen`), `X = 0` hardware sprite masking (`Screen`), dynamic VRAM sprite tile caching (`sprite.Renderer`), YM2612 Channel 3 Special Mode and SSG-EG (`audio/csb` and `.cmml`), Sega CD `1M/1M` and `2M` Word RAM pipelines (`segacd`), CDC hardware DMA to PRG-RAM (`disc`), and Graphics ASIC affine and perspective floor rendering (`asic`).
 
-**Recommendation:** Adopt **seven high-payoff, real-hardware-safe techniques** across Chibiten's Tier-1 APIs and Tier-2 `hw/*` packages, and explicitly **reject silicon-dependent quirks** (such as the VDP Debug Register bitwise-AND trick and mid-frame SAT base swaps). Prioritize Mega Drive dynamic sprite streaming, Z80 software PCM mixing, and Sega CD 1M chunky-to-planar rendering first; bake SH-2 scratchpad RAM, SuperVDP Overwrite Image, and Line Table scaling into Chibiten's upcoming Milestone 2 32X target (`ProfileM32X`) from day one.
+**Recommendation:** Execute **nine focused follow-up feature cards** covering high-payoff, real-hardware-safe techniques across Chibiten's Tier-1 APIs and Tier-2 `hw/*` packages, and explicitly **reject silicon-dependent quirks** (such as the VDP Debug Register bitwise-AND trick and mid-frame SAT base swaps). Prioritize Mega Drive delayed sprite tile updates, automatic sprite-mask anchor emission, Z80 software PCM mixing, and Sega CD 1M chunky-to-planar rendering first; bake SH-2 scratchpad RAM, SuperVDP Overwrite Image, and Line Table scaling into Chibiten's upcoming Milestone 2 32X target (`ProfileM32X`) from day one.
 
 ---
 
@@ -14,8 +14,9 @@ Chibiten already covers several high-payoff techniques: extended VBlank DMA budg
 
 Before proposing new work, here is what Chibiten already ships so follow-up cards build on it rather than duplicate it:
 
-- **Mega Drive DMA & Raster:** Priority-sorted VBlank DMA scheduling with extended VBlank scanline budgeting (`DMAScheduler`), Shadow/Highlight mode and double-buffered CRAM-dot-free HBlank splits (`x/palette`), and 512-color forced-blank CRAM DMA with DRAM refresh-slot compensation (`x/directcolor`).
-- **Mega CD:** Dual-CPU `1M/1M` and `2M` Word RAM orchestration (`segacd`), ISO-9660 streaming and `.PAK` readers (`disc`), affine stamp-map rotation/scaling (`asic`), 8-channel RF5C164 PCM (`audio/pcm`), and Z80 SRAM-resident FM/PSG banks (`audio/z80sram`).
+- **Mega Drive DMA, Raster & Sprites:** Priority-sorted VBlank DMA scheduling with extended VBlank scanline budgeting (`DMAScheduler`), Shadow/Highlight mode and double-buffered CRAM-dot-free HBlank splits (`x/palette`), 512-color forced-blank CRAM DMA with DRAM refresh-slot compensation (`x/directcolor`), 2-cell VScroll and per-line HScroll (`Screen.SetVScrollColumns`, `SetVScrollColumn`, `SetHScrollLines`, `SetHScrollLine`), `X = 0` hardware sprite mask emission (`Screen.SetSpriteMask`, `Screen.AddSpriteMask`), and a fixed-capacity VRAM sprite tile cache (`sprite.Renderer`).
+- **Mega Drive Audio:** Z80 `.csb` sound driver and `.cmml` compiler with YM2612 Channel 3 Special Mode (`doCh3Chord`) and SSG-EG looping envelopes (`FMOpParams.SSG` / `ssg` operator field), plus Z80 SRAM-resident FM/PSG banks (`audio/z80sram`).
+- **Mega CD:** Dual-CPU `1M/1M` and `2M` Word RAM orchestration (`segacd`), ISO-9660 streaming and `.PAK` readers with CDC hardware DMA (`DD=5`) to PRG-RAM (`disc`), Graphics ASIC affine and perspective floor rendering (`asic.Viewport.RenderAffineDirect`, `RenderPerspectiveDirect`, `hw/mcd.EncodeASICTracePerspective`), and 8-channel RF5C164 PCM (`audio/pcm`).
 - **Direct Hardware Escape Hatches:** `hw/md` (VDP registers, DMA copy/fill/VRAM-to-VRAM, HBlank ISRs, Interlace Mode 2 toggle), `hw/mcd` (Gate Array, Word RAM handoff, Cell Image address mapping, ASIC, PCM), and `hw/z80` (`z80.Launch`).
 - **32X Status:** Specified in `docs/spec/` as Milestone 2 (`ProfileM32X`, dual SH-2 `sh2_master`/`sh2_slave`, `OverlayFB`, `PWMAudio`), not yet implemented.
 
@@ -147,12 +148,12 @@ Each technique below explains how the hardware works, cites source demos or writ
 #### 17. Graphics ASIC Custom Per-Line Trace-Vector Warps
 - **Hardware mechanism:** The Sega CD Graphics ASIC reads a per-scanline **Trace Vector Table** in 2M Word RAM where each row specifies starting coordinates (`X, Y` in 13.3 fixed-point) and per-pixel step deltas (`ΔX, ΔY` in signed 5.11 fixed-point). Rather than limiting the ASIC to flat affine rotation/scaling, demos populate custom per-line trace tables to render perspective floors, curved racing roads, cylindrical tunnels, and heat-haze warps in hardware.
 - **Safety & status:** Documented; 100% real-hardware safe.
-- **Payoff:** Brings Mode-7-plus 3D floors, tunnels, and boss distortions to `chibiten/asic` at 60 FPS while freeing the Sub-68K for gameplay math.
+- **Payoff:** Extends `chibiten/asic` beyond its existing affine and perspective floor modes to curved roads, cylindrical tunnels, and boss distortions at 60 FPS while freeing the Sub-68K for gameplay math.
 - **Sources:** Sega CD Hardware Manual; jsgroth Sega CD ASIC breakdown; *SoulStar* / *Sonic CD* / Sega CD demoscene post-mortems.
 
 #### 18. CDC Hardware DMA Direct to Word RAM & RF5C164 PCM RAM
-- **Hardware mechanism:** The Ricoh CDC (RF5496 / LC89510) supports hardware DMA from its 2 KB sector buffer directly into Word RAM (2M or 1M) or RF5C164 PCM Wave RAM (setting CDC destination bits in Gate Array `$FF8004`) without the Sub-68K copying bytes in software.
-- **Safety & status:** Documented; 100% real-hardware safe when DMA completion (`EDT`) and word-alignment rules are observed.
+- **Hardware mechanism:** The **Sanyo LC89510** CD-ROM decoder (CDC) has **16 KB** of external buffer RAM and supports hardware DMA directly from that buffer into PRG-RAM (`DD=5`), Word RAM (`DD=7`, 2M or 1M), or RF5C164 PCM Wave RAM (`DD=4`) via Gate Array `$FF8004` without the Sub-68K copying bytes in software. Chibiten's `disc` package already uses `DD=5` for PRG-RAM caching; wiring up `DD=7` and `DD=4` removes the remaining Sub-68K copy loops for video and streamed audio.
+- **Safety & status:** Documented; 100% real-hardware safe when DMA completion (`EDT`) and destination alignment rules are observed.
 - **Payoff:** Cuts Sub-68K streaming overhead by >50% for FMV, *Bad Apple*-style full-screen animation, and continuous streamed PCM audio/voice acting.
 - **Sources:** Sega CD Hardware Manual; Sega CD FMV & CDC streaming homebrew notes.
 
@@ -208,24 +209,24 @@ Each technique below explains how the hardware works, cites source demos or writ
 
 | # | Technique | Target | Status | Real-HW Safe? | Payoff | Complexity | Chibiten Fit |
 | :- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | VDP Auto-Increment Stride Transfers | MD | Documented | Yes | Medium | Low | Tier-1 (`Screen` / `tilemap`) + Tier-2 (`hw/md`) |
+| 1 | VDP Auto-Increment Stride Transfers | MD | Documented | Yes | Medium | Low | Tier-1 (`DMAScheduler` / `tilemap`) + Tier-2 (`hw/md`) |
 | 2 | Active-Display VRAM Fill & Copy | MD | Documented | Yes (poll busy) | Medium | Low | Tier-1 (`DMAScheduler`) + Tier-2 (`hw/md`) |
 | 3 | FIFO-Paced HBlank Micro-DMA | MD | Documented | Yes (paced) | Medium | Medium | Tier-2 (`hw/md`) |
 | 4 | 128 KB VRAM Mode Byte Streaming | MD | Undocumented | **No (varies)** | Low | High | Reject |
-| 5 | 2-Cell VScroll + HScroll Rotation | MD | Documented* | Yes (mask left) | **High** | Low-Med | Tier-1 (`tilemap` / `x/raster`) |
+| 5 | 2-Cell VScroll + HScroll Rotation | MD | Documented* | Yes (mask left) | **High** | Low-Med | Tier-1 (`tilemap` helper + auto Reg 0 mask; base scroll shipped) |
 | 6 | Interlace Mode 2 (320×448 UI) | MD | Documented | Yes | Medium | Medium | Tier-1 (`ui` / `bake`) |
 | 7 | Debug Reg (`$C0001C`) Bitwise-AND | MD | Undocumented | **No (Hitachi bug)** | Medium | Very High | Reject (document hazard) |
 | 8 | Mid-Frame V28/V30 Border Opening | MD | Undocumented | **No (CRT roll)** | Low | High | Reject |
-| 9 | Hardware Sprite Masking (`X = 0`) | MD | Documented* | Yes (with anchor) | **High** | Low | Tier-1 (`Screen` / `sprite`) |
-| 10 | Dynamic Sprite Tile Streaming | MD | Documented | Yes | **Very High** | Medium | Tier-1 (`sprite` + `DMAScheduler`) |
+| 9 | Hardware Sprite Masking (`X = 0`) | MD | Documented* | Yes (with anchor) | **High** | Low | Tier-1 (`Screen` auto-anchor; `AddSpriteMask` shipped) |
+| 10 | Dynamic Sprite Tile Streaming | MD | Documented | Yes | **Very High** | Medium | Tier-1 (`sprite.Renderer` delayed updates via `DMAScheduler`) |
 | 11 | HBlank Sprite Multiplexing (>80) | MD | Documented* | Active writes only† | High | High | Tier-2 (`hw/md`) |
-| 12 | Z80 Multi-Channel PCM Mixing | MD | Documented | Yes (DMA-safe) | **Very High** | Medium-High | Tier-1 (`audio/csb` / Z80 driver) |
-| 13 | YM2612 Ch3 Special Mode (4-Freq) | MD | Documented | Yes | Medium-High | Low | Tier-1 (`audio/csb` / `.cmml`) + Tier-2 |
-| 14 | YM2612 SSG-EG Looping Envelopes | MD | Undocumented‡ | Yes (all dice) | Medium | Low | Tier-1 (`audio/csb` / `.cmml`) + Tier-2 |
+| 12 | Z80 Multi-Channel PCM Mixing | MD | Documented | Yes (DMA-safe) | **Very High** | Medium-High | Tier-1 (`audio/csb` Z80 driver) |
+| 13 | YM2612 Ch3 Special Mode (4-Freq) | MD | Documented | Yes | Medium-High | Low | Already shipped (`audio/csb`, `.cmml`) |
+| 14 | YM2612 SSG-EG Looping Envelopes | MD | Undocumented‡ | Yes (all dice) | Medium | Low | Already shipped (`audio/csb`, `.cmml`) |
 | 15 | YM2612 CSM / PSG Volume PCM | MD | Specialty/Abuse | Varies / Heavy | Low | Medium | Tier-2 (`hw/md`) only |
 | 16 | 1M/1M Cell-Image Chunky Canvas | MCD | Documented | Yes (+2B fix) | **Very High** | Low-Med | Tier-1 (`segacd` / `x/canvas`) |
-| 17 | ASIC Custom Per-Line Trace Tables | MCD | Documented | Yes | **High** | Low-Med | Tier-1 (`asic`) |
-| 18 | CDC Hardware DMA to Word/PCM RAM | MCD | Documented | Yes | **High** | Medium | Tier-1 (`disc` / `audio/pcm`) + Tier-2 (`hw/mcd`) |
+| 17 | ASIC Custom Per-Line Trace Tables | MCD | Documented | Yes | **High** | Low-Med | Tier-1 (`asic` custom callbacks; affine/perspective shipped) |
+| 18 | CDC Hardware DMA to Word/PCM RAM | MCD | Documented | Yes | **High** | Medium | Tier-1 (`disc` / `audio/pcm`) + Tier-2 (`hw/mcd`; `DD=5` shipped) |
 | 19 | RF5C164 Ring-Buffered Streaming | MCD | Documented | Yes | High | Medium | Tier-1 (`audio/pcm`) |
 | 20 | SH-2 2-Way Cache + 2 KB Scratchpad | 32X | Documented | Yes | **Very High** | Low-Med | Milestone 2 compiler + `hw/m32x` |
 | 21 | SuperVDP Overwrite Image (`0x24020000`) | 32X | Documented | Yes | **Very High** | Low | Milestone 2 Tier-1 (`OverlayFB`) + `hw/m32x` |
@@ -244,46 +245,51 @@ Ordered by **payoff vs. complexity** and alignment with Chibiten's current Mega 
 
 ### Wave 1 — Immediate Mega Drive & Sega CD Wins (High Payoff, Low-to-Medium Complexity)
 
-#### Card 1: Tier-1 Dynamic Sprite Tile Streaming (`sprite` + `DMAScheduler`)
+#### Card 1: Delayed Sprite Frame Updates via `DMAScheduler` (`sprite` + `DMAScheduler`)
 - **Tier:** Tier-1 (`chibiten/sprite`, `chibiten`)
-- **Goal:** Add a fixed-capacity VRAM sprite tile pool with delayed frame updates (SGDK `SPR_setDelayedFrameUpdate` pattern) backed by `DMAScheduler`. When a metasprite changes animation frame, queue its tiles for VBlank DMA and keep rendering the previous frame's tiles until the upload lands.
-- **Why now:** Removes the #1 VRAM bottleneck for Mega Drive action games with zero flicker and full Desktop/Headless parity.
+- **Goal:** Extend `sprite.Renderer` (which already provides a fixed-capacity VRAM tile cache) with delayed frame updates (SGDK `SPR_setDelayedFrameUpdate` pattern) wired to `DMAScheduler`. When a metasprite changes animation frame and the VBlank DMA budget is full, defer the tile upload and keep rendering the previous frame's cached VRAM tiles until the new tiles land.
+- **Why now:** Eliminates sprite flicker and torn tiles under heavy DMA load with full Desktop/Headless parity, building directly on the existing `sprite.Renderer` cache.
 
-#### Card 2: Tier-1 Hardware Sprite Masking (`Screen` + `sprite`)
-- **Tier:** Tier-1 (`chibiten`, `chibiten/sprite`)
-- **Goal:** Expose `Screen.AddSpriteMask(y, height, priority)` (or mask slots in `sprite`) that emits the required non-zero-X anchor sprite + `X = 0` hardware terminator sprite in SAT link order, mirrored accurately in the Desktop Ebitengine renderer.
-- **Why now:** Tiny implementation footprint, zero DMA/VRAM overhead, unlocks crisp foreground occlusion, portals, and UI cutouts.
+#### Card 2: Automatic Anchor Sprite for Hardware Sprite Masking (`Screen`)
+- **Tier:** Tier-1 (`chibiten`)
+- **Goal:** Harden the existing `Screen.SetSpriteMask` and `Screen.AddSpriteMask` APIs so they automatically emit the required preceding non-zero-X anchor sprite (e.g., an offscreen sprite at `X = 1`) whenever a mask scanline has no prior non-zero-X sprite in SAT link order, and mirror the exact rule in the Desktop Ebitengine renderer.
+- **Why now:** Prevents silent mask failures on real YM7101 silicon while keeping the call-site API effortless.
 
 #### Card 3: Tier-1 Sega CD 1M/1M Chunky-to-Planar Canvas (`segacd` / `x/canvas`)
 - **Tier:** Tier-1 or `chibiten/x` (`chibiten/segacd`, `chibiten/x/canvas`)
 - **Goal:** Build a portable 4bpp linear framebuffer API backed by `1M/1M` Word RAM on Sega CD: Sub-68K draws linear pixels (lines, spans, flat triangles, plasma) into `$0C0000`, swaps banks, and Main-68K DMAs directly from the Gate Array Cell Image mirror (`$220000` with +2 B latch compensation) to VRAM.
 - **Why now:** Chibiten already has `Mode1M` and `WordRAM1MCellImageAddr`; wrapping them in a clean canvas unlocks 60 FPS 3D/software-rendered Sega CD games with Desktop parity.
 
-#### Card 4: Tier-1 Sega CD ASIC Custom Trace-Vector Generators (`asic`)
+#### Card 4: Tier-1 Sega CD ASIC Custom Per-Line Trace Callbacks (`asic`)
 - **Tier:** Tier-1 (`chibiten/asic`)
-- **Goal:** Extend `asic.Viewport` with a per-scanline trace-vector callback/table API (supporting Mode-7 perspective floors, curved roads, cylindrical tunnels, and wave warps) with identical Desktop software rendering.
-- **Why now:** Multiplies the visual range of `chibiten/asic` for minimal code because the underlying 2M Word RAM ASIC pipeline already exists.
+- **Goal:** Extend `asic.Viewport` (which already ships `RenderAffineDirect` and `RenderPerspectiveDirect`) with an arbitrary per-scanline trace-vector callback/table API for curved racing roads, cylindrical tunnels, and wavy heat-haze warps, with identical Desktop software rendering.
+- **Why now:** Unlocks non-planar ASIC effects for minimal code because the 2M Word RAM ASIC pipeline and affine/perspective encoders already exist.
 
 ### Wave 2 — Audio & Throughput Upgrades (High Payoff, Medium Complexity)
 
-#### Card 5: Tier-1 Z80 Multi-Channel PCM Mixing + YM2612 Ch3 Special & SSG-EG (`audio/csb`, `.cmml`)
-- **Tier:** Tier-1 (`chibiten/audio/csb`, `cmd/chibiten audio`) + Tier-2 (`hw/md`)
-- **Goal:** Upgrade the Z80 `.csb` sound driver to support DMA-safe 2-channel software PCM mixing on YM2612 Channel 6 DAC (inspired by XGM2/MDSDRV), plus `.cmml` syntax for Channel 3 Special Mode (4 independent operator frequencies) and SSG-EG looping envelopes.
-- **Why now:** Dramatically elevates standalone Mega Drive audio quality without requiring Sega CD hardware.
+#### Card 5: Tier-1 Z80 Multi-Channel Software PCM Mixing (`audio/csb`)
+- **Tier:** Tier-1 (`chibiten/audio/csb`)
+- **Goal:** Upgrade the Z80 `.csb` sound driver (which already supports YM2612 Ch3 Special Mode and SSG-EG) to add DMA-safe 2-channel software PCM mixing on YM2612 Channel 6 DAC (inspired by XGM2/MDSDRV), pausing or buffering ROM fetches across 68000 VBlank DMA windows to avoid pitch jitter.
+- **Why now:** Lets standalone Mega Drive games play simultaneous drums, voice clips, and SFX without cutting off music channels or requiring Sega CD hardware.
 
-#### Card 6: Tier-1 Active-Display VRAM Fill/Copy & Stride DMA + Sega CD CDC Direct DMA (`DMAScheduler`, `disc`, `hw/mcd`)
-- **Tier:** Tier-1 (`chibiten`, `chibiten/disc`, `chibiten/audio/pcm`) + Tier-2 (`hw/md`, `hw/mcd`)
-- **Goal:** (a) Add stride-aware (`Reg 15`) column DMA and busy-polled active-display VRAM Fill/Copy jobs to `DMAScheduler`; (b) add CDC-to-Word-RAM and CDC-to-PCM-RAM hardware DMA paths to `disc` and `hw/mcd`, plus ring-buffered Wave RAM streaming in `audio/pcm`.
-- **Why now:** Frees VBlank DMA budget on Mega Drive and cuts Sub-68K streaming overhead by >50% on Sega CD.
+#### Card 6: Tier-1 Mega Drive Stride DMA & Active-Display VRAM Fill/Copy (`DMAScheduler`, `hw/md`)
+- **Tier:** Tier-1 (`chibiten`) + Tier-2 (`hw/md`)
+- **Goal:** Add VDP Register 15 stride-aware column DMA jobs and busy-polled active-display VRAM Fill/Copy jobs to `DMAScheduler`, letting games clear tilemaps and patch vertical nametable columns without spending VBlank DMA budget.
+- **Why now:** Frees scarce NTSC VBlank DMA bytes on Mega Drive with a small, self-contained scheduler extension.
 
-#### Card 7: Tier-1 2-Cell VScroll + HScroll Pseudo-Rotation Helper (`tilemap`)
-- **Tier:** Tier-1 (`chibiten/tilemap`)
-- **Goal:** Provide a portable `tilemap.SetColumnVScroll` / rotation-shear helper that automatically masks the leftmost 8-pixel column (`Reg 0` bit 5) when non-aligned HScroll is active, avoiding the real-hardware leftmost-column VSRAM bug while matching Desktop output.
-- **Why now:** Gives standalone Mega Drive games smooth plane rotation and wavy perspective effects with zero extra VRAM.
+#### Card 7: Tier-1 Sega CD CDC Direct DMA (`DD=7`/`DD=4`) & RF5C164 Ring Streaming (`disc`, `audio/pcm`, `hw/mcd`)
+- **Tier:** Tier-1 (`chibiten/disc`, `chibiten/audio/pcm`) + Tier-2 (`hw/mcd`)
+- **Goal:** Build on `disc`'s existing `DD=5` (PRG-RAM) CDC DMA path to add Sanyo LC89510 hardware DMA directly into Word RAM (`DD=7`) and PCM Wave RAM (`DD=4`), plus double-buffered Wave RAM ring streaming in `audio/pcm`.
+- **Why now:** Cuts Sub-68K streaming overhead by >50% for FMV and enables long streamed voice tracks and 8-channel tracker music without fitting all samples into 64 KB at once.
+
+#### Card 8: Tier-1 2-Cell VScroll Rotation-Shear Helper & Auto Left-Column Masking (`tilemap`, `Screen`)
+- **Tier:** Tier-1 (`chibiten/tilemap`, `chibiten`)
+- **Goal:** Build a portable rotation-shear math helper on top of the existing `Screen.SetVScrollColumns` and `Screen.SetHScrollLines` APIs, and automatically enable VDP Register 0 bit 5 left-column masking whenever non-aligned HScroll is combined with 2-cell VScroll (preventing the real-hardware leftmost-column VSRAM bug while matching Desktop output).
+- **Why now:** Turns existing per-column/per-line scroll primitives into hardware-safe plane rotation and wavy perspective effects with zero extra VRAM.
 
 ### Wave 3 — Milestone 2 Sega 32X Foundations (Bake In From Day One)
 
-#### Card 8: 32X Compiler & `hw/m32x` Performance Primitives (Scratchpad RAM, Overwrite Image, Line Tables, DMAC PWM)
+#### Card 9: 32X Compiler & `hw/m32x` Performance Primitives (Scratchpad RAM, Overwrite Image, Line Tables, DMAC PWM)
 - **Tier:** Tier-1 (`OverlayFB`, `PWMAudio` per `docs/spec/03-chibiten-engine.md`) + Tier-2 (`hw/m32x`) + SH-2 compiler backend
 - **Goal:** When implementing Milestone 2 (`ProfileM32X`), bake four proven 32X demoscene techniques into the foundation:
   1. Per-CPU **2 KB SH-2 scratchpad RAM** (`CCR` `TW = 1` at `0xC0000000`) for inner loops and stacks, plus compiler-enforced uncached (`0x26000000`) shared mailbox sync.
