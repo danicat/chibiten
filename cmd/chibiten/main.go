@@ -87,7 +87,7 @@ func printUsage(w io.Writer) {
 	writeln(w, "  chibiten bake discpack -o DIR [-vblank-budget BYTES] <authoring-dir-or-manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
 	writeln(w, "  chibiten bios [build] [-o FILE] [-minimal] [-directcolor]")
-	writeln(w, "  chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot FRAMES] [-out DIR] [-input SPEC] [-json] <rom-or-cue>")
+	writeln(w, "  chibiten verify [-core PATH] [-system-dir DIR] [-frames N] [-shot FRAMES] [-out DIR] [-input SPEC] [-video PATH] [-slowmo PATH] [-video-scale 1..4] [-video-range START-END] [-json] <rom-or-cue>")
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {

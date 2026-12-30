@@ -20,6 +20,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -45,6 +46,75 @@ const AudioActivePeakThreshold = 32
 // required before latching audio-started state for dropout detection, avoiding
 // false positives from 1-3 frame YM2612/BIOS power-on clicks during boot.
 const AudioStartConsecutiveFrames = 4
+
+// DefaultVideoScale is the default integer nearest-neighbor scale factor for
+// MP4 video recording.
+const DefaultVideoScale = 2
+
+// MinVideoScale and MaxVideoScale bound the supported integer nearest-neighbor
+// scale factors for MP4 video recording.
+const (
+	MinVideoScale = 1
+	MaxVideoScale = 4
+)
+
+// SlowmoFPS is the fixed playback framerate used for 2.5x slow-motion
+// inspection MP4 exports (60 Hz hardware frames at 24 FPS, zero dropped frames).
+const SlowmoFPS = 24
+
+// BriefBlackFlashMaxFrames is the maximum length (in 60 Hz frames) of a
+// post-boot black-screen span classified as a brief black flash (~50 ms).
+const BriefBlackFlashMaxFrames = 3
+
+// FrameRange represents an optional 1-based inclusive frame window [Start, End].
+// Both fields are zero when unset (meaning the full run 1..Frames).
+type FrameRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+// IsSet reports whether a frame range was explicitly configured.
+func (r FrameRange) IsSet() bool {
+	return r.Start > 0 || r.End > 0
+}
+
+// Contains reports whether 1-based frame falls within the range (or always true
+// when the range is unset).
+func (r FrameRange) Contains(frame int) bool {
+	if !r.IsSet() {
+		return true
+	}
+	return frame >= r.Start && frame <= r.End
+}
+
+// FrameSpan represents an inclusive 1-based frame range [StartFrame, EndFrame]
+// and its length in frames.
+type FrameSpan struct {
+	StartFrame int `json:"start_frame"`
+	EndFrame   int `json:"end_frame"`
+	Length     int `json:"length"`
+}
+
+// FrameTelemetry captures per-frame video and audio observations used to compute
+// deterministic 60 Hz continuity telemetry.
+type FrameTelemetry struct {
+	Frame       int
+	HasVideo    bool
+	NonBlack    bool
+	Hash        uint32
+	AudioActive bool
+}
+
+// ContinuityReport holds deterministic 60 Hz video and audio continuity
+// telemetry derived from every emulated frame in a verification run.
+type ContinuityReport struct {
+	FirstNonBlackFrame  int         `json:"first_non_black_frame,omitempty"`
+	PostBootBlackSpans  []FrameSpan `json:"post_boot_black_spans,omitempty"`
+	BriefBlackFlashes   int         `json:"brief_black_flashes"`
+	LongestFrozenStreak int         `json:"longest_frozen_streak"`
+	LongestFrozenSpan   *FrameSpan  `json:"longest_frozen_span,omitempty"`
+	AudioDropoutSpans   []FrameSpan `json:"audio_dropout_spans,omitempty"`
+}
 
 // Button represents a Mega Drive / Sega CD joypad button mapped to the
 // canonical libretro RetroPad button IDs used by Genesis Plus GX, BlastEm,
@@ -113,30 +183,53 @@ type Config struct {
 
 	// CoreOptions supplies optional libretro core variable overrides.
 	CoreOptions map[string]string
+
+	// VideoPath, when non-empty, records native 60 FPS video and synchronized
+	// stereo PCM audio into an H.264 (yuv420p) + AAC MP4 via ffmpeg.
+	VideoPath string
+
+	// SlowmoPath, when non-empty, exports a 24 FPS (2.5x slow-motion, zero
+	// dropped frames) H.264 (yuv420p) inspection MP4 via ffmpeg.
+	SlowmoPath string
+
+	// VideoScale is the integer nearest-neighbor scale factor (1..4) applied to
+	// VideoPath and SlowmoPath recordings. Defaults to DefaultVideoScale when 0.
+	VideoScale int
+
+	// VideoRange restricts VideoPath and SlowmoPath recording to an inclusive
+	// 1-based frame window [Start, End]. When unset, all frames 1..Frames are
+	// recorded.
+	VideoRange FrameRange
 }
 
 // Report summarizes a completed headless libretro verification run.
 type Report struct {
-	CorePath           string                 `json:"core_path"`
-	ContentPath        string                 `json:"content_path"`
-	FramesRun          int                    `json:"frames_run"`
-	Width              int                    `json:"width"`
-	Height             int                    `json:"height"`
-	FPS                float64                `json:"fps"`
-	SampleRate         float64                `json:"sample_rate"`
-	NonBlackFrames     int                    `json:"non_black_frames"`
-	UniqueColorsPeak   int                    `json:"unique_colors_peak"`
-	UniqueFrames       int                    `json:"unique_frames"`
-	FrameHashes        map[int]uint32         `json:"frame_hashes,omitempty"`
-	AudioRMS           float64                `json:"audio_rms"`
-	AudioPeak          float64                `json:"audio_peak"`
-	AudioActiveFrames  int                    `json:"audio_active_frames"`
-	AudioDropoutFrames int                    `json:"audio_dropout_frames"`
-	FrameAudioPeaks    []int                  `json:"-"`
-	Elapsed            time.Duration          `json:"-"`
-	ElapsedMS          int64                  `json:"elapsed_ms"`
-	Screenshots        []string               `json:"screenshots,omitempty"`
-	CapturedFrames     map[int]*image.RGBA    `json:"-"`
+	CorePath           string              `json:"core_path"`
+	ContentPath        string              `json:"content_path"`
+	FramesRun          int                 `json:"frames_run"`
+	Width              int                 `json:"width"`
+	Height             int                 `json:"height"`
+	FPS                float64             `json:"fps"`
+	SampleRate         float64             `json:"sample_rate"`
+	NonBlackFrames     int                 `json:"non_black_frames"`
+	UniqueColorsPeak   int                 `json:"unique_colors_peak"`
+	UniqueFrames       int                 `json:"unique_frames"`
+	FrameHashes        map[int]uint32      `json:"frame_hashes,omitempty"`
+	AudioRMS           float64             `json:"audio_rms"`
+	AudioPeak          float64             `json:"audio_peak"`
+	AudioActiveFrames  int                 `json:"audio_active_frames"`
+	AudioDropoutFrames int                 `json:"audio_dropout_frames"`
+	Continuity         ContinuityReport    `json:"continuity"`
+	FrameAudioPeaks    []int               `json:"-"`
+	Elapsed            time.Duration       `json:"-"`
+	ElapsedMS          int64               `json:"elapsed_ms"`
+	Screenshots        []string            `json:"screenshots,omitempty"`
+	VideoPath          string              `json:"video_path,omitempty"`
+	SlowmoPath         string              `json:"slowmo_path,omitempty"`
+	VideoFrames        int                 `json:"video_frames,omitempty"`
+	VideoWidth         int                 `json:"video_width,omitempty"`
+	VideoHeight        int                 `json:"video_height,omitempty"`
+	CapturedFrames     map[int]*image.RGBA `json:"-"`
 }
 
 // VerifyThresholds configures strict fail-fast assertions checked against a
@@ -237,6 +330,158 @@ func DefaultSystemDir() string {
 		}
 	}
 	return ""
+}
+
+// ParseFrameRange parses an optional 1-based inclusive frame range "START-END"
+// (for example "60-300" or "120-120"). Empty input returns a zero FrameRange.
+func ParseFrameRange(spec string) (FrameRange, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return FrameRange{}, nil
+	}
+	parts := strings.Split(spec, "-")
+	if len(parts) != 2 {
+		return FrameRange{}, fmt.Errorf("invalid video range %q: expected START-END (e.g. 60-300)", spec)
+	}
+	start, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	end, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || start < 1 || end < start {
+		return FrameRange{}, fmt.Errorf("invalid video range %q: expected START-END with 1 <= START <= END", spec)
+	}
+	return FrameRange{Start: start, End: end}, nil
+}
+
+// ComputeContinuity calculates deterministic 60 Hz continuity telemetry from
+// per-frame video and audio observations.
+func ComputeContinuity(frames []FrameTelemetry) ContinuityReport {
+	var rep ContinuityReport
+	if len(frames) == 0 {
+		return rep
+	}
+
+	// 1. Post-boot black-screen spans and brief black-flash count.
+	seenNonBlack := false
+	inBlackSpan := false
+	blackStart := 0
+	blackEnd := 0
+
+	// 2. Longest frozen/duplicate-frame streak.
+	havePrevHash := false
+	var prevHash uint32
+	streakStart := 0
+	streakEnd := 0
+	streakLen := 0
+
+	// 3. Audio dropout spans (using the same 4-frame audio-start latch as Run).
+	audioStarted := false
+	audioActiveStreak := 0
+	inDropout := false
+	dropoutStart := 0
+	dropoutEnd := 0
+
+	flushBlack := func() {
+		if !inBlackSpan {
+			return
+		}
+		length := blackEnd - blackStart + 1
+		rep.PostBootBlackSpans = append(rep.PostBootBlackSpans, FrameSpan{
+			StartFrame: blackStart,
+			EndFrame:   blackEnd,
+			Length:     length,
+		})
+		if length <= BriefBlackFlashMaxFrames {
+			rep.BriefBlackFlashes++
+		}
+		inBlackSpan = false
+	}
+
+	flushDropout := func() {
+		if !inDropout {
+			return
+		}
+		rep.AudioDropoutSpans = append(rep.AudioDropoutSpans, FrameSpan{
+			StartFrame: dropoutStart,
+			EndFrame:   dropoutEnd,
+			Length:     dropoutEnd - dropoutStart + 1,
+		})
+		inDropout = false
+	}
+
+	commitStreak := func() {
+		if streakLen > rep.LongestFrozenStreak {
+			rep.LongestFrozenStreak = streakLen
+			span := FrameSpan{
+				StartFrame: streakStart,
+				EndFrame:   streakEnd,
+				Length:     streakLen,
+			}
+			rep.LongestFrozenSpan = &span
+		}
+	}
+
+	for _, f := range frames {
+		if f.HasVideo {
+			if f.NonBlack {
+				if !seenNonBlack {
+					seenNonBlack = true
+					rep.FirstNonBlackFrame = f.Frame
+				}
+				flushBlack()
+			} else if seenNonBlack {
+				if inBlackSpan && f.Frame != blackEnd+1 {
+					flushBlack()
+				}
+				if !inBlackSpan {
+					inBlackSpan = true
+					blackStart = f.Frame
+				}
+				blackEnd = f.Frame
+			}
+
+			if havePrevHash && f.Hash == prevHash && f.Frame == streakEnd+1 {
+				streakEnd = f.Frame
+				streakLen++
+			} else {
+				commitStreak()
+				havePrevHash = true
+				prevHash = f.Hash
+				streakStart = f.Frame
+				streakEnd = f.Frame
+				streakLen = 1
+			}
+		} else {
+			flushBlack()
+			commitStreak()
+			havePrevHash = false
+			streakLen = 0
+		}
+
+		if f.AudioActive {
+			audioActiveStreak++
+			if audioActiveStreak >= AudioStartConsecutiveFrames {
+				audioStarted = true
+			}
+			flushDropout()
+		} else {
+			audioActiveStreak = 0
+			if audioStarted {
+				if inDropout && f.Frame != dropoutEnd+1 {
+					flushDropout()
+				}
+				if !inDropout {
+					inDropout = true
+					dropoutStart = f.Frame
+				}
+				dropoutEnd = f.Frame
+			}
+		}
+	}
+
+	flushBlack()
+	commitStreak()
+	flushDropout()
+
+	return rep
 }
 
 // ParseShotFrames parses a comma-separated list of 1-based frame indices
@@ -422,6 +667,26 @@ func Run(cfg Config) (*Report, error) {
 		cfg.Frames = DefaultFrames
 	}
 
+	if cfg.VideoScale == 0 {
+		cfg.VideoScale = DefaultVideoScale
+	}
+	if cfg.VideoScale < MinVideoScale || cfg.VideoScale > MaxVideoScale {
+		return nil, fmt.Errorf("libretro: video scale %d is out of range [%d, %d]", cfg.VideoScale, MinVideoScale, MaxVideoScale)
+	}
+
+	cfg.VideoPath = strings.TrimSpace(cfg.VideoPath)
+	cfg.SlowmoPath = strings.TrimSpace(cfg.SlowmoPath)
+	wantVideo := cfg.VideoPath != "" || cfg.SlowmoPath != ""
+
+	if cfg.VideoRange.IsSet() {
+		if cfg.VideoRange.Start < 1 || cfg.VideoRange.End < cfg.VideoRange.Start {
+			return nil, fmt.Errorf("libretro: invalid video range %d-%d: expected 1 <= start <= end", cfg.VideoRange.Start, cfg.VideoRange.End)
+		}
+		if cfg.VideoRange.End > cfg.Frames {
+			return nil, fmt.Errorf("libretro: video range %d-%d is out of range [1, %d]", cfg.VideoRange.Start, cfg.VideoRange.End, cfg.Frames)
+		}
+	}
+
 	shotSet := make(map[int]struct{}, len(cfg.ShotFrames))
 	for _, f := range cfg.ShotFrames {
 		if f < 1 || f > cfg.Frames {
@@ -436,6 +701,39 @@ func Run(cfg Config) (*Report, error) {
 			return nil, fmt.Errorf("libretro: capture frame %d is out of range [1, %d]", f, cfg.Frames)
 		}
 		captureSet[f] = struct{}{}
+	}
+
+	if wantVideo {
+		if cfg.VideoPath != "" {
+			absVideo, err := validateOutputFilePath("video", cfg.VideoPath)
+			if err != nil {
+				return nil, err
+			}
+			cfg.VideoPath = absVideo
+		}
+		if cfg.SlowmoPath != "" {
+			absSlowmo, err := validateOutputFilePath("slowmo", cfg.SlowmoPath)
+			if err != nil {
+				return nil, err
+			}
+			cfg.SlowmoPath = absSlowmo
+		}
+		if cfg.VideoPath != "" && cfg.SlowmoPath != "" && cfg.VideoPath == cfg.SlowmoPath {
+			return nil, fmt.Errorf("libretro: -video and -slowmo paths must be distinct (%q)", cfg.VideoPath)
+		}
+		if _, err := exec.LookPath("ffmpeg"); err != nil {
+			return nil, fmt.Errorf("libretro: ffmpeg is required for video recording but was not found in PATH: %w (install ffmpeg and ensure it is on PATH)", err)
+		}
+		if cfg.VideoPath != "" {
+			if err := os.MkdirAll(filepath.Dir(cfg.VideoPath), 0o755); err != nil {
+				return nil, fmt.Errorf("libretro: create video output dir %q: %w", filepath.Dir(cfg.VideoPath), err)
+			}
+		}
+		if cfg.SlowmoPath != "" {
+			if err := os.MkdirAll(filepath.Dir(cfg.SlowmoPath), 0o755); err != nil {
+				return nil, fmt.Errorf("libretro: create slowmo output dir %q: %w", filepath.Dir(cfg.SlowmoPath), err)
+			}
+		}
 	}
 
 	if len(shotSet) > 0 {
@@ -627,6 +925,17 @@ func absDiffU8(a, b uint8) int {
 		return int(a - b)
 	}
 	return int(b - a)
+}
+
+func validateOutputFilePath(label, path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("libretro: resolve %s path %q: %w", label, path, err)
+	}
+	if info, err := os.Stat(absPath); err == nil && info.IsDir() {
+		return "", fmt.Errorf("libretro: %s path %q is a directory", label, absPath)
+	}
+	return absPath, nil
 }
 
 func savePNG(path string, img *image.RGBA) error {

@@ -564,3 +564,272 @@ func TestCheckThresholds(t *testing.T) {
 		t.Fatalf("unexpected mismatch diffs: %+v", diffs)
 	}
 }
+
+func TestParseFrameRange(t *testing.T) {
+	t.Run("valid ranges", func(t *testing.T) {
+		tests := []struct {
+			spec string
+			want FrameRange
+		}{
+			{spec: "", want: FrameRange{}},
+			{spec: "   ", want: FrameRange{}},
+			{spec: "1-1", want: FrameRange{Start: 1, End: 1}},
+			{spec: "60-300", want: FrameRange{Start: 60, End: 300}},
+			{spec: " 10 - 25 ", want: FrameRange{Start: 10, End: 25}},
+		}
+		for _, tc := range tests {
+			got, err := ParseFrameRange(tc.spec)
+			if err != nil {
+				t.Fatalf("ParseFrameRange(%q) error: %v", tc.spec, err)
+			}
+			if got != tc.want {
+				t.Fatalf("ParseFrameRange(%q) = %+v, want %+v", tc.spec, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("invalid ranges", func(t *testing.T) {
+		for _, spec := range []string{"60", "0-10", "-1-10", "300-60", "a-10", "1-b", "1-2-3"} {
+			if _, err := ParseFrameRange(spec); err == nil {
+				t.Errorf("ParseFrameRange(%q) = nil error, want error", spec)
+			}
+		}
+	})
+}
+
+func TestComputeContinuity(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		got := ComputeContinuity(nil)
+		if got.FirstNonBlackFrame != 0 || got.LongestFrozenStreak != 0 || got.LongestFrozenSpan != nil ||
+			len(got.PostBootBlackSpans) != 0 || got.BriefBlackFlashes != 0 || len(got.AudioDropoutSpans) != 0 {
+			t.Fatalf("ComputeContinuity(nil) = %+v, want zero report", got)
+		}
+	})
+
+	t.Run("boot black ignored, flashes vs long black spans, frozen streak, audio dropouts", func(t *testing.T) {
+		// Frames 1-2: boot black (ignored for post-boot black spans), 1 boot audio click (ignored)
+		// Frame 3: first non-black (hash 10)
+		// Frame 4: brief 1-frame black flash (hash 0)
+		// Frames 5-8: frozen streak of 4 identical frames (hash 20), audio starts on frames 5-8 (4 consecutive active)
+		// Frames 9-10: 2-frame audio dropout while video changes (hashes 21, 22)
+		// Frames 11-14: 4-frame post-boot black span (NOT a brief flash since > 3) with active audio
+		// Frame 15: non-black (hash 30), audio dropout 1 frame
+		// Frames 16-17: 2-frame brief black flash (<= 3) at end of run
+		frames := []FrameTelemetry{
+			{Frame: 1, HasVideo: true, NonBlack: false, Hash: 1, AudioActive: true},
+			{Frame: 2, HasVideo: true, NonBlack: false, Hash: 1, AudioActive: false},
+			{Frame: 3, HasVideo: true, NonBlack: true, Hash: 10, AudioActive: false},
+			{Frame: 4, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: false},
+			{Frame: 5, HasVideo: true, NonBlack: true, Hash: 20, AudioActive: true},
+			{Frame: 6, HasVideo: true, NonBlack: true, Hash: 20, AudioActive: true},
+			{Frame: 7, HasVideo: true, NonBlack: true, Hash: 20, AudioActive: true},
+			{Frame: 8, HasVideo: true, NonBlack: true, Hash: 20, AudioActive: true},
+			{Frame: 9, HasVideo: true, NonBlack: true, Hash: 21, AudioActive: false},
+			{Frame: 10, HasVideo: true, NonBlack: true, Hash: 22, AudioActive: false},
+			{Frame: 11, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: true},
+			{Frame: 12, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: true},
+			{Frame: 13, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: true},
+			{Frame: 14, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: true},
+			{Frame: 15, HasVideo: true, NonBlack: true, Hash: 30, AudioActive: false},
+			{Frame: 16, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: true},
+			{Frame: 17, HasVideo: true, NonBlack: false, Hash: 0, AudioActive: true},
+		}
+
+		got := ComputeContinuity(frames)
+		if got.FirstNonBlackFrame != 3 {
+			t.Fatalf("FirstNonBlackFrame = %d, want 3", got.FirstNonBlackFrame)
+		}
+
+		wantBlack := []FrameSpan{
+			{StartFrame: 4, EndFrame: 4, Length: 1},
+			{StartFrame: 11, EndFrame: 14, Length: 4},
+			{StartFrame: 16, EndFrame: 17, Length: 2},
+		}
+		if !slices.Equal(got.PostBootBlackSpans, wantBlack) {
+			t.Fatalf("PostBootBlackSpans = %+v, want %+v", got.PostBootBlackSpans, wantBlack)
+		}
+		if got.BriefBlackFlashes != 2 {
+			t.Fatalf("BriefBlackFlashes = %d, want 2", got.BriefBlackFlashes)
+		}
+
+		if got.LongestFrozenStreak != 4 || got.LongestFrozenSpan == nil ||
+			*got.LongestFrozenSpan != (FrameSpan{StartFrame: 5, EndFrame: 8, Length: 4}) {
+			t.Fatalf("LongestFrozen = %d (%+v), want 4 (5-8)", got.LongestFrozenStreak, got.LongestFrozenSpan)
+		}
+
+		wantDropouts := []FrameSpan{
+			{StartFrame: 9, EndFrame: 10, Length: 2},
+			{StartFrame: 15, EndFrame: 15, Length: 1},
+		}
+		if !slices.Equal(got.AudioDropoutSpans, wantDropouts) {
+			t.Fatalf("AudioDropoutSpans = %+v, want %+v", got.AudioDropoutSpans, wantDropouts)
+		}
+	})
+
+	t.Run("missing video flushes open black span and frozen streak", func(t *testing.T) {
+		frames := []FrameTelemetry{
+			{Frame: 1, HasVideo: true, NonBlack: true, Hash: 10},
+			{Frame: 2, HasVideo: true, NonBlack: false, Hash: 0},
+			{Frame: 3, HasVideo: true, NonBlack: false, Hash: 0},
+			{Frame: 4, HasVideo: false, NonBlack: false, Hash: 0},
+			{Frame: 5, HasVideo: true, NonBlack: false, Hash: 0},
+			{Frame: 6, HasVideo: true, NonBlack: true, Hash: 10},
+		}
+		got := ComputeContinuity(frames)
+		wantBlack := []FrameSpan{
+			{StartFrame: 2, EndFrame: 3, Length: 2},
+			{StartFrame: 5, EndFrame: 5, Length: 1},
+		}
+		if !slices.Equal(got.PostBootBlackSpans, wantBlack) {
+			t.Fatalf("PostBootBlackSpans = %+v, want %+v", got.PostBootBlackSpans, wantBlack)
+		}
+		if got.BriefBlackFlashes != 2 {
+			t.Fatalf("BriefBlackFlashes = %d, want 2", got.BriefBlackFlashes)
+		}
+		if got.LongestFrozenStreak != 2 || got.LongestFrozenSpan == nil ||
+			*got.LongestFrozenSpan != (FrameSpan{StartFrame: 2, EndFrame: 3, Length: 2}) {
+			t.Fatalf("LongestFrozen = %d (%+v), want 2 (2-3)", got.LongestFrozenStreak, got.LongestFrozenSpan)
+		}
+	})
+}
+
+func TestRunVideoValidation(t *testing.T) {
+	dir := t.TempDir()
+	romPath := filepath.Join(dir, "game.md")
+	corePath := filepath.Join(dir, "dummy_core.dylib")
+	for _, p := range []string{romPath, corePath} {
+		if err := os.WriteFile(p, []byte("placeholder"), 0o644); err != nil {
+			t.Fatalf("write %q: %v", p, err)
+		}
+	}
+
+	t.Run("invalid video scale", func(t *testing.T) {
+		for _, scale := range []int{-1, 5} {
+			_, err := Run(Config{
+				ContentPath: romPath,
+				CorePath:    corePath,
+				SystemDir:   dir,
+				SaveDir:     dir,
+				Frames:      10,
+				VideoScale:  scale,
+			})
+			if err == nil || !strings.Contains(err.Error(), "video scale") {
+				t.Fatalf("Run(scale=%d) err = %v, want video scale error", scale, err)
+			}
+		}
+	})
+
+	t.Run("invalid video range", func(t *testing.T) {
+		for _, r := range []FrameRange{{Start: 5, End: 20}, {Start: 8, End: 4}} {
+			_, err := Run(Config{
+				ContentPath: romPath,
+				CorePath:    corePath,
+				SystemDir:   dir,
+				SaveDir:     dir,
+				Frames:      10,
+				VideoRange:  r,
+			})
+			if err == nil || !strings.Contains(err.Error(), "video range") {
+				t.Fatalf("Run(range=%+v) err = %v, want video range error", r, err)
+			}
+		}
+	})
+
+	t.Run("missing ffmpeg fails fast without creating output dir", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		nestedOut := filepath.Join(dir, "missing_ffmpeg_out")
+		_, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   dir,
+			SaveDir:     dir,
+			Frames:      10,
+			VideoPath:   filepath.Join(nestedOut, "out.mp4"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "ffmpeg") {
+			t.Fatalf("Run(missing ffmpeg) err = %v, want clear ffmpeg error", err)
+		}
+		if _, statErr := os.Stat(nestedOut); !os.IsNotExist(statErr) {
+			t.Fatalf("expected Run to fail before creating output dir %q", nestedOut)
+		}
+	})
+
+	t.Run("distinct video and slowmo paths without ffmpeg", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		nestedOut := filepath.Join(dir, "same_path_out")
+		same := filepath.Join(nestedOut, "same.mp4")
+		_, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   dir,
+			SaveDir:     dir,
+			Frames:      10,
+			VideoPath:   same,
+			SlowmoPath:  same,
+		})
+		if err == nil || !strings.Contains(err.Error(), "distinct") {
+			t.Fatalf("Run(same video/slowmo) err = %v, want distinct path error", err)
+		}
+		if _, statErr := os.Stat(nestedOut); !os.IsNotExist(statErr) {
+			t.Fatalf("expected Run to fail before creating output dir %q", nestedOut)
+		}
+	})
+
+	t.Run("directory video and slowmo targets fail before ffmpeg", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		existingDir := filepath.Join(dir, "existing_dir")
+		if err := os.Mkdir(existingDir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", existingDir, err)
+		}
+		if _, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   dir,
+			SaveDir:     dir,
+			Frames:      10,
+			VideoPath:   existingDir,
+		}); err == nil || !strings.Contains(err.Error(), "is a directory") {
+			t.Fatalf("Run(video=dir) err = %v, want directory error", err)
+		}
+		if _, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   dir,
+			SaveDir:     dir,
+			Frames:      10,
+			SlowmoPath:  existingDir,
+		}); err == nil || !strings.Contains(err.Error(), "is a directory") {
+			t.Fatalf("Run(slowmo=dir) err = %v, want directory error", err)
+		}
+	})
+
+	t.Run("shot and capture bounds checked before ffmpeg and mkdir", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		nestedOut := filepath.Join(dir, "bounds_out")
+		if _, err := Run(Config{
+			ContentPath: romPath,
+			CorePath:    corePath,
+			SystemDir:   dir,
+			SaveDir:     dir,
+			Frames:      10,
+			ShotFrames:  []int{11},
+			VideoPath:   filepath.Join(nestedOut, "out.mp4"),
+		}); err == nil || !strings.Contains(err.Error(), "shot frame") {
+			t.Fatalf("Run(out-of-range shot) err = %v, want shot frame error", err)
+		}
+		if _, err := Run(Config{
+			ContentPath:   romPath,
+			CorePath:      corePath,
+			SystemDir:     dir,
+			SaveDir:       dir,
+			Frames:        10,
+			CaptureFrames: []int{11},
+			VideoPath:     filepath.Join(nestedOut, "out.mp4"),
+		}); err == nil || !strings.Contains(err.Error(), "capture frame") {
+			t.Fatalf("Run(out-of-range capture) err = %v, want capture frame error", err)
+		}
+		if _, statErr := os.Stat(nestedOut); !os.IsNotExist(statErr) {
+			t.Fatalf("expected Run to fail before creating output dir %q", nestedOut)
+		}
+	})
+}

@@ -175,6 +175,11 @@ typedef struct {
 	uint64_t frame_audio_samples;
 	int32_t  frame_audio_peak;
 
+	int16_t *frame_pcm_buf;
+	size_t   frame_pcm_len;
+	size_t   frame_pcm_cap;
+	int      capture_pcm;
+
 	uint16_t joypad_mask;
 
 	uint32_t color_table[COLOR_HASH_SIZE];
@@ -425,11 +430,34 @@ static inline void chibiten_record_audio_sample(int16_t sample) {
 	g_state.frame_audio_sum_sq += sq;
 }
 
+static void chibiten_append_pcm(const int16_t *samples, size_t count) {
+	if (!g_state.capture_pcm || count == 0) {
+		return;
+	}
+	size_t needed = g_state.frame_pcm_len + count;
+	if (needed > g_state.frame_pcm_cap) {
+		size_t new_cap = g_state.frame_pcm_cap ? g_state.frame_pcm_cap * 2 : 4096;
+		while (new_cap < needed) {
+			new_cap *= 2;
+		}
+		int16_t *nbuf = (int16_t *)realloc(g_state.frame_pcm_buf, new_cap * sizeof(int16_t));
+		if (nbuf == NULL) {
+			return;
+		}
+		g_state.frame_pcm_buf = nbuf;
+		g_state.frame_pcm_cap = new_cap;
+	}
+	memcpy(g_state.frame_pcm_buf + g_state.frame_pcm_len, samples, count * sizeof(int16_t));
+	g_state.frame_pcm_len += count;
+}
+
 static void chibiten_audio_sample_cb(int16_t left, int16_t right) {
 	chibiten_record_audio_sample(left);
 	chibiten_record_audio_sample(right);
 	g_state.audio_samples += 2;
 	g_state.frame_audio_samples += 2;
+	int16_t pair[2] = {left, right};
+	chibiten_append_pcm(pair, 2);
 }
 
 static size_t chibiten_audio_batch_cb(const int16_t *data, size_t frames) {
@@ -442,6 +470,7 @@ static size_t chibiten_audio_batch_cb(const int16_t *data, size_t frames) {
 	}
 	g_state.audio_samples += count;
 	g_state.frame_audio_samples += count;
+	chibiten_append_pcm(data, count);
 	return frames;
 }
 
@@ -528,6 +557,7 @@ static void chibiten_core_close(chibiten_core *c) {
 
 static void chibiten_state_reset(const char *system_dir, const char *save_dir) {
 	free(g_state.rgba_buf);
+	free(g_state.frame_pcm_buf);
 	memset(&g_state, 0, sizeof(g_state));
 	g_state.system_dir = system_dir;
 	g_state.save_dir = save_dir;
@@ -538,6 +568,10 @@ static void chibiten_state_free(void) {
 	free(g_state.rgba_buf);
 	g_state.rgba_buf = NULL;
 	g_state.rgba_cap = 0;
+	free(g_state.frame_pcm_buf);
+	g_state.frame_pcm_buf = NULL;
+	g_state.frame_pcm_len = 0;
+	g_state.frame_pcm_cap = 0;
 	for (int i = 0; i < g_state.opt_count; i++) {
 		free(g_state.opt_keys[i]);
 		free(g_state.opt_vals[i]);
@@ -592,6 +626,7 @@ static void chibiten_core_run_frame(chibiten_core *c, uint16_t joypad_mask) {
 	g_state.frame_audio_sum_sq = 0;
 	g_state.frame_audio_samples = 0;
 	g_state.frame_audio_peak = 0;
+	g_state.frame_pcm_len = 0;
 	c->run();
 }
 
@@ -611,6 +646,7 @@ static chibiten_core_state *chibiten_state_ptr(void) {
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -752,6 +788,25 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 	defer C.chibiten_core_unload_and_deinit(&core)
 
 	st := C.chibiten_state_ptr()
+	var recorder *videoRecorder
+	if cfg.VideoPath != "" || cfg.SlowmoPath != "" {
+		if cfg.VideoPath != "" {
+			st.capture_pcm = 1
+		}
+		recorder = newVideoRecorder(
+			cfg.VideoPath,
+			cfg.SlowmoPath,
+			cfg.VideoScale,
+			float64(st.av_info.timing.fps),
+			float64(st.av_info.timing.sample_rate),
+		)
+		defer func() {
+			if recorder != nil {
+				_ = recorder.Close()
+			}
+		}()
+	}
+
 	var screenshots []string
 	var captured map[int]*image.RGBA
 	if len(captureSet) > 0 {
@@ -759,33 +814,48 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 	}
 	frameHashes := make(map[int]uint32, cfg.Frames)
 	uniqueHashes := make(map[uint32]struct{}, 32)
-	audioStarted := false
-	audioActiveStreak := 0
 	audioActiveFrames := 0
-	audioDropoutFrames := 0
 	frameAudioPeaks := make([]int, 0, cfg.Frames)
+	telemetry := make([]FrameTelemetry, 0, cfg.Frames)
 
 	for frame := 1; frame <= cfg.Frames; frame++ {
 		mask := buttonToRetroMask(buttonsAtFrame(cfg.Inputs, frame))
 		C.chibiten_core_run_frame(&core, mask)
 
-		if st.width > 0 && st.height > 0 {
-			h := uint32(st.last_frame_hash)
-			frameHashes[frame] = h
-			uniqueHashes[h] = struct{}{}
+		hasVideo := st.width > 0 && st.height > 0 && st.rgba_buf != nil
+		var frameHash uint32
+		if hasVideo {
+			frameHash = uint32(st.last_frame_hash)
+			frameHashes[frame] = frameHash
+			uniqueHashes[frameHash] = struct{}{}
 		}
 
 		frameAudioPeaks = append(frameAudioPeaks, int(st.frame_audio_peak))
-		if st.frame_audio_samples > 0 && int(st.frame_audio_peak) >= AudioActivePeakThreshold {
+		audioActive := st.frame_audio_samples > 0 && int(st.frame_audio_peak) >= AudioActivePeakThreshold
+		if audioActive {
 			audioActiveFrames++
-			audioActiveStreak++
-			if audioActiveStreak >= AudioStartConsecutiveFrames {
-				audioStarted = true
+		}
+
+		telemetry = append(telemetry, FrameTelemetry{
+			Frame:       frame,
+			HasVideo:    hasVideo,
+			NonBlack:    int(st.last_frame_non_black) > 0,
+			Hash:        frameHash,
+			AudioActive: audioActive,
+		})
+
+		if recorder != nil && cfg.VideoRange.Contains(frame) && hasVideo {
+			w := int(st.width)
+			h := int(st.height)
+			src := unsafe.Slice((*byte)(unsafe.Pointer(st.rgba_buf)), w*h*4)
+			var pcm []int16
+			if st.frame_pcm_len > 0 && st.frame_pcm_buf != nil {
+				pcm = unsafe.Slice((*int16)(unsafe.Pointer(st.frame_pcm_buf)), int(st.frame_pcm_len))
 			}
-		} else {
-			audioActiveStreak = 0
-			if audioStarted {
-				audioDropoutFrames++
+			if err := recorder.WriteFrame(src, w, h, pcm); err != nil {
+				rec := recorder
+				recorder = nil
+				return nil, errors.Join(err, rec.closeStreams())
 			}
 		}
 
@@ -813,12 +883,30 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 		}
 	}
 
+	var videoFrames, videoWidth, videoHeight int
+	if recorder != nil {
+		rec := recorder
+		recorder = nil
+		if err := rec.Close(); err != nil {
+			return nil, err
+		}
+		videoFrames = rec.framesWritten
+		videoWidth = rec.outW
+		videoHeight = rec.outH
+	}
+
 	elapsed := time.Since(start)
 	var audioRMS float64
 	if st.audio_samples > 0 {
 		audioRMS = math.Sqrt(float64(st.audio_sum_sq)/float64(st.audio_samples)) / 32768.0
 	}
 	audioPeak := float64(st.audio_peak) / 32768.0
+
+	continuity := ComputeContinuity(telemetry)
+	audioDropoutFrames := 0
+	for _, span := range continuity.AudioDropoutSpans {
+		audioDropoutFrames += span.Length
+	}
 
 	return &Report{
 		CorePath:           cfg.CorePath,
@@ -836,10 +924,16 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 		AudioPeak:          audioPeak,
 		AudioActiveFrames:  audioActiveFrames,
 		AudioDropoutFrames: audioDropoutFrames,
+		Continuity:         continuity,
 		FrameAudioPeaks:    frameAudioPeaks,
 		Elapsed:            elapsed,
 		ElapsedMS:          elapsed.Milliseconds(),
 		Screenshots:        screenshots,
+		VideoPath:          cfg.VideoPath,
+		SlowmoPath:         cfg.SlowmoPath,
+		VideoFrames:        videoFrames,
+		VideoWidth:         videoWidth,
+		VideoHeight:        videoHeight,
 		CapturedFrames:     captured,
 	}, nil
 }

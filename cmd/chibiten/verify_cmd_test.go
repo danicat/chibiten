@@ -21,6 +21,7 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,12 @@ func TestRunVerifyCmdUsageErrors(t *testing.T) {
 		{name: "negative max-diff-pct", args: []string{"-max-diff-pct", "-0.5", "dummy.md"}, want: "-max-diff-pct"},
 		{name: "over-100 max-diff-pct", args: []string{"-max-diff-pct", "100.1", "dummy.md"}, want: "-max-diff-pct"},
 		{name: "golden-dir without shot", args: []string{"-golden-dir", "/tmp/golden", "dummy.md"}, want: "-golden-dir requires -shot"},
+		{name: "video-scale zero", args: []string{"-video-scale", "0", "dummy.md"}, want: "-video-scale must be between 1 and 4"},
+		{name: "video-scale five", args: []string{"-video-scale", "5", "dummy.md"}, want: "-video-scale must be between 1 and 4"},
+		{name: "invalid video-range", args: []string{"-video-range", "bad", "-video", "out.mp4", "dummy.md"}, want: "invalid video range"},
+		{name: "inverted video-range", args: []string{"-video-range", "100-50", "-video", "out.mp4", "dummy.md"}, want: "invalid video range"},
+		{name: "video-range without video or slowmo", args: []string{"-video-range", "10-20", "dummy.md"}, want: "-video-range requires -video or -slowmo"},
+		{name: "video-range exceeds frames", args: []string{"-frames", "40", "-video", "out.mp4", "-video-range", "10-50", "dummy.md"}, want: "exceeds -frames"},
 	}
 
 	for _, tc := range cases {
@@ -185,5 +192,136 @@ func TestRunVerifyCmdLiveThresholdsAndGolden(t *testing.T) {
 	}, &stdout, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "golden mismatch") {
 		t.Fatalf("expected exit code 1 with golden mismatch, got code=%d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunVerifyCmdLiveVideoAndSlowmo(t *testing.T) {
+	if !libretro.Supported() || libretro.DefaultCorePath() == "" {
+		if os.Getenv("CHIBITEN_REQUIRE_VERIFY") == "1" {
+			t.Fatal("CHIBITEN_REQUIRE_VERIFY=1 but genesis_plus_gx_libretro is not available")
+		}
+		t.Skip("genesis_plus_gx_libretro not installed")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed")
+	}
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Dir(filepath.Dir(wd))
+
+	res, err := mdtest.BuildMegaDrive(repoRoot, "./internal/mdtest/testdata/md_parity")
+	if err != nil {
+		t.Fatalf("BuildMegaDrive(md_parity): %v", err)
+	}
+	tmpDir := t.TempDir()
+	romPath := filepath.Join(tmpDir, "md_parity.md")
+	if err := os.WriteFile(romPath, res.ROM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	videoPath := filepath.Join(tmpDir, "run.mp4")
+	slowmoPath := filepath.Join(tmpDir, "run_slowmo.mp4")
+
+	// 1. JSON mode with -video, -slowmo, -video-scale, and -video-range.
+	var stdout, stderr bytes.Buffer
+	code := runVerifyCmd([]string{
+		"-frames", "60",
+		"-input", "15-40:right,20-35:start",
+		"-video", videoPath,
+		"-slowmo", slowmoPath,
+		"-video-scale", "2",
+		"-video-range", "11-50",
+		"-json",
+		romPath,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("runVerifyCmd video JSON failed (code=%d)\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+
+	var parsed verifyJSONOutput
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		t.Fatalf("unmarshal verify JSON: %v\nraw:\n%s", err, stdout.String())
+	}
+	if parsed.Report == nil {
+		t.Fatal("expected non-nil Report")
+	}
+	if parsed.VideoFrames != 40 || parsed.VideoWidth != parsed.Width*2 || parsed.VideoHeight != parsed.Height*2 {
+		t.Fatalf("unexpected video metadata: frames=%d size=%dx%d (native %dx%d)",
+			parsed.VideoFrames, parsed.VideoWidth, parsed.VideoHeight, parsed.Width, parsed.Height)
+	}
+	if parsed.Continuity.FirstNonBlackFrame <= 0 || parsed.Continuity.LongestFrozenStreak < 1 || parsed.Continuity.LongestFrozenSpan == nil {
+		t.Fatalf("unexpected continuity telemetry: %+v", parsed.Continuity)
+	}
+
+	type probeStream struct {
+		CodecType  string `json:"codec_type"`
+		CodecName  string `json:"codec_name"`
+		PixFmt     string `json:"pix_fmt"`
+		Width      int    `json:"width"`
+		Height     int    `json:"height"`
+		RFrameRate string `json:"r_frame_rate"`
+		NBFrames   string `json:"nb_frames"`
+		Channels   int    `json:"channels"`
+	}
+	probe := func(path string) []probeStream {
+		t.Helper()
+		out, err := exec.Command("ffprobe", "-v", "error", "-show_streams", "-of", "json", path).CombinedOutput()
+		if err != nil {
+			t.Fatalf("ffprobe %q failed: %v\n%s", path, err, string(out))
+		}
+		var doc struct {
+			Streams []probeStream `json:"streams"`
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("unmarshal ffprobe JSON: %v\n%s", err, string(out))
+		}
+		return doc.Streams
+	}
+
+	vStreams := probe(videoPath)
+	if len(vStreams) != 2 {
+		t.Fatalf("video MP4 streams = %d, want 2 (video + audio)", len(vStreams))
+	}
+	if vStreams[0].CodecName != "h264" || vStreams[0].PixFmt != "yuv420p" ||
+		vStreams[0].Width != parsed.VideoWidth || vStreams[0].Height != parsed.VideoHeight || vStreams[0].NBFrames != "40" {
+		t.Fatalf("unexpected video stream: %+v", vStreams[0])
+	}
+	if vStreams[1].CodecType != "audio" || vStreams[1].CodecName != "aac" || vStreams[1].Channels != 2 {
+		t.Fatalf("unexpected audio stream: %+v", vStreams[1])
+	}
+
+	sStreams := probe(slowmoPath)
+	if len(sStreams) != 1 {
+		t.Fatalf("slowmo MP4 streams = %d, want 1 (video only)", len(sStreams))
+	}
+	if sStreams[0].CodecName != "h264" || sStreams[0].PixFmt != "yuv420p" ||
+		sStreams[0].Width != parsed.VideoWidth || sStreams[0].Height != parsed.VideoHeight ||
+		sStreams[0].NBFrames != "40" || sStreams[0].RFrameRate != "24/1" {
+		t.Fatalf("unexpected slowmo stream: %+v", sStreams[0])
+	}
+
+	// 2. Text mode prints continuity telemetry and recorded file lines.
+	stdout.Reset()
+	stderr.Reset()
+	code = runVerifyCmd([]string{
+		"-frames", "30",
+		"-video", videoPath,
+		"-slowmo", slowmoPath,
+		"-video-scale", "1",
+		romPath,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("runVerifyCmd text video failed (code=%d)\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	for _, want := range []string{"Continuity:", "longest-frozen=", "Video File:", "Slowmo File:"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("text output missing %q:\n%s", want, stdout.String())
+		}
 	}
 }
