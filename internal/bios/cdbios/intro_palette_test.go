@@ -171,3 +171,72 @@ func TestCDBIOSOption1PaletteIntroAndAutoTransition(t *testing.T) {
 		t.Fatalf("after Up: homeCursor=%d prevHomeCursor=%d, want %d", g.homeCursor, g.prevHomeCursor, homeOptBoot)
 	}
 }
+
+func TestCDBIOSIntroBeat2NoHaloWrapAndCleanSkip(t *testing.T) {
+	cleanupDesktopVDP(t)
+	audio.ResetTracks()
+	audio.RegisterTrackWAV(2, track02WAV)
+
+	// 1. Verify Beat 2 entry (introFrame 164..166) has zero mod-256 halo wrap pixels
+	// leaking at y=124..135, x=56..120 (below the rainbow).
+	var g cdBIOSGame
+	host := chibiten.NewHeadlessHost(&g)
+	for i := 0; i <= int(introAct2Start)+2; i++ {
+		if err := host.Step(0, 0); err != nil {
+			t.Fatalf("Step %d: %v", i, err)
+		}
+		if i >= int(introAct2Start) && i <= int(introAct2Start)+2 {
+			for y := 124; y < 136; y++ {
+				bgOff := (y * chibiten.ScreenWidth) * 4
+				bgR := host.VDP.FrameRGBA[bgOff]
+				bgG := host.VDP.FrameRGBA[bgOff+1]
+				bgB := host.VDP.FrameRGBA[bgOff+2]
+				for x := 56; x < 120; x++ {
+					off := (y*chibiten.ScreenWidth + x) * 4
+					r := host.VDP.FrameRGBA[off]
+					gr := host.VDP.FrameRGBA[off+1]
+					b := host.VDP.FrameRGBA[off+2]
+					// Ignore single-pixel background stars; catch any warm gold/halo pixels (R > 160, G > 140, B < 160).
+					if (r != bgR || gr != bgG || b != bgB) && r > 160 && gr > 140 && b < 160 {
+						t.Fatalf("Beat 2 frame %d: halo wrap artifact pixel RGB(%d,%d,%d) at (%d,%d)", i, r, gr, b, x, y)
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Verify skipping mid-Beat-1 cleanly finishes rainbow + Window within biosIntroFrames
+	// without emitting S/H menu bars while seamlessHome is still settling.
+	var g2 cdBIOSGame
+	host2 := chibiten.NewHeadlessHost(&g2)
+	for i := 0; i < 40; i++ {
+		if err := host2.Step(0, 0); err != nil {
+			t.Fatalf("Step skip setup %d: %v", i, err)
+		}
+	}
+	if err := host2.Step(input.BtnStart, 0); err != nil {
+		t.Fatalf("Step Start skip: %v", err)
+	}
+	if g2.activeScreen != screenHome {
+		t.Fatalf("activeScreen = %d, want screenHome", g2.activeScreen)
+	}
+	if g2.seamlessHome {
+		// While Window is still hidden, row 20 (y=162, x=108) must NOT be brightened by an orphaned Highlight bar.
+		hiOff := (162*chibiten.ScreenWidth + 108) * 4
+		shOff := (170*chibiten.ScreenWidth + 108) * 4
+		hiSum := int(host2.VDP.FrameRGBA[hiOff]) + int(host2.VDP.FrameRGBA[hiOff+1]) + int(host2.VDP.FrameRGBA[hiOff+2])
+		shSum := int(host2.VDP.FrameRGBA[shOff]) + int(host2.VDP.FrameRGBA[shOff+1]) + int(host2.VDP.FrameRGBA[shOff+2])
+		if hiSum > shSum+80 {
+			t.Fatalf("orphaned Highlight bar rendered while seamlessHome settling (hiSum=%d shSum=%d)", hiSum, shSum)
+		}
+	}
+	for i := 0; i < biosIntroFrames; i++ {
+		if err := host2.Step(0, 0); err != nil {
+			t.Fatalf("Step skip settle %d: %v", i, err)
+		}
+	}
+	if g2.seamlessHome || g2.intro.rainbowCols != 40 || !g2.intro.homeWinPopulated {
+		t.Fatalf("skip did not finish cleanly within %d frames: seamless=%v rainbowCols=%d winPop=%v",
+			biosIntroFrames, g2.seamlessHome, g2.intro.rainbowCols, g2.intro.homeWinPopulated)
+	}
+}

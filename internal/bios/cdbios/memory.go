@@ -92,20 +92,5 @@ func (m *buramManager) parseDirBuf() {
 	}
 	m.entryCount = count
 	m.usedBlocks = used
-	if used <= buramTotalBlocks {
-		m.freeBlocks = buramTotalBlocks - used
-	} else {
-		m.freeBlocks = 0
-	}
-}
-
-func (m *buramManager) deleteEntry(idx uint8) bool {
-	if idx >= m.entryCount {
-		return false
-	}
-	return biosDeleteBURAMEntry(m, idx)
-}
-
-func (m *buramManager) formatAll() {
-	biosFormatBURAMAll(m)
+	m.freeBlocks = buramTotalBlocks - used
 }

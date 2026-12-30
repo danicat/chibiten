@@ -74,6 +74,8 @@ func (g *cdBIOSGame) introClearOverlay() {
 	directcolor.ClearOverlay()
 }
 
+func (g *cdBIOSGame) introFinishHome(screen *chibiten.Screen) { g.seamlessHome = false }
+
 // drawIntroStatic renders the crisp 320px VDP header (scanlines 0..47) and footer
 // (scanlines 176..223) framing the 512-color direct-color band (scanlines 48..175).
 func (g *cdBIOSGame) drawIntroStatic(screen *chibiten.Screen) {

@@ -38,7 +38,7 @@ const (
 	introWordLand     uint16 = 245 // Bar 3 beat 2: wordmark settles + chrome star glint begins
 	introSweepStart   uint16 = 245 // Chrome sparkle-glint wave across "CHIBITEN"
 	introAct3Start    uint16 = 273 // Bar 3 beat 3: aurora calms & Home menu pre-populates
-	introWindowGlide0 uint16 = 286 // DockWindowBottom(2) -> 4 -> 6 -> 8 -> 10 by frame 318
+	introWindowGlide0 uint16 = 288 // DockWindowBottom(1..10) smoothly (1 row every 3 frames, 288..315)
 
 	introSpriteSize2x2 uint8 = (1 << 2) | 1 // 2x2 tiles (16x16 px)
 	introSpriteSize4x3 uint8 = (3 << 2) | 2 // 4x3 tiles (32x24 px)
@@ -46,6 +46,7 @@ const (
 
 type introState struct {
 	rainbowCols      uint8
+	skipStep         uint8
 	homeWinPopulated bool
 	rasterReady      bool
 	raster           palette.RasterTable
@@ -53,6 +54,7 @@ type introState struct {
 
 func (g *cdBIOSGame) introInit() {
 	g.intro.rainbowCols = 0
+	g.intro.skipStep = 0
 	g.intro.homeWinPopulated = false
 	g.intro.rasterReady = false
 }
@@ -68,16 +70,61 @@ func (g *cdBIOSGame) introEnter(screen *chibiten.Screen) {
 
 func (g *cdBIOSGame) introLeave() {
 	g.intro.rasterReady = false
-	g.seamlessHome = g.intro.homeWinPopulated
+	// Plane A already holds the Chibiten logo and the identical menuAuroraStops HBlank
+	// raster is already armed, so both natural end and button skip hand off seamlessly
+	// with zero BeginBulkLoad() blanking and zero HBlank aurora dropout.
+	g.seamlessHome = true
+}
+
+// introFinishHome completes any remaining rainbow columns and Home Window tiles
+// within <= 40 tiles/frame so skipping the intro mid-flight never overruns VBlank
+// or drops a single frame of HBlank aurora.
+func (g *cdBIOSGame) introFinishHome(screen *chibiten.Screen) {
+	if g.intro.homeWinPopulated && g.intro.rainbowCols >= 40 {
+		screen.DockWindowBottom(10)
+		g.seamlessHome = false
+		g.uiDirty = false
+		return
+	}
+	if g.intro.skipStep == 0 {
+		screen.HideWindow()
+		screen.SetHScrollStripRange(chibiten.PlaneA, 0, 28, 0)
+		g.intro.skipStep = 1
+	}
+	// Stay strictly within <= 14 tiles/frame so HBlank aurora never drops a frame.
+	if g.intro.rainbowCols < 40 {
+		for n := uint8(0); n < 2 && g.intro.rainbowCols < 40; n++ {
+			g.paintRainbowCol(screen, g.intro.rainbowCols)
+			g.intro.rainbowCols++
+		}
+	} else if !g.intro.homeWinPopulated {
+		g.populateHomeWindowStep(screen, introAct3Start+uint16(g.intro.skipStep-1))
+		g.intro.skipStep++
+	}
 }
 
 var paprikaFlyBuf [paprikaFlyRawBytes]byte
+
+// 8-row bitmask for the soft 4-point star Highlight sparkle tile (zero square-box artifact).
+var shSparkleMask = [8]uint8{0x18, 0x3C, 0x7E, 0xFF, 0xFF, 0x7E, 0x3C, 0x18}
 
 func (g *cdBIOSGame) loadIntroTilesBulk(screen *chibiten.Screen) {
 	// Unpack the 2-frame 4x3 (32x24 px) Pure Cat Paprika flying sprite sheet (300 B ZX0)
 	// into its own 768 B WRAM buffer so it never aliases logoTileBuf during BeginBulkLoad().
 	compress.ZX0UnpackString(paprikaFlyTilesZX0, paprikaFlyBuf[:])
 	screen.LoadRawTiles(tilePaprikaFly0, paprikaFlyBuf[:], paprikaFlyTiles)
+
+	// Build the diamond Highlight operator tile for the Beat 3 chrome glint sweep.
+	var tile [32]byte
+	for row := 0; row < 8; row++ {
+		m := shSparkleMask[row]
+		for col := 0; col < 8; col++ {
+			if m&(1<<uint(7-col)) != 0 {
+				setTilePixel(&tile, col, row, palette.SpriteHighlightIndex)
+			}
+		}
+	}
+	putTile(screen, tileSHSparkle, &tile)
 }
 
 func (g *cdBIOSGame) introClearOverlay() {}
@@ -177,9 +224,9 @@ func emitRadialBurst(screen *chibiten.Screen, cx, cy, rx, ry int16, angBase uint
 }
 
 // emitFlyingPaprika animates Pure Cat Form Paprika flapping left-to-right across the
-// starry sky (frames 0..185), trailing sparkling stars as she paints the wavy rainbow.
+// starry sky (frames 0..163), trailing sparkling stars as she paints the wavy rainbow.
 func emitFlyingPaprika(screen *chibiten.Screen, f uint16, frame uint32) {
-	cx := int16(f)*2 - 24
+	cx := int16(f)*2 + int16(f>>3) - 20
 	if cx < chibiten.ScreenWidth+8 {
 		cy := int16(66) + (sinLookup(frame+uint32(f>>2)*6) >> 3)
 		flyTile := tilePaprikaFly0
@@ -203,19 +250,20 @@ func emitFlyingPaprika(screen *chibiten.Screen, f uint16, frame uint32) {
 	}
 }
 
-// drawIntroFrame drives Option A ("Awakening in Orbit", 240 frames = 4.0 s):
-//   - Act 1 (0..71):   Deep space starfield -> golden comet streaks diagonally & ignites aurora
-//   - Act 2 (72..167): Chibiten descends from orbit -> "CHIBITEN" glides in -> twin-blade Highlight sweep
-//   - Act 3 (168..239): Aurora calms to Home twilight -> pre-populated Window menu glides up -> zero-blink Home handoff
+// drawIntroFrame drives the 4-beat 132 BPM storyboard (327 frames = 3 bars):
+//   - Beat 1 (0..163):   Pure Cat Paprika flies across and paints all 40 wavy rainbow columns
+//   - Beat 2 (164..217): Starburst + Cat-Girl Paprika glides smoothly down from above top edge
+//   - Beat 3 (218..272): "CHIBITEN" wordmark glides cleanly from off-screen + star glint sweep
+//   - Beat 4 (273..326): Pre-populated Window menu glides up 1 row every 3 frames -> zero-blink handoff
 func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 	f := g.introFrame
 	applyBackdropParallax(screen, g.frame, g.scrollX)
 
 	// Pure Cat Paprika progressively paints 1 rainbow tile column (6 SetTile calls)
-	// directly behind her tail as she flies across x = 0..319 (zero bottom wrap leak!).
+	// directly behind her tail as she flies across x = 0..319, completing all 40 cols by Beat 2.
 	targetCols := uint8(40)
-	if f < 172 {
-		tc := int16(f)*2 - 20
+	if f < introAct2Start {
+		tc := int16(f)*2 + int16(f>>3) - 22
 		if tc < 0 {
 			targetCols = 0
 		} else {
@@ -241,9 +289,9 @@ func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 	mascotBob := sinLookup(g.frame>>1) >> 4
 	mascotVOff := mascotBob
 
-	// Window mask & Plane A choreography across Acts 1 -> 2 -> 3.
+	// Window mask & Plane A choreography across Beats 1 -> 2 -> 3 -> 4.
 	if f < introAct2Start {
-		// Act 1: Plane A completely hidden behind empty Window.
+		// Beat 1: Plane A completely hidden behind empty Window.
 		if f == 0 {
 			screen.SetWindow(false, 0, false, 28)
 		}
@@ -252,18 +300,24 @@ func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 		wordRipple := false
 		if f < introWordStart {
 			if f == introAct2Start {
+				// Mask rows 15..27 for the first 2 frames so the halo's mod-256 VScroll wrap
+				// (y=127..134 while mascotVOff=137..130) stays completely hidden.
+				screen.SetWindow(true, 9, true, 15)
+			} else if f == introAct2Start+2 {
 				screen.SetWindow(true, 9, true, 17)
 			}
 			if f < introMascotLand {
 				rem := int16(introMascotLand - f)
-				mascotVOff = (rem * rem * 7) >> 7
+				// Starts at 137 px (> 136 px mascot bottom) so Cat-Girl Paprika enters cleanly from off-screen.
+				mascotVOff = (rem * rem * 11) >> 7
 			}
 		} else if f <= introWordLand {
 			if f == introWordStart {
 				screen.SetWindow(false, 0, true, 17)
 			}
 			wRem := int16(introWordLand - f)
-			wordVOff = (wRem * wRem) >> 3
+			// Starts at 113 px (> 96 px Kanji badge bottom) so wordmark enters cleanly from off-screen.
+			wordVOff = (wRem * wRem * 5) >> 5
 		} else {
 			if f == introWordLand+1 {
 				screen.HideWindow()
@@ -288,21 +342,27 @@ func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 	}
 
 	// Beat 4: Pre-populate PlaneWindow incrementally while hidden (frames 273..283),
-	// then glide the Home menu smoothly up from the bottom (2 -> 4 -> 6 -> 8 -> 10 rows).
+	// then glide the Home menu smoothly up 1 tile row (8 px) every 3 frames (288..315).
 	if f >= introAct3Start && f <= introAct3Start+10 {
 		g.populateHomeWindowStep(screen, f)
 	}
-	if f >= introWindowGlide0 && f <= introWindowGlide0+32 {
-		d := f - introWindowGlide0
-		if d&7 == 0 {
-			screen.DockWindowBottom(uint8((d >> 2) + 2))
+	var winRows uint8
+	if f >= introWindowGlide0 {
+		step := (f - introWindowGlide0) / 3
+		if step >= 9 {
+			winRows = 10
+		} else {
+			winRows = uint8(step) + 1
+		}
+		if (f-introWindowGlide0)%3 == 0 && step <= 9 {
+			screen.DockWindowBottom(winRows)
 		}
 	}
 
 	// Hardware sprites per beat.
 	screen.ClearSprites()
 
-	if f < 185 {
+	if f < introAct2Start+6 {
 		emitFlyingPaprika(screen, f, g.frame)
 	}
 	if f >= introAct2Start && f < introAct2Start+24 {
@@ -313,16 +373,16 @@ func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 		emitLogoSparkles(screen, g.frame, 0, mascotVOff)
 		if f >= introSweepStart && f < introAct3Start {
 			// Chrome sparkle-glint wave tightly hugging the "CHIBITEN" wordmark (x=144..264, y=62..78),
-			// backed by a soft circular Highlight lens flare and culminating in the emblem starburst.
+			// backed by a soft 4-point Highlight star flare and culminating in the emblem starburst.
 			df := int16(f - introSweepStart) // 0..27
 			gx := int16(144) + df*5          // sweeps across C..H..I..B..I..T..E..N..★
 			if gx <= 268 {
 				gy := int16(66) + ((sinLookup(uint32(df)*4) * 5) >> 6)
-				// Compact 8x8 Highlight sparkle core directly behind the leading bright star (no square box!).
-				hiAttr := palette.OperatorSpriteAttr(tileSHHighlight, false, false, true)
+				hiAttr := palette.OperatorSpriteAttr(tileSHSparkle, false, false, true)
 				screen.AddSpriteRaw(gx, gy, 0, hiAttr)
 				addStarSprite(screen, gx, gy, tileStarBright, true)
 				if gx >= 156 {
+					screen.AddSpriteRaw(gx-12, gy+4, 0, hiAttr)
 					addStarSprite(screen, gx-12, gy+4, tileStarDim, true)
 				}
 				if gx >= 168 {
@@ -333,10 +393,13 @@ func (g *cdBIOSGame) drawIntroFrame(screen *chibiten.Screen) {
 				rad := int16(f-(introSweepStart+12)) * 2
 				emitRadialBurst(screen, 264, 46, rad, rad, g.frame)
 			}
-		} else if f >= introWindowGlide0+32 {
+		} else if winRows > 0 {
+			winTopRow := uint8(28) - winRows
 			for opt := uint8(0); opt < homeOptCount; opt++ {
-				rowY := int16(20+opt) << 3
-				emitSHRowBar(screen, 104, rowY, 13, opt == g.homeCursor)
+				if 20+opt >= winTopRow {
+					rowY := int16(20+opt) << 3
+					emitSHRowBar(screen, 104, rowY, 13, opt == g.homeCursor)
+				}
 			}
 		}
 	}

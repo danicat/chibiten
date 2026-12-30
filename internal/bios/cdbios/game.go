@@ -65,7 +65,6 @@ type cdBIOSGame struct {
 	bootPending   bool // Boot Disc requested: cleanly reset VDP hooks in Draw before jumping to IP/SP
 	menuEffectsOn bool // x/palette HBlank aurora gradient + Shadow/Highlight active on menu screens
 	frame         uint32
-	homeFrame     uint32
 	prevBtns      input.Button
 	scrollX       int16
 
@@ -123,7 +122,7 @@ func (g *cdBIOSGame) initIfNeeded() {
 	g.activeScreen = screenIntro
 	g.introFrame = 0
 	g.introInit()
-	g.buildMenuRaster()
+	fillAuroraRaster11(&g.menuRaster, &menuAuroraStops)
 	g.screenDirty = true
 	g.uiDirty = true
 	g.cdTrack = minAudioTrack
@@ -133,8 +132,6 @@ func (g *cdBIOSGame) initIfNeeded() {
 		g.mem.load()
 	}
 	csb.Start(biosSoundBank)
-	csb.PlayBGM(bgmBiosTheme)
-	g.bgmPlaying = true
 }
 
 // 7 rich cosmic twilight RGB333 stops shared seamlessly by the intro and Home menu.
@@ -184,39 +181,22 @@ func fillAuroraRaster11(tbl *palette.RasterTable, stopRGB *[7][3]uint8) {
 	}
 }
 
-func (g *cdBIOSGame) buildMenuRaster() {
-	fillAuroraRaster11(&g.menuRaster, &menuAuroraStops)
-}
-
 func (g *cdBIOSGame) leaveIntro() {
 	g.seamlessHome = false
 	g.introLeave()
 	if g.seamlessHome {
 		g.activeScreen = screenHome
-		g.homeFrame = biosIntroFrames
-		g.screenDirty = false
 		g.uiDirty = true
-		g.memConfirm = memConfirmNone
-		g.memStatus = 0
 		return
 	}
-	g.homeFrame = 0
 	g.switchScreen(screenHome)
 }
 
-func (g *cdBIOSGame) setMenuEffects(screen *chibiten.Screen, enabled bool) {
-	if enabled && g.seamlessHome {
-		// Intro already armed the identical menuAuroraStops raster, Shadow/Highlight,
-		// and 40-column Plane B rainbow; return directly for a 100% flicker-free handoff.
-		g.menuEffectsOn = true
-		return
-	}
-	g.introClearOverlay()
-	if enabled {
-		_ = palette.ApplyRasterTable(screen, &g.menuRaster)
-	} else {
-		palette.ClearRasterTable(screen)
-	}
+// setPlaneBRainbow paints the 6-row Nyan-Cat rainbow ribbon onto Plane B rows 7..12
+// (Home screen) or clears it back to dark space (CD Player, Memory Manager, disc boot).
+//
+//go:noinline
+func setPlaneBRainbow(screen *chibiten.Screen, enabled bool) {
 	for x := uint8(0); x < 40; x++ {
 		for i := uint8(0); i < 6; i++ {
 			var t uint16
@@ -226,6 +206,23 @@ func (g *cdBIOSGame) setMenuEffects(screen *chibiten.Screen, enabled bool) {
 			setUITile(screen, chibiten.PlaneB, x, 7+i, t)
 		}
 	}
+}
+
+//go:noinline
+func (g *cdBIOSGame) setMenuEffects(screen *chibiten.Screen, enabled bool) {
+	if enabled && g.seamlessHome {
+		// Intro already armed the identical menuAuroraStops raster and Shadow/Highlight;
+		// return directly for a 100% flicker-free handoff.
+		g.menuEffectsOn = true
+		return
+	}
+	g.introClearOverlay()
+	if enabled {
+		_ = palette.ApplyRasterTable(screen, &g.menuRaster)
+	} else {
+		palette.ClearRasterTable(screen)
+	}
+	setPlaneBRainbow(screen, enabled && g.activeScreen == screenHome)
 	palette.SetShadowHighlight(screen, enabled)
 	g.menuEffectsOn = enabled
 }
@@ -282,7 +279,6 @@ func (g *cdBIOSGame) Update() error {
 	case screenIntro:
 		g.updateIntro(pressed)
 	case screenHome:
-		g.homeFrame++
 		g.updateHome(pressed)
 	case screenCDPlayer:
 		g.updateCDPlayer(pressed)
@@ -415,6 +411,12 @@ func (g *cdBIOSGame) tickCDPlayer() {
 	}
 }
 
+func (g *cdBIOSGame) resetCDTimer() {
+	g.cdElapsedFrm = 0
+	g.cdElapsedMin = 0
+	g.cdElapsedSec = 0
+}
+
 func (g *cdBIOSGame) updateCDPlayer(pressed input.Button) {
 	if pressed&input.BtnB != 0 {
 		g.switchScreen(screenHome)
@@ -439,9 +441,7 @@ func (g *cdBIOSGame) updateCDPlayer(pressed input.Button) {
 			if biosTrackState() == audio.TrackPaused && biosCurrentTrack() == g.cdTrack {
 				biosResumeTrack()
 			} else {
-				g.cdElapsedFrm = 0
-				g.cdElapsedMin = 0
-				g.cdElapsedSec = 0
+				g.resetCDTimer()
 				biosPlayTrack(g.cdTrack, g.cdLoop)
 			}
 		case cdBtnPause:
@@ -452,9 +452,7 @@ func (g *cdBIOSGame) updateCDPlayer(pressed input.Button) {
 			}
 		case cdBtnStop:
 			biosStopTrack()
-			g.cdElapsedFrm = 0
-			g.cdElapsedMin = 0
-			g.cdElapsedSec = 0
+			g.resetCDTimer()
 		case cdBtnPrev:
 			g.stepTrack(-1)
 		case cdBtnNext:
@@ -475,9 +473,7 @@ func (g *cdBIOSGame) stepTrack(delta int16) {
 		next = int16(minAudioTrack)
 	}
 	g.cdTrack = uint16(next)
-	g.cdElapsedFrm = 0
-	g.cdElapsedMin = 0
-	g.cdElapsedSec = 0
+	g.resetCDTimer()
 	if wasPlaying {
 		biosPlayTrack(g.cdTrack, g.cdLoop)
 	}
@@ -486,31 +482,27 @@ func (g *cdBIOSGame) stepTrack(delta int16) {
 
 func (g *cdBIOSGame) updateMemory(pressed input.Button) {
 	if g.memConfirm != memConfirmNone {
-		if pressed&input.BtnB != 0 {
-			g.memConfirm = memConfirmNone
-			g.memCursorOnly = false
-			g.uiDirty = true
-			return
-		}
 		if pressed&(input.BtnA|input.BtnStart) != 0 {
 			if g.memConfirm == memConfirmDelete {
-				if g.mem.deleteEntry(g.memCursor) {
-					if g.mem.entryCount > 0 && g.memCursor >= g.mem.entryCount {
-						g.memCursor = g.mem.entryCount - 1
-					} else if g.mem.entryCount == 0 {
+				if g.memCursor < g.mem.entryCount && biosDeleteBURAMEntry(&g.mem, g.memCursor) {
+					if g.mem.entryCount == 0 {
 						g.memCursor = 0
+					} else if g.memCursor >= g.mem.entryCount {
+						g.memCursor = g.mem.entryCount - 1
 					}
 					g.memStatus = 1
 				}
 			} else if g.memConfirm == memConfirmFormat {
-				g.mem.formatAll()
+				biosFormatBURAMAll(&g.mem)
 				g.memCursor = 0
 				g.memStatus = 2
 			}
-			g.memConfirm = memConfirmNone
-			g.memCursorOnly = false
-			g.uiDirty = true
+		} else if pressed&input.BtnB == 0 {
+			return
 		}
+		g.memConfirm = memConfirmNone
+		g.memCursorOnly = false
+		g.uiDirty = true
 		return
 	}
 
@@ -530,38 +522,30 @@ func (g *cdBIOSGame) updateMemory(pressed input.Button) {
 	}
 	if pressed&input.BtnA != 0 && g.mem.entryCount > 0 {
 		g.memConfirm = memConfirmDelete
-		g.memStatus = 0
-		g.memCursorOnly = false
-		g.uiDirty = true
-	}
-	if pressed&input.BtnC != 0 {
+	} else if pressed&input.BtnC != 0 {
 		g.memConfirm = memConfirmFormat
-		g.memStatus = 0
-		g.memCursorOnly = false
-		g.uiDirty = true
+	} else {
+		return
 	}
+	g.memStatus = 0
+	g.memCursorOnly = false
+	g.uiDirty = true
 }
 
 //go:noinline
 func (g *cdBIOSGame) initVDP(screen *chibiten.Screen) {
-	if g.vdpInit {
-		return
-	}
 	g.vdpInit = true
 
 	screen.BeginBulkLoad()
 
 	// Load Palettes 0..2 (3-palette Chibiten logo) and Palette 3 (UI chrome/font/stars).
-	// CRAM[0] (Pal 0, Idx 0) serves as the VDP backdrop for both 512-color Direct Color DMA
-	// (BackdropRGB333 = 0x0200) and the x/palette HBlank aurora gradient on menu screens.
+	// Keep CRAM[0] black ({0,0,0}) during the blanked bulk load so display-off output stays
+	// pure black with zero mid-frame navy tear; it switches to {0,0,1} cleanly at first VBlank.
 	for p := uint8(0); p < 4; p++ {
 		for idx := uint8(0); idx < 16; idx++ {
 			var c [3]uint8
 			if p < 3 {
 				c = logoPalettes[p][idx]
-				if p == 0 && idx == 0 {
-					c[2] = 1
-				}
 			} else {
 				c = uiPalette3[idx]
 			}
@@ -593,12 +577,16 @@ func (g *cdBIOSGame) initVDP(screen *chibiten.Screen) {
 			setUITile(screen, chibiten.PlaneB, x, y, tile)
 		}
 	}
-
-	screen.EndBulkLoad()
+	// Flush logoTileBuf to VRAM while display is still blanked so drawChibitenLogo
+	// can safely reuse logoTileBuf for logoNametableZX0 without aliasing.
+	screen.Commit()
 }
 
 func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
-	g.initVDP(screen)
+	justInitVDP := !g.vdpInit
+	if justInitVDP {
+		g.initVDP(screen)
+	}
 
 	if g.bootPending {
 		g.bootPending = false
@@ -609,27 +597,26 @@ func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
 		g.setMenuEffects(screen, true)
 	}
 	if g.seamlessHome && g.activeScreen == screenHome {
-		g.seamlessHome = false
-		g.homeFrame = biosIntroFrames
-		screen.DockWindowBottom(10)
+		g.introFinishHome(screen)
 	}
 
 	if g.screenDirty {
 		g.screenDirty = false
 		g.uiDirty = false
 		g.cdEqDirty = false
-		if g.activeScreen == screenIntro {
-			g.introEnter(screen)
-		}
-		screen.BeginBulkLoad()
-		clearPlanes := [2]chibiten.Plane{chibiten.PlaneA, chibiten.PlaneWindow}
-		for i := 0; i < 2; i++ {
-			screen.ClearPlane(clearPlanes[i])
+		if !justInitVDP {
+			screen.BeginBulkLoad()
+			screen.Commit()
+			screen.ClearPlane(chibiten.PlaneA)
+			screen.ClearPlane(chibiten.PlaneWindow)
 		}
 		if g.activeScreen == screenHome {
 			screen.DockWindowBottom(10) // rows 18..27 pinned to non-scrolling Window plane
 		} else {
 			screen.HideWindow()
+		}
+		if g.activeScreen != screenIntro {
+			setPlaneBRainbow(screen, g.activeScreen == screenHome)
 		}
 		switch g.activeScreen {
 		case screenIntro:
@@ -646,8 +633,18 @@ func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
 			g.drawMemoryDynamic(screen)
 		}
 		screen.EndBulkLoad()
+		if g.activeScreen == screenIntro {
+			g.introEnter(screen)
+		}
+		if justInitVDP {
+			// Switch backdrop CRAM[0] to deep space navy {0,0,1} on the first active VBlank
+			// and launch the 132 BPM BIOS theme in exact sync with intro frame 0.
+			screen.SetPaletteColor(0, 0, 0, 0, 1)
+			csb.PlayBGM(bgmBiosTheme)
+			g.bgmPlaying = true
+		}
 	} else {
-		if g.uiDirty {
+		if g.uiDirty && !g.seamlessHome {
 			g.uiDirty = false
 			switch g.activeScreen {
 			case screenHome:
@@ -669,7 +666,7 @@ func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
 		g.drawIntroFrame(screen)
 		return
 	case screenHome:
-		applyHomeHardwareShowcase(screen, g.homeFrame, g.frame, g.scrollX, g.homeCursor)
+		applyHomeHardwareShowcase(screen, g.frame, g.scrollX, g.homeCursor, !g.seamlessHome)
 	case screenCDPlayer:
 		applyCDPlayerHardwareEffects(screen, g.frame, g.scrollX, g.cdBtnCursor)
 	case screenMemory:
@@ -680,7 +677,7 @@ func (g *cdBIOSGame) Draw(screen *chibiten.Screen) {
 
 var (
 	homeStaticLabels = [2]uiLabel{
-		{7, 18, tileFontCyan, "CHIBITEN UNIVERSAL CD BIOS"},
+		{7, 18, tileFontWhite, "CHIBITEN UNIVERSAL CD BIOS"},
 		{6, 26, tileFontCyan, "UP/DN:SELECT  A/START:OPEN"},
 	}
 	homeOptLabels = [homeOptCount]string{
@@ -737,7 +734,6 @@ func drawChibitenLogo(screen *chibiten.Screen, startRow uint8) {
 func (g *cdBIOSGame) drawHomeStatic(screen *chibiten.Screen) {
 	// Center the 38x16 (304x128 px) 3-palette Chibiten logo at cols 1..38, rows 1..16.
 	drawChibitenLogo(screen, 1)
-
 	// Version banner, rule, and static menu labels on the docked Window plane (rows 18..27).
 	drawLabelsOn(screen, chibiten.PlaneWindow, homeStaticLabels[:])
 	drawRuleOn(screen, chibiten.PlaneWindow, 4, 19, 32)
@@ -877,16 +873,8 @@ func (g *cdBIOSGame) drawMemoryDynamic(screen *chibiten.Screen) {
 
 	// 25-tile capacity bar on row 7 (each tile = 5 blocks, zero division).
 	var filled uint8
-	rem := g.mem.usedBlocks
-	for rem >= 5 {
-		rem -= 5
+	for rem := g.mem.usedBlocks + 4; rem >= 5; rem -= 5 {
 		filled++
-	}
-	if g.mem.usedBlocks > 0 && filled == 0 {
-		filled = 1
-	}
-	if filled > 25 {
-		filled = 25
 	}
 	for i := uint8(0); i < 25; i++ {
 		tile := tileBarEmpty

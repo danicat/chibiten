@@ -31,7 +31,7 @@ var biosSin64 = [64]int8{
 	-45, -41, -36, -30, -24, -19, -12, -6,
 }
 
-const biosIntroFrames = 24
+const biosIntroFrames = 32
 
 func sinLookup(idx uint32) int16 {
 	return int16(biosSin64[idx&63])
@@ -102,6 +102,8 @@ func resetFlatScreenEffects(screen *chibiten.Screen, frame uint32, scrollX int16
 
 // addStarSprite emits one 1x1 Palette-3 star sprite via AddSpriteRaw so the BIOS
 // binary only links AddSpriteRaw (saving ~600 B of ROM).
+//
+//go:noinline
 func addStarSprite(screen *chibiten.Screen, x, y int16, tile uint16, prio bool) {
 	attr := palette.OperatorSpriteAttr(tile, false, false, prio)
 	screen.AddSpriteRaw(x, y, 0, attr)
@@ -142,7 +144,7 @@ func emitLogoSparkles(screen *chibiten.Screen, frame uint32, yOff, mascotBob int
 
 // applyHomeHardwareShowcase drives Sega CD Model 2-inspired real-time 60 FPS VDP effects
 // on the Chibiten logo (Plane A above the docked Window menu):
-//   - Warp-ribbon strip reveal during the first 64 frames on screenHome.
+//   - Gentle horizontal cloud shimmer on rows 13..16.
 //   - Independent 2-tile VScroll: Chibiten floats gently on her cloud while the
 //     chrome "CHIBITEN" wordmark ripples across its columns.
 //   - Orbiting angel-sparkle hardware sprites around her halo and the logo star,
@@ -151,29 +153,13 @@ func emitLogoSparkles(screen *chibiten.Screen, frame uint32, yOff, mascotBob int
 //   - Real-time CRAM palette glint on the gold chrome wordmark and twinkling stars.
 //
 //go:noinline
-func applyHomeHardwareShowcase(screen *chibiten.Screen, homeFrame, frame uint32, scrollX int16, homeCursor uint8) {
+func applyHomeHardwareShowcase(screen *chibiten.Screen, frame uint32, scrollX int16, homeCursor uint8, showMenu bool) {
 	applyBackdropParallax(screen, frame, scrollX)
 
-	// 1. Cell-row HScroll on Plane A (Chibiten logo rows 1..16).
-	if homeFrame < biosIntroFrames {
-		for r := uint8(0); r < 28; r++ {
-			var off int16
-			if r >= 1 && r < 17 {
-				off = (sinLookup((homeFrame<<1)+uint32(r)*3) * int16(biosIntroFrames-homeFrame)) >> 5
-				if (r & 1) != 0 {
-					off = -off
-				}
-			}
-			screen.SetHScrollStripRange(chibiten.PlaneA, r, r+1, off)
-		}
-	} else {
-		if homeFrame == biosIntroFrames {
-			screen.SetHScrollStripRange(chibiten.PlaneA, 0, 28, 0)
-		}
-		for r := uint8(13); r < 17; r++ {
-			off := sinLookup((frame>>1)+uint32(r)*6) >> 5
-			screen.SetHScrollStripRange(chibiten.PlaneA, r, r+1, off)
-		}
+	// 1. Gentle cloud-row HScroll on Plane A (rows 13..16).
+	for r := uint8(13); r < 17; r++ {
+		off := sinLookup((frame>>1)+uint32(r)*6) >> 5
+		screen.SetHScrollStripRange(chibiten.PlaneA, r, r+1, off)
 	}
 
 	// 2. Per-2-tile-column VScroll on Plane A (cols 0..8 = mascot, cols 9..19 = wordmark)
@@ -195,9 +181,11 @@ func applyHomeHardwareShowcase(screen *chibiten.Screen, homeFrame, frame uint32,
 
 	// 4. Shadow/Highlight menu depth: frosted highlight pill on the active menu row
 	// and translucent shadow-glass backing on the unselected menu rows (cols 13..25).
-	for opt := uint8(0); opt < homeOptCount; opt++ {
-		rowY := int16(20+opt) << 3
-		emitSHRowBar(screen, 104, rowY, 13, opt == homeCursor)
+	if showMenu {
+		for opt := uint8(0); opt < homeOptCount; opt++ {
+			rowY := int16(20+opt) << 3
+			emitSHRowBar(screen, 104, rowY, 13, opt == homeCursor)
+		}
 	}
 
 	// 5. Real-time CRAM palette shimmer: metallic gold glint + twinkling starfield.

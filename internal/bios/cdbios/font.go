@@ -35,6 +35,7 @@ const (
 
 	tileSHHighlight uint16 = 378 // 4 tiles (378..381): Palette 3 Highlight operator (index 14)
 	tileSHShadow    uint16 = 382 // 4 tiles (382..385): Palette 3 Shadow operator (index 15)
+	tileSHSparkle   uint16 = 386 // 1 tile: soft 4-point star Highlight operator (zero square-box artifact)
 	tileRainbowBase uint16 = 394 // 6 tiles (394..399): 6-color Nyan-Cat rainbow ribbon bands
 
 	fontGlyphCount = 48
@@ -155,7 +156,7 @@ func loadUIAndFontTiles(screen *chibiten.Screen) {
 	tile[3*4+2] = uiColStarDim << 4
 	putTile(screen, tileStarDim, &tile)
 
-	clearTile(&tile)
+	fillTileSolid(&tile, 0)
 	tile[2*4+2] = uiColStarDim << 4
 	tile[3*4+1] = uiColStarDim
 	tile[3*4+2] = (uiColStarHi << 4) | uiColStarDim
@@ -163,7 +164,7 @@ func loadUIAndFontTiles(screen *chibiten.Screen) {
 	putTile(screen, tileStarBright, &tile)
 
 	// Horizontal divider rule.
-	clearTile(&tile)
+	fillTileSolid(&tile, 0)
 	for x := 0; x < 4; x++ {
 		tile[3*4+x] = (uiColBorder << 4) | uiColBorder
 		tile[4*4+x] = (uiColShadow << 4) | uiColShadow
@@ -172,7 +173,6 @@ func loadUIAndFontTiles(screen *chibiten.Screen) {
 
 	// Usage bar empty (tileBarEmpty) & full (tileBarFull) tiles.
 	for full := uint16(0); full < 2; full++ {
-		clearTile(&tile)
 		for row := 1; row < 7; row++ {
 			col := uiColDarkPanel
 			if full != 0 {
@@ -196,7 +196,7 @@ func loadUIAndFontTiles(screen *chibiten.Screen) {
 
 	// Equalizer bar tiles: levels 1..8 (colored green -> amber -> red).
 	for lvl := uint16(0); lvl < 8; lvl++ {
-		clearTile(&tile)
+		fillTileSolid(&tile, 0)
 		for row := int(7 - lvl); row < 8; row++ {
 			col := uiColGreen
 			if row <= 1 {
@@ -239,20 +239,17 @@ var rainbowCols = [6]uint8{uiColRed, uiColAmber, uiColGold, uiColGreen, uiColCya
 func loadFontBank(screen *chibiten.Screen, baseTile uint16, fgCol uint8) {
 	for g := 0; g < fontGlyphCount; g++ {
 		var tile [32]byte
-		for row := 0; row < 7; row++ {
-			bits := biosFontGlyphs[g][row]
-			for col := 0; col < 5; col++ {
-				if bits&(1<<uint(4-col)) != 0 {
-					// Subtle 1px drop shadow down-right.
-					setTilePixel(&tile, col+2, row+1, uiColShadow)
-				}
+		for pass := 0; pass < 2; pass++ {
+			dx, dy, c := 2, 1, uiColShadow
+			if pass != 0 {
+				dx, dy, c = 1, 0, fgCol
 			}
-		}
-		for row := 0; row < 7; row++ {
-			bits := biosFontGlyphs[g][row]
-			for col := 0; col < 5; col++ {
-				if bits&(1<<uint(4-col)) != 0 {
-					setTilePixel(&tile, col+1, row, fgCol)
+			for row := 0; row < 7; row++ {
+				bits := biosFontGlyphs[g][row]
+				for col := 0; col < 5; col++ {
+					if bits&(1<<uint(4-col)) != 0 {
+						setTilePixel(&tile, col+dx, row+dy, c)
+					}
 				}
 			}
 		}
@@ -260,24 +257,17 @@ func loadFontBank(screen *chibiten.Screen, baseTile uint16, fgCol uint8) {
 	}
 }
 
+//go:noinline
 func setTilePixel(tile *[32]byte, px, py int, col uint8) {
-	if px < 0 || px >= 8 || py < 0 || py >= 8 {
-		return
-	}
 	idx := py*4 + (px >> 1)
 	if px&1 == 0 {
 		tile[idx] = (tile[idx] & 0x0F) | (col << 4)
 	} else {
-		tile[idx] = (tile[idx] & 0xF0) | (col & 0x0F)
+		tile[idx] = (tile[idx] & 0xF0) | col
 	}
 }
 
-func clearTile(tile *[32]byte) {
-	for i := range tile {
-		tile[i] = 0
-	}
-}
-
+//go:noinline
 func fillTileSolid(tile *[32]byte, col uint8) {
 	v := (col << 4) | (col & 0x0F)
 	for i := range tile {
