@@ -48,7 +48,7 @@ func (v *Viewport) platformLoadScene(stamps, stampMap string) error {
 	}
 
 	mapBytes := StampMapByteSize(v.stampSize32, v.mapLarge)
-	if !v.stampsFitLayout(uint32(len(stamps))) || mapBytes > halmcd.WordRAM2MSize-mapOff {
+	if !v.stampsFitLayout(uint32(len(stamps))) || mapOff > halmcd.WordRAM2MSize || mapBytes > halmcd.WordRAM2MSize-mapOff {
 		return ErrInvalidScene
 	}
 

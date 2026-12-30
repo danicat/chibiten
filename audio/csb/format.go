@@ -483,18 +483,29 @@ func Decode(data []byte) (*Bank, error) {
 		}
 	}
 
-	// Songs
+	// Validate all directory bounds upfront so cross-section lookups in song and
+	// SFX parsing cannot index out of bounds.
 	songDirEnd := int(h.SongDirOff) + int(h.SongCount)*SongEntrySize
 	if songDirEnd > len(data) {
 		return nil, fmt.Errorf("csb: song directory out of bounds")
 	}
+	sfxDirEnd := int(h.SfxDirOff) + int(h.SfxCount)*SfxEntrySize
+	if sfxDirEnd > len(data) {
+		return nil, fmt.Errorf("csb: sfx directory out of bounds")
+	}
+	sampleDirEnd := int(h.SampleDirOff) + int(h.SampleCount)*SampleDescSize
+	if sampleDirEnd > len(data) {
+		return nil, fmt.Errorf("csb: sample directory out of bounds")
+	}
+
+	// Songs
 	songStarts := make([]int, h.SongCount)
 	for i := 0; i < int(h.SongCount); i++ {
 		songStarts[i] = int(binary.LittleEndian.Uint32(data[int(h.SongDirOff)+i*SongEntrySize:]))
 	}
 	for i := 0; i < int(h.SongCount); i++ {
 		st := songStarts[i]
-		if st+30 > len(data) {
+		if st < 0 || st > len(data) || len(data)-st < 30 {
 			return nil, fmt.Errorf("csb: song %d header out of bounds", i)
 		}
 		tickDiv := data[st+7]
@@ -558,10 +569,6 @@ func Decode(data []byte) (*Bank, error) {
 	}
 
 	// SFX
-	sfxDirEnd := int(h.SfxDirOff) + int(h.SfxCount)*SfxEntrySize
-	if sfxDirEnd > len(data) {
-		return nil, fmt.Errorf("csb: sfx directory out of bounds")
-	}
 	sfxStarts := make([]int, h.SfxCount)
 	for i := 0; i < int(h.SfxCount); i++ {
 		sfxStarts[i] = int(binary.LittleEndian.Uint32(data[int(h.SfxDirOff)+i*SfxEntrySize+4:]))
@@ -571,7 +578,7 @@ func Decode(data []byte) (*Bank, error) {
 		prio := data[descOff+0]
 		laneCount := int(data[descOff+1])
 		st := sfxStarts[i]
-		if st+laneCount*4 > len(data) {
+		if st < 0 || st > len(data) || len(data)-st < laneCount*4 {
 			return nil, fmt.Errorf("csb: sfx %d header out of bounds", i)
 		}
 		sfxEnd := len(data)
@@ -606,10 +613,6 @@ func Decode(data []byte) (*Bank, error) {
 	}
 
 	// Samples
-	sampleDirEnd := int(h.SampleDirOff) + int(h.SampleCount)*SampleDescSize
-	if sampleDirEnd > len(data) {
-		return nil, fmt.Errorf("csb: sample directory out of bounds")
-	}
 	for i := 0; i < int(h.SampleCount); i++ {
 		descOff := int(h.SampleDirOff) + i*SampleDescSize
 		off := int(binary.LittleEndian.Uint32(data[descOff+0 : descOff+4]))
@@ -617,7 +620,7 @@ func Decode(data []byte) (*Bank, error) {
 		rate := binary.LittleEndian.Uint16(data[descOff+8 : descOff+10])
 		codec := data[descOff+10]
 		loop := data[descOff+11] != 0
-		if off+length > len(data) {
+		if off < 0 || length < 0 || off > len(data) || length > len(data)-off {
 			return nil, fmt.Errorf("csb: sample %d payload out of bounds", i)
 		}
 		cp := make([]byte, length)

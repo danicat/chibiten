@@ -741,3 +741,17 @@ sfx "hit" {
 		}
 	})
 }
+
+func TestLexerRejectsNonASCIIWithoutInfiniteLoop(t *testing.T) {
+	inputs := []string{
+		"\xc3",
+		"café",
+		"à = 1",
+		"\xff\xfe",
+	}
+	for _, src := range inputs {
+		if _, err := ParseString("non_ascii.cmml", src); err == nil {
+			t.Fatalf("ParseString(%q) unexpectedly succeeded; want lexer error", src)
+		}
+	}
+}

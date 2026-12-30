@@ -405,3 +405,54 @@ func TestFlushDMALayoutPendingOverflowAndBulkAccounting(t *testing.T) {
 		t.Fatalf("LastFrameDMABytes after LoadTilesBulk = %d, want %d", got, 4*32)
 	}
 }
+
+func TestQueueTileDMA32IntegerOverflow(t *testing.T) {
+	var s Screen
+	s.resetAll()
+
+	assertPanic := func(name, wantMsg string, fn func()) {
+		t.Helper()
+		defer func() {
+			r := recover()
+			if r == nil {
+				t.Fatalf("%s: expected panic %q, got none", name, wantMsg)
+			}
+			if msg, ok := r.(string); !ok || msg != wantMsg {
+				t.Fatalf("%s: panic = %v, want %q", name, r, wantMsg)
+			}
+		}()
+		fn()
+	}
+
+	const truncMsg = "chibiten: QueueTileDMA source string truncated"
+
+	// 1. Exploit input trace: byteOff = 0xFFFFFFE0, tileCount = 1 overflows uint32 arithmetic
+	assertPanic("offset overflow wraparound to 0", truncMsg, func() {
+		s.QueueTileDMA32(1, "A", 0xFFFFFFE0, 1)
+	})
+
+	// 2. Max uint32 offset with 1 tile
+	assertPanic("max uint32 offset", truncMsg, func() {
+		s.QueueTileDMA32(1, "A", 0xFFFFFFFF, 1)
+	})
+
+	// 3. Normal truncated source string
+	assertPanic("truncated source", truncMsg, func() {
+		s.QueueTileDMA32(1, strings.Repeat("A", 31), 0, 1)
+	})
+
+	// 4. Legitimate call: exact length at offset 0
+	s.resetAll()
+	s.QueueTileDMA32(1, strings.Repeat("A", 32), 0, 1)
+	if s.dmaQueueLen != 1 {
+		t.Fatalf("expected 1 queued DMA entry, got %d", s.dmaQueueLen)
+	}
+
+	// 5. Legitimate call: large valid offset (>64 KB)
+	s.resetAll()
+	payload := strings.Repeat("B", 65536+32)
+	s.QueueTileDMA32(2, payload, 65536, 1)
+	if s.dmaQueueLen != 1 {
+		t.Fatalf("expected 1 queued DMA entry, got %d", s.dmaQueueLen)
+	}
+}

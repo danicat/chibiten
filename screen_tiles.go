@@ -132,7 +132,7 @@ func (s *Screen) QueueTileDMA32(dstTile uint16, src string, byteOff uint32, tile
 		panic("chibiten: QueueTileDMA destination tiles exceed active VRAM budget")
 	}
 	needBytes := byteOff + uint32(tileCount)*uint32(md.TileBytes)
-	if needBytes > uint32(len(src)) {
+	if needBytes < byteOff || uint(needBytes) > uint(len(src)) {
 		panic("chibiten: QueueTileDMA source string truncated")
 	}
 	if s.dmaQueueLen >= uint8(len(s.dmaQueue)) {

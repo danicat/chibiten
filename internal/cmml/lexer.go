@@ -16,7 +16,6 @@ package cmml
 
 import (
 	"fmt"
-	"unicode"
 )
 
 type tokenKind int
@@ -276,7 +275,7 @@ func isLetter(b byte) bool {
 }
 
 func isIdentStart(b byte) bool {
-	return isLetter(b) || b == '_' || unicode.IsLetter(rune(b))
+	return isLetter(b) || b == '_'
 }
 
 func isIdentCont(b byte) bool {

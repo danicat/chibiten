@@ -15,6 +15,8 @@
 package bake
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -763,5 +765,62 @@ func TestBakeDirective1024x512PlaneWindowXGCAnd8BitWAV(t *testing.T) {
 	}
 	if got := set.ByVar["trackBGM"].Audio.Data; len(got) != len(xgcBytes) {
 		t.Fatalf("XGC len = %d, want %d", len(got), len(xgcBytes))
+	}
+}
+
+func TestBakeDirectiveInvalidPaletteReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	pngPath := filepath.Join(dir, "tile.png")
+	writeDirectiveTestPNG(t, pngPath, 8, 8, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: 255, A: 255}
+	})
+
+	cases := []struct {
+		name string
+		spec DirectiveSpec
+	}{
+		{name: "plane", spec: DirectiveSpec{Kind: DirectivePlane, Plane: "A", Palette: 4}},
+		{name: "tileset", spec: DirectiveSpec{Kind: DirectiveTileset, Palette: 4}},
+		{name: "sprite", spec: DirectiveSpec{Kind: DirectiveSprite, Palette: 255}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := BakeDirectiveAssets([]DirectiveAssetInput{
+				{VarName: "asset", FilePath: pngPath, Spec: tc.spec},
+			}, DefaultMaxTilesPerScene)
+			if err == nil || !strings.Contains(err.Error(), "out of range") {
+				t.Fatalf("expected palette out-of-range error, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestGunzipBytesRejectsOversizedDecompression(t *testing.T) {
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatalf("gzip.NewWriterLevel: %v", err)
+	}
+	chunk := make([]byte, 1024*1024)
+	for i := 0; i < (maxGunzipBytes/(1024*1024))+1; i++ {
+		if _, err := gw.Write(chunk); err != nil {
+			t.Fatalf("gzip write: %v", err)
+		}
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+
+	_, err = gunzipBytes(buf.Bytes(), "bomb.vgz")
+	if err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+		t.Fatalf("expected oversized gzip error, got: %v", err)
+	}
+}
+
+func TestDecompressZX0EliasOverflowReturnsError(t *testing.T) {
+	// 15 bytes of zeros + 0x02 triggers 63 zero control bits in readElias.
+	exploit := []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02}
+	if _, err := DecompressZX0(exploit); err == nil {
+		t.Fatal("expected error for Elias gamma overflow stream, got nil")
 	}
 }

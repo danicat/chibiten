@@ -17,6 +17,7 @@ package bake
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 const zx0MaxOffset = 0x7F80 // 32640 bytes, matching salvador/format.h
@@ -373,7 +374,7 @@ func DecompressZX0(src []byte) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		if r.pos+length > len(r.src) {
+		if length <= 0 || length > len(r.src)-r.pos {
 			return fmt.Errorf("zx0: truncated literals (need %d, have %d)", length, len(r.src)-r.pos)
 		}
 		dst = append(dst, r.src[r.pos:r.pos+length]...)
@@ -384,6 +385,9 @@ func DecompressZX0(src []byte) ([]byte, error) {
 	copyMatch := func(offset, length int) error {
 		if offset <= 0 || offset > len(dst) {
 			return fmt.Errorf("zx0: invalid match offset %d at output len %d", offset, len(dst))
+		}
+		if length <= 0 {
+			return fmt.Errorf("zx0: invalid match length %d", length)
 		}
 		for i := 0; i < length; i++ {
 			dst = append(dst, dst[len(dst)-offset])
@@ -399,6 +403,9 @@ func DecompressZX0(src []byte) ([]byte, error) {
 		if msb == 256 {
 			return true, nil
 		}
+		if msb <= 0 || msb > (math.MaxInt32>>7) {
+			return false, fmt.Errorf("zx0: invalid match offset msb %d", msb)
+		}
 		if r.pos >= len(r.src) {
 			return false, errors.New("zx0: truncated match offset low byte")
 		}
@@ -411,6 +418,9 @@ func DecompressZX0(src []byte) ([]byte, error) {
 			v, err := r.readEliasPrefix()
 			if err != nil {
 				return false, err
+			}
+			if v >= math.MaxInt32 {
+				return false, errors.New("zx0: match length overflow")
 			}
 			length = v + 1
 		}
@@ -506,6 +516,9 @@ func (r *zx0Reader) readElias(inverted bool) (int, error) {
 		if inverted {
 			data ^= 1
 		}
+		if val > (math.MaxInt32-1)>>1 {
+			return 0, errors.New("zx0: elias gamma value overflow")
+		}
 		val = (val << 1) | data
 	}
 }
@@ -528,6 +541,9 @@ func (r *zx0Reader) readEliasPrefix() (int, error) {
 		data, err := r.readBit()
 		if err != nil {
 			return 0, err
+		}
+		if val > (math.MaxInt32-1)>>1 {
+			return 0, errors.New("zx0: elias gamma value overflow")
 		}
 		val = (val << 1) | data
 	}

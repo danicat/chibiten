@@ -591,6 +591,9 @@ func BakeDirectiveAssets(inputs []DirectiveAssetInput, maxTiles int) (*Directive
 
 		switch in.Spec.Kind {
 		case DirectivePlane:
+			if int(in.Spec.Palette) >= md.CRAMPalettes {
+				return nil, fmt.Errorf("bake: %s palette %d out of range 0..3", in.VarName, in.Spec.Palette)
+			}
 			plane, err := bakeDirectivePlane(in, rawBytes, assetID, pals[in.Spec.Palette], maxTiles, set)
 			if err != nil {
 				return nil, err
@@ -620,6 +623,9 @@ func BakeDirectiveAssets(inputs []DirectiveAssetInput, maxTiles int) (*Directive
 			}
 
 		case DirectiveTileset:
+			if int(in.Spec.Palette) >= md.CRAMPalettes {
+				return nil, fmt.Errorf("bake: %s palette %d out of range 0..3", in.VarName, in.Spec.Palette)
+			}
 			ts, err := bakeDirectiveTileset(in, rawBytes, assetID, pals[in.Spec.Palette], set.TilePool)
 			if err != nil {
 				return nil, err
@@ -629,6 +635,9 @@ func BakeDirectiveAssets(inputs []DirectiveAssetInput, maxTiles int) (*Directive
 			set.Tilesets = append(set.Tilesets, ts)
 
 		case DirectiveSprite:
+			if int(in.Spec.Palette) >= md.CRAMPalettes {
+				return nil, fmt.Errorf("bake: %s palette %d out of range 0..3", in.VarName, in.Spec.Palette)
+			}
 			sp, err := bakeDirectiveSprite(in, rawBytes, assetID, pals[in.Spec.Palette], set.TilePool)
 			if err != nil {
 				return nil, err
@@ -1097,15 +1106,20 @@ func bakeDirectiveSFX(in DirectiveAssetInput, rawBytes []byte, assetID uint16) (
 	return nil, fmt.Errorf("bake: sfx %s (%s) has unsupported format (expected .wav, .vgm, .vgz, or .json)", in.VarName, in.FilePath)
 }
 
+const maxGunzipBytes = 64 * 1024 * 1024 // 64 MiB safety cap against gzip decompression bombs
+
 func gunzipBytes(raw []byte, filename string) ([]byte, error) {
 	gr, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("bake: open gzip %q: %w", filename, err)
 	}
 	defer func() { _ = gr.Close() }()
-	out, err := io.ReadAll(gr)
+	out, err := io.ReadAll(io.LimitReader(gr, maxGunzipBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("bake: decompress %q: %w", filename, err)
+	}
+	if len(out) > maxGunzipBytes {
+		return nil, fmt.Errorf("bake: decompressed %q exceeds maximum size of %d bytes", filename, maxGunzipBytes)
 	}
 	return out, nil
 }

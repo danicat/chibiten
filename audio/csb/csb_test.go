@@ -877,3 +877,32 @@ func TestZ80DriverApplyMacroIgnoresNoneAndArpInSlot0(t *testing.T) {
 		t.Fatalf("Z80 applyMacro corrupted YM2612 TL registers for MacroNone/MacroArp: %v", got)
 	}
 }
+
+func TestDecodeRejectsOutOfBoundsDirectoryOffsets(t *testing.T) {
+	mkMalformed := func(sfxCount, sampleCount uint8, sfxDirOff, sampleDirOff uint16) []byte {
+		buf := make([]byte, 66)
+		copy(buf[0:4], "CSB1")
+		buf[5] = 1 // SongCount
+		buf[6] = sfxCount
+		buf[10] = sampleCount
+		binary.LittleEndian.PutUint16(buf[12:14], 32)           // FMPatchOff
+		binary.LittleEndian.PutUint16(buf[14:16], 32)           // PSGPatchOff
+		binary.LittleEndian.PutUint16(buf[16:18], 32)           // MacroTblOff
+		binary.LittleEndian.PutUint16(buf[18:20], 32)           // SongDirOff
+		binary.LittleEndian.PutUint16(buf[20:22], sfxDirOff)    // SfxDirOff
+		binary.LittleEndian.PutUint16(buf[22:24], sampleDirOff) // SampleDirOff
+		binary.LittleEndian.PutUint32(buf[32:36], 36)           // SongDir[0] = 36
+		return buf
+	}
+
+	t.Run("sfx_dir_oob", func(t *testing.T) {
+		if _, err := Decode(mkMalformed(1, 0, 0xFFFF, 0)); err == nil {
+			t.Fatal("expected error for out-of-bounds SfxDirOff, got nil")
+		}
+	})
+	t.Run("sample_dir_oob", func(t *testing.T) {
+		if _, err := Decode(mkMalformed(0, 1, 32, 0xFFFF)); err == nil {
+			t.Fatal("expected error for out-of-bounds SampleDirOff, got nil")
+		}
+	})
+}
