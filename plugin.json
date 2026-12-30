@@ -7,8 +7,8 @@
   "author": "Daniela Petruzalek",
   "repository": "https://github.com/danicat/chibiten",
   "suggestedPrompts": [
-    "Scaffold a new Chibiten Mega Drive game with chibiten init and verify it compiles to a .md ROM",
-    "Build a Native Dual-CPU Sega CD game with segacd, chibiten.toml, disc streaming, and chibiten verify",
-    "Audit my Chibiten game for Strict Hardware Go compliance, WRAM/PRG-RAM budgets, and top 68000 hotspots"
+    "Start a new Sega Mega Drive game in Go and build a playable ROM",
+    "Create a Sega CD game in Go with CD audio and verify the disc image builds",
+    "Check my retro game for console memory limits and slow performance spots"
   ]
 }
