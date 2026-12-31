@@ -66,7 +66,7 @@ func CheckFrameStateType(t types.Type, maxBytes uint32) (FrameLayout, error) {
 	}
 
 	var fields []FrameFieldLayout
-	size, align, err := layoutFrameType(t, "", 0, &fields)
+	size, align, err := layoutFrameType(t, "", 0, &fields, false)
 	if err != nil {
 		return FrameLayout{}, err
 	}
@@ -103,8 +103,9 @@ func frameErrLocation(path string) string {
 }
 
 // layoutFrameType mirrors internal/ir.LayoutType for ArchM68k / ArchSub68k
-// bit-for-bit while enforcing flat cross-CPU value-type rules.
-func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]FrameFieldLayout) (uint32, uint32, error) {
+// (sh2Align=false) and ArchSH2Master / ArchSH2Slave (sh2Align=true) while
+// enforcing flat cross-CPU value-type rules.
+func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]FrameFieldLayout, sh2Align bool) (uint32, uint32, error) {
 	if t == nil {
 		return 0, 0, fmt.Errorf("checker: %s has nil type", frameErrLocation(path))
 	}
@@ -120,6 +121,10 @@ func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]Fra
 		case types.Int16, types.Uint16:
 			return 2, 2, nil
 		case types.Int, types.Uint, types.Int32, types.Uint32:
+			if sh2Align {
+				// SH-2 requires 4-byte alignment for 32-bit MOV.L accesses.
+				return 4, 4, nil
+			}
 			// On 68000 (ArchM68k / ArchSub68k), int/uint/int32/uint32 are 4 bytes with 2-byte alignment.
 			return 4, 2, nil
 		case types.String:
@@ -159,7 +164,7 @@ func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]Fra
 		// Validate element type recursively and record prototype [0] element fields
 		// (without exploding Fields for every element) so divergent element structs
 		// across Main/Sub build tags are caught by compareFrameLayouts.
-		elemSize, elemAlign, err := layoutFrameType(ty.Elem(), elemPath, baseOffset, fields)
+		elemSize, elemAlign, err := layoutFrameType(ty.Elem(), elemPath, baseOffset, fields, sh2Align)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -185,7 +190,7 @@ func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]Fra
 			fPath := frameFieldPath(path, fName)
 
 			// Compute field size and alignment first (exact match to ir.LayoutType).
-			fSize, fAlign, err := layoutFrameType(f.Type(), fPath, 0, nil)
+			fSize, fAlign, err := layoutFrameType(f.Type(), fPath, 0, nil, sh2Align)
 			if err != nil {
 				return 0, 0, err
 			}
@@ -194,7 +199,7 @@ func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]Fra
 			}
 			// On 68000, enforce even 2-byte alignment on any multi-byte field
 			// to match ir.LayoutType and prevent 68000 Address Error exceptions.
-			if fSize >= 2 && fAlign < 2 {
+			if !sh2Align && fSize >= 2 && fAlign < 2 {
 				fAlign = 2
 			}
 			alignedOff := ir.AlignUp(offset, fAlign)
@@ -215,7 +220,7 @@ func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]Fra
 				// struct fields with their exact absolute offsets.
 				switch f.Type().Underlying().(type) {
 				case *types.Struct, *types.Array:
-					if _, _, err := layoutFrameType(f.Type(), fPath, absOff, fields); err != nil {
+					if _, _, err := layoutFrameType(f.Type(), fPath, absOff, fields, sh2Align); err != nil {
 						return 0, 0, err
 					}
 				}
@@ -225,7 +230,7 @@ func layoutFrameType(t types.Type, path string, baseOffset uint32, fields *[]Fra
 				maxAlign = fAlign
 			}
 		}
-		if offset >= 2 && maxAlign < 2 {
+		if !sh2Align && offset >= 2 && maxAlign < 2 {
 			maxAlign = 2
 		}
 		finalSize := ir.AlignUp(offset, maxAlign)

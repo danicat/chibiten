@@ -14,8 +14,6 @@
 
 package s32x
 
-import "github.com/danicat/chibiten/internal/hal/m32x"
-
 // Button represents a Mega Drive 3-button or 6-button controller bitmask
 // polled on Main-68K. Bit positions match input.Button identically.
 type Button uint16
@@ -151,13 +149,11 @@ func (c *MainContext) StreamDREQ(data []byte) (uint16, error) {
 }
 
 // MasterContext provides Master SH-2 access to the resolved SDRAM MemoryPlan,
-// the 32X FrameSurface, COMM4..7 inline payloads, uncached 0x26xxxxxx mailboxes,
-// DREQ-streamed bytes, and Slave SH-2 job dispatch.
+// the 32X FrameSurface, COMM4..7 inline payloads, and DREQ-streamed bytes.
 type MasterContext struct {
 	plan     ResolvedMemoryPlan
 	frameSeq uint32
 	surf     *FrameSurface
-	jobToken uint16
 	host     masterContextHost
 }
 
@@ -190,23 +186,8 @@ func (c *MasterContext) DREQChecksum() uint16 {
 	return c.platformDREQChecksum()
 }
 
-// ExtraMailbox returns the uncached 0x26xxxxxx SharedMailbox carved from
-// MemoryPlan.ExtraMailboxBytes (zero-size if unused).
-func (c *MasterContext) ExtraMailbox() m32x.SharedMailbox {
-	return m32x.SharedMailbox{
-		Base: c.plan.ExtraMailboxAddr,
-		Size: c.plan.ExtraMailboxSize,
-	}
-}
-
-// SetSlaveJob overrides the 16-bit job token dispatched to Slave SH-2 via COMM2
-// on this frame (defaults to uint16(frameSeq+1)).
-func (c *MasterContext) SetSlaveJob(job uint16) {
-	c.jobToken = job
-}
-
 // SlaveContext provides Slave SH-2 access to the resolved SDRAM MemoryPlan,
-// the 32X FrameSurface, the COMM2 job token, COMM4..7 payloads, and uncached mailboxes.
+// the 32X FrameSurface, the COMM2 job token, and COMM4..7 payloads.
 type SlaveContext struct {
 	plan     ResolvedMemoryPlan
 	frameSeq uint32
@@ -230,13 +211,4 @@ func (c *SlaveContext) JobToken() uint16 { return c.jobToken }
 // ReadPayload reads a 16-bit inline argument from COMM4..COMM7 (slot 0..3).
 func (c *SlaveContext) ReadPayload(slot uint8) uint16 {
 	return c.platformReadPayload(slot & 3)
-}
-
-// ExtraMailbox returns the uncached 0x26xxxxxx SharedMailbox carved from
-// MemoryPlan.ExtraMailboxBytes (zero-size if unused).
-func (c *SlaveContext) ExtraMailbox() m32x.SharedMailbox {
-	return m32x.SharedMailbox{
-		Base: c.plan.ExtraMailboxAddr,
-		Size: c.plan.ExtraMailboxSize,
-	}
 }

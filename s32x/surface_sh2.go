@@ -39,6 +39,23 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 	return &defaultSurface, nil
 }
 
+// attachSlaveFrameSurface binds the singleton FrameSurface for Slave SH-2
+// without reprogramming 32X VDP mode registers or resetting the Line Table
+// (which are owned by Master SH-2).
+func attachSlaveFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
+	normalizeConfig(&cfg)
+	if err := m32x.ValidateFramebufferBudget(m32x.BitmapMode(cfg.Mode), cfg.Width, cfg.Height, false); err != nil {
+		return nil, err
+	}
+	defaultSurface.mode = cfg.Mode
+	defaultSurface.width = cfg.Width
+	defaultSurface.height = cfg.Height
+	defaultSurface.priority = cfg.Priority
+	defaultSurface.shift = cfg.Shift
+	defaultSurface.cramDirty = false
+	return &defaultSurface, nil
+}
+
 // Init validates the 128 KB framebuffer budget, programs 32X VDP mode registers,
 // and initializes the linear Line Table for Packed 8-bit / Direct Color modes.
 func (s *FrameSurface) Init(cfg SurfaceConfig) error {

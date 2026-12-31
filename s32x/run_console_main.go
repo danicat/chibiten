@@ -17,7 +17,10 @@
 package s32x
 
 import (
+	"unsafe"
+
 	"github.com/danicat/chibiten/internal/hal/m32x"
+	"github.com/danicat/chibiten/internal/hal/md"
 	"github.com/danicat/chibiten/internal/hal/reg"
 )
 
@@ -34,7 +37,8 @@ func (c *MainContext) platformReadPayload(slot uint8) uint16 {
 }
 
 func (c *MainContext) platformStreamDREQ(data []byte) (uint16, error) {
-	return m32x.DREQStream68kBytes(data, 0)
+	_ = data
+	return 0, ErrNotSupported
 }
 
 func (c *MasterContext) platformReadPayload(slot uint8) uint16 {
@@ -64,26 +68,43 @@ func waitVBlankEdge68k() {
 
 // RunMain executes MainApp[F] on the Sega 32X Main-68K CPU.
 // Validates the 256 KB SDRAM MemoryPlan before entering the VBlank frame loop,
-// coordinating with Master SH-2 over COMM0/COMM1 and INTM doorbells.
+// polling Mega Drive joypads and coordinating with Master SH-2 over COMM0/COMM1
+// and INTM doorbells.
+//
+// Console builds currently require a zero-sized FrameState (struct{}) and
+// DMARingBytes == 0; use COMM4..7 payloads and hw/32x DREQ helpers for explicit
+// hardware cross-CPU transfers.
 func RunMain[F any](cfg Config, app MainApp[F]) error {
-	plan, err := cfg.Plan.Resolve(cfg.Plan.FrameStateBytes)
+	var frame F
+	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 || cfg.Plan.DMARingBytes > 0 {
+		return ErrNotSupported
+	}
+	plan, err := cfg.Plan.Resolve(0)
 	if err != nil {
 		return err
 	}
+	md.InitPads()
 	ctx := MainContext{plan: plan}
 	if err := app.Init(&ctx); err != nil {
 		return ErrMainInitFailed
 	}
 
 	var prevPad0, prevPad1 Button
-	var frame F
 	for {
 		waitVBlankEdge68k()
 		ctx.frameSeq++
+		p0, _, _ := md.ReadPad(0)
+		p1, _, _ := md.ReadPad(1)
+		pad0 := Button(p0)
+		pad1 := Button(p1)
 		in := InputSnapshot{
+			Pad0:     pad0,
+			Pad1:     pad1,
 			PrevPad0: prevPad0,
 			PrevPad1: prevPad1,
 		}
+		prevPad0 = pad0
+		prevPad1 = pad1
 		if err := app.Update(&ctx, in, &frame); err != nil {
 			return ErrMainUpdateFailed
 		}

@@ -16,7 +16,11 @@
 
 package s32x
 
-import "github.com/danicat/chibiten/internal/hal/m32x"
+import (
+	"unsafe"
+
+	"github.com/danicat/chibiten/internal/hal/m32x"
+)
 
 type mainContextHost struct{}
 type masterContextHost struct{}
@@ -54,8 +58,16 @@ func RunMain[F any](cfg Config, app MainApp[F]) error {
 // Validates the 256 KB SDRAM MemoryPlan, initializes the optional 32X FrameSurface,
 // waits for Main-68K COMM0 frame triggers, dispatches Slave SH-2 via COMM2+INTS,
 // renders Master's pass, waits for Slave ack on COMM3, and acks Main-68K on COMM1.
+//
+// Console builds currently require a zero-sized FrameState (struct{}) and
+// DMARingBytes == 0; use COMM4..7 payloads, uncached 0x26xxxxxx mailboxes, and
+// hw/32x DREQ helpers for explicit hardware cross-CPU transfers.
 func RunMaster[F any](cfg Config, app MasterApp[F]) error {
-	plan, err := cfg.Plan.Resolve(cfg.Plan.FrameStateBytes)
+	var frame F
+	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 || cfg.Plan.DMARingBytes > 0 {
+		return ErrNotSupported
+	}
+	plan, err := cfg.Plan.Resolve(0)
 	if err != nil {
 		return err
 	}
@@ -72,7 +84,6 @@ func RunMaster[F any](cfg Config, app MasterApp[F]) error {
 		return ErrMasterInitFailed
 	}
 
-	var frame F
 	var lastCmd uint16
 	for {
 		cmd, err := m32x.WaitMasterCommand(lastCmd, 0)
@@ -81,12 +92,11 @@ func RunMaster[F any](cfg Config, app MasterApp[F]) error {
 		}
 		lastCmd = cmd
 		ctx.frameSeq++
-		ctx.jobToken = cmd
 		m32x.DispatchMasterToSlave(cmd)
 		if err := app.Render(&ctx, &frame); err != nil {
 			return ErrMasterRenderFailed
 		}
-		if err := m32x.WaitSlaveAck(ctx.jobToken, 0); err != nil {
+		if err := m32x.WaitSlaveAck(cmd, 0); err != nil {
 			return err
 		}
 		if surf != nil {
@@ -98,19 +108,31 @@ func RunMaster[F any](cfg Config, app MasterApp[F]) error {
 }
 
 // RunSlave executes SlaveApp[F] on the Slave SH-2 CPU.
-// Validates the 256 KB SDRAM MemoryPlan, waits for Master SH-2 COMM2 job tokens,
-// renders Slave's pass, and acknowledges completion on COMM3.
+// Validates the 256 KB SDRAM MemoryPlan, attaches the optional 32X FrameSurface,
+// waits for Master SH-2 COMM2 job tokens, renders Slave's pass, and acknowledges
+// completion on COMM3.
 func RunSlave[F any](cfg Config, app SlaveApp[F]) error {
-	plan, err := cfg.Plan.Resolve(cfg.Plan.FrameStateBytes)
+	var frame F
+	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 {
+		return ErrNotSupported
+	}
+	plan, err := cfg.Plan.Resolve(0)
 	if err != nil {
 		return err
 	}
-	ctx := SlaveContext{plan: plan}
+	var surf *FrameSurface
+	if cfg.Surface.Mode != ModeBlank {
+		s, err := attachSlaveFrameSurface(cfg.Surface)
+		if err != nil {
+			return err
+		}
+		surf = s
+	}
+	ctx := SlaveContext{plan: plan, surf: surf}
 	if err := app.Init(&ctx); err != nil {
 		return ErrSlaveInitFailed
 	}
 
-	var frame F
 	var lastJob uint16
 	for {
 		job, err := m32x.WaitSlaveJob(lastJob, 0)

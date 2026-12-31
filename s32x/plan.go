@@ -23,9 +23,8 @@ const (
 	SDRAMUncachedBase         uint32 = m32x.SH2SDRAMUncachedBase // 0x26000000
 	CacheLineBytes            uint32 = m32x.SH2CacheLineBytes    // 16 B
 	AlignSH2Bytes             uint32 = 4                         // 32-bit SH-2 MOV.L alignment
-	DefaultStackBytes         uint32 = 4096                      // 4 KB default per-SH-2 stack
-	MinStackBytes             uint32 = 512                       // Minimum safe SH-2 stack
-	DefaultMaxFrameStateBytes uint32 = 16 * 1024                 // 16 KB default FrameState cap
+	DefaultStackBytes uint32 = 4096 // 4 KB default per-SH-2 stack
+	MinStackBytes     uint32 = 512  // Minimum safe SH-2 stack
 )
 
 // Error is a zero-allocation compile-time sentinel error compatible with Strict Hardware Go v1.
@@ -40,7 +39,6 @@ func (e Error) Error() string {
 const (
 	ErrNotSupported        Error = "s32x: operation is not supported on this target/CPU"
 	ErrInvalidConfig       Error = "s32x: invalid dual SH-2 configuration"
-	ErrInvalidMemoryPlan   Error = "s32x: invalid 256 KB SDRAM MemoryPlan"
 	ErrSDRAMOverflow       Error = "s32x: 256 KB SDRAM budget exceeded"
 	ErrFrameStateTooLarge  Error = "s32x: FrameState exceeds MemoryPlan.FrameStateBytes"
 	ErrStackTooSmall       Error = "s32x: SH-2 stack reservation below 512 B minimum"

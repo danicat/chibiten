@@ -353,6 +353,8 @@ func isHALOrEnginePkg(pkgPath string) bool {
 		pkgPath == "github.com/danicat/chibiten/input" ||
 		pkgPath == "github.com/danicat/chibiten/segacd" ||
 		strings.HasSuffix(pkgPath, "/chibiten/segacd") ||
+		pkgPath == "github.com/danicat/chibiten/s32x" ||
+		strings.HasSuffix(pkgPath, "/chibiten/s32x") ||
 		pkgPath == "github.com/danicat/chibiten/sram" ||
 		pkgPath == "github.com/danicat/chibiten/compress" ||
 		pkgPath == "github.com/danicat/chibiten/internal/engine" ||

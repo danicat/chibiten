@@ -79,7 +79,6 @@ var (
 	ErrMailboxUnaligned   = m32x.ErrMailboxUnaligned
 	ErrMailboxOutOfBounds = m32x.ErrMailboxOutOfBounds
 	ErrDREQInvalidLength  = m32x.ErrDREQInvalidLength
-	ErrDREQRVForbidden    = m32x.ErrDREQRVForbidden
 	ErrDREQTimeout        = m32x.ErrDREQTimeout
 	ErrCOMMTimeout        = m32x.ErrCOMMTimeout
 )

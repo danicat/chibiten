@@ -34,7 +34,6 @@ var (
 	ErrMailboxUnaligned      error = StaticError("m32x: shared mailbox address must be 16-byte cache-line aligned")
 	ErrMailboxOutOfBounds    error = StaticError("m32x: shared mailbox exceeds 256 KB SDRAM bounds")
 	ErrDREQInvalidLength     error = StaticError("m32x: DREQ transfer length must be non-zero and fit 16-bit word count")
-	ErrDREQRVForbidden       error = StaticError("m32x: setting RV=1 during gameplay stalls both SH-2 CPUs")
 	ErrDREQTimeout           error = StaticError("m32x: DREQ FIFO transfer timed out")
 	ErrCOMMTimeout           error = StaticError("m32x: COMM register handshake timed out")
 )

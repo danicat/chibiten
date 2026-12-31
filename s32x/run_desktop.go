@@ -309,22 +309,20 @@ func (r *HeadlessRunner[F]) Step(pad0, pad1 Button) error {
 	r.bus.comm[0] = cmdToken
 	r.bus.intmCount++
 
-	r.masterCtx.jobToken = cmdToken
 	if err := r.master.Render(&r.masterCtx, &masterCopy); err != nil {
 		return fmt.Errorf("%w: %v", ErrMasterRenderFailed, err)
 	}
 
 	// COMM2 job dispatch + INTS doorbell to Slave SH-2.
-	jobToken := r.masterCtx.jobToken
-	r.bus.comm[2] = jobToken
+	r.bus.comm[2] = cmdToken
 	r.bus.intsCount++
-	r.slaveCtx.jobToken = jobToken
+	r.slaveCtx.jobToken = cmdToken
 
 	if err := r.slave.Render(&r.slaveCtx, &slaveCopy); err != nil {
 		return fmt.Errorf("%w: %v", ErrSlaveRenderFailed, err)
 	}
 	// Slave ack on COMM3, Master ack to Main-68K on COMM1.
-	r.bus.comm[3] = jobToken
+	r.bus.comm[3] = cmdToken
 	r.bus.comm[1] = cmdToken
 
 	// Main-68K Mega Drive VDP presentation pass.
