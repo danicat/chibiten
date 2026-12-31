@@ -81,6 +81,57 @@ func TestPWMInitSubmitVolumeAndMixerParity(t *testing.T) {
 	}
 }
 
+func TestPWMInitBeforeSetActiveAudioMixerSyncsRateAndVolume(t *testing.T) {
+	ebitenhost.SetActiveAudioMixer(nil)
+	t.Cleanup(func() {
+		Stop()
+		ebitenhost.SetActiveAudioMixer(nil)
+	})
+
+	// Configure PWM at 11,025 Hz before any AudioMixer is bound.
+	if err := Init(LowSampleRate); err != nil {
+		t.Fatalf("Init(11025): %v", err)
+	}
+	Volume(180)
+
+	// Bind a fresh AudioMixer (whose default PWMSynth starts at 22,050 Hz / vol 255).
+	psg := ebitenhost.NewPSGSynth(44100)
+	ym := ebitenhost.NewYM2612Synth(44100)
+	mixer := ebitenhost.NewAudioMixer(psg, ym)
+	ebitenhost.SetActiveAudioMixer(mixer)
+
+	// Submit one 11,025 Hz frame (184 stereo pairs) and verify the mixer's PWMSynth
+	// adopts the exact configured 11,025 Hz cycle and volume without split-brain.
+	const pairsPerFrame = 184
+	buf := make([]int16, pairsPerFrame*2)
+	for i := 0; i < pairsPerFrame; i++ {
+		ph := 2.0 * math.Pi * 440.0 * float64(i) / float64(SampleRate())
+		s := int16(math.Sin(ph) * 24000)
+		buf[i*2] = s
+		buf[i*2+1] = -s
+	}
+	if n := Submit(buf); n != pairsPerFrame {
+		t.Fatalf("Submit = %d, want %d", n, pairsPerFrame)
+	}
+	if mixer.PWM().Cycle() != Cycle() || mixer.PWM().SampleRate() != SampleRate() {
+		t.Fatalf("mixer PWM rate/cycle = (%d Hz, cycle %d), want (%d Hz, cycle %d)",
+			mixer.PWM().SampleRate(), mixer.PWM().Cycle(), SampleRate(), Cycle())
+	}
+	if mixer.PWM().Volume() != 180 {
+		t.Fatalf("mixer PWM volume = %d, want 180", mixer.PWM().Volume())
+	}
+	out := make([]int16, 735*2)
+	mixer.RenderPCM16(out)
+	var sumSq float64
+	for i := 0; i < 735; i++ {
+		l := float64(out[i*2]) / 32768.0
+		sumSq += l * l
+	}
+	if math.Sqrt(sumSq/735.0) < 0.04 {
+		t.Fatalf("expected active synced 11,025 Hz PWM RMS >= 0.04")
+	}
+}
+
 func TestParseCPWMBank(t *testing.T) {
 	// Build a minimal valid 1-clip stereo CPWM bank.
 	dataOff := uint32(BankHeaderBytes + BankClipEntryBytes)

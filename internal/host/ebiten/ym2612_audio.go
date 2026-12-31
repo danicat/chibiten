@@ -1279,13 +1279,6 @@ func (m *AudioMixer) PWM() *PWMSynth {
 	return p
 }
 
-// SetPWM replaces the software Sega 32X stereo PWM synthesizer mixed by this AudioMixer.
-func (m *AudioMixer) SetPWM(p *PWMSynth) {
-	m.renderMu.Lock()
-	defer m.renderMu.Unlock()
-	m.pwm = p
-}
-
 var (
 	activeMixerMu sync.RWMutex
 	activeMixer   *AudioMixer

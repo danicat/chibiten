@@ -30,63 +30,21 @@ const (
 // Static double-buffer SDRAM backing store (accessed uncached via 0x26xxxxxx)
 // plus a 2048-pair ring buffer decoupling CPU frame rate from 60 Hz DMAC swaps.
 var (
-	pwmDMABuf     [2*int(MaxHalfFrames)*4 + 4]byte
-	pwmRing       [pwmRingCap]uint32
-	pwmRingHead   uint32
-	pwmRingTail   uint32
-	pwmBufAddr    [2]uint32
-	pwmHalfLen    uint16
-	pwmCycle      uint16
-	pwmSilenceW   uint32
-	pwmActiveBuf  uint8
-	pwmRunning    bool
-	pwmBackFilled bool
-	pwmUnderruns  uint32
-	pwmOverruns   uint32
+	pwmDMABuf   [2*int(MaxHalfFrames)*4 + 4]byte
+	pwmRing     [pwmRingCap]uint32
+	pwmRingHead uint32
+	pwmRingTail uint32
+	pwmHalfLen  uint16
+	pwmFeeder   m32x.PWMDMACFeeder
 )
 
-func fillHalfFromRing(bufIdx uint8) {
-	dst := pwmBufAddr[bufIdx&1]
-	head := pwmRingHead
-	tail := pwmRingTail
-	avail := tail - head
-	if avail == 0 {
-		pwmUnderruns++
-	}
-	n := uint32(pwmHalfLen)
-	for i := uint32(0); i < n; i++ {
-		w := pwmSilenceW
-		if head != tail {
-			w = pwmRing[head&pwmRingMask]
-			head++
-		}
-		reg.Write32(dst+i*4, w)
-	}
-	pwmRingHead = head
-}
-
-func armPWMDMAC(bufIdx uint8) {
-	reg.Write32(m32x.SH2DMACCHCR1, 0)
-	reg.Write32(m32x.SH2DMACSAR1, pwmBufAddr[bufIdx&1])
-	reg.Write32(m32x.SH2DMACDAR1, m32x.SH2PWML)
-	reg.Write32(m32x.SH2DMACTCR1, uint32(pwmHalfLen))
-	reg.Write32(m32x.SH2DMACCHCR1, m32x.DMACCHCR1PWMStereo|m32x.DMACCHCRIE)
-}
-
 func servicePWMDMAC() bool {
-	if !pwmRunning {
+	if !pwmFeeder.Service() {
 		return false
 	}
-	chcr := reg.Read32(m32x.SH2DMACCHCR1)
-	if (chcr & m32x.DMACCHCRTE) == 0 {
-		return false
-	}
-	// Swap to the already-filled back buffer and immediately re-arm DMAC Channel 1,
-	// then refill the just-completed buffer from pwmRing for the next cycle.
-	doneBuf := pwmActiveBuf
-	pwmActiveBuf ^= 1
-	armPWMDMAC(pwmActiveBuf)
-	fillHalfFromRing(doneBuf)
+	// Refill the just-completed buffer (now the back buffer) from pwmRing
+	// so it is ready before the next DMAC Channel 1 transfer finishes.
+	pwmRingHead = pwmFeeder.FillBackBufferFromRing(pwmRing[:], pwmRingHead, pwmRingTail, pwmRingMask)
 	return true
 }
 
@@ -98,7 +56,7 @@ func servicePWMDMAC() bool {
 func handlePWMIRQ() {
 	m32x.ClearSH2PWMIRQ()
 	m32x.ClearSH2VBlankIRQ()
-	if !pwmRunning {
+	if !pwmFeeder.Running() {
 		return
 	}
 	// Loop 1..1 keeps handlePWMIRQ non-inlined by the IR inliner so its symbol
@@ -108,7 +66,7 @@ func handlePWMIRQ() {
 	}
 }
 
-func platformInit(sampleRate uint32, cycle uint16) error {
+func platformInit(sampleRate uint32, _ uint16) error {
 	half := uint16(sampleRate / 60)
 	if half == 0 {
 		half = 1
@@ -121,48 +79,20 @@ func platformInit(sampleRate uint32, cycle uint16) error {
 	buf0 := m32x.ToUncachedSDRAM(aligned)
 	buf1 := buf0 + uint32(half)*4
 
-	center := m32x.PWMCenterValue(cycle)
-	silence := m32x.PackPWMStereoWord(center, center)
-
-	pwmBufAddr[0] = buf0
-	pwmBufAddr[1] = buf1
 	pwmHalfLen = half
-	pwmCycle = cycle
-	pwmSilenceW = silence
-	pwmActiveBuf = 0
 	pwmRingHead = 0
 	pwmRingTail = 0
-	pwmUnderruns = 0
-	pwmOverruns = 0
-	pwmBackFilled = false
-	pwmRunning = true
 
-	// Prime both uncached SDRAM half-buffers with DC center silence.
-	for i := uint32(0); i < uint32(half); i++ {
-		reg.Write32(buf0+i*4, silence)
-		reg.Write32(buf1+i*4, silence)
+	pwmFeeder.EnableDMACIRQ(m32x.SH2DMAC1IRQVector)
+	if err := pwmFeeder.Init(sampleRate, buf0, buf1, half); err != nil {
+		return err
 	}
 
-	// Configure 32X PWM hardware: stereo L/R, RTP=1 (DREQ1), TM=1.
-	m32x.ConfigurePWM(m32x.PWMConfig{
-		Cycle:   cycle,
-		Control: m32x.PWMCtrlStereo | m32x.PWMCtrlRTP | (1 << m32x.PWMCtrlTMShift),
-	})
-	m32x.ClearSH2PWMIRQ()
-	m32x.WritePWMStereo(center, center)
-
-	// Enable SH-2 DMAC Channel 1 with external DREQ1 + Transfer-End IRQ (Vector 72),
-	// plus 32X VBlank IRQ (Vector 70) so 60 Hz double-buffer swaps never stall even
-	// during multi-VBlank SH-2 rendering passes.
-	reg.Write8(m32x.SH2DMACDRCR1, 0)
-	reg.Write32(m32x.SH2DMACDMAOR, m32x.DMACDMAORDME)
-	reg.Write32(m32x.SH2DMACVCRDMA1, uint32(m32x.SH2DMAC1IRQVector))
-	ipra := reg.Read16(m32x.SH2INTCIPRA)
-	reg.Write16(m32x.SH2INTCIPRA, (ipra&^0x0F00)|m32x.SH2INTCDMACPrio)
+	// Enable 32X VBlank IRQ (Vector 70) in addition to DMAC1 TE IRQ (Vector 72)
+	// so 60 Hz double-buffer swaps never stall during multi-VBlank SH-2 rendering.
 	m32x.ClearSH2VBlankIRQ()
 	mask := reg.Read16(m32x.SH2IntMask)
 	reg.Write16(m32x.SH2IntMask, mask|m32x.SH2IntMaskVBlank)
-	armPWMDMAC(0)
 
 	// Keep handlePWMIRQ symbol live (pwmHalfLen is a mutable global so the
 	// compiler cannot constant-fold this branch away).
@@ -174,17 +104,16 @@ func platformInit(sampleRate uint32, cycle uint16) error {
 }
 
 func platformSubmit(samples []int16, vol uint8) int {
-	if !pwmRunning {
+	if !pwmFeeder.Running() {
 		return 0
 	}
 	pairs := len(samples) / 2
-	cycle := pwmCycle
+	cycle := pwmFeeder.Cycle()
 	accepted := 0
 	reg.DisableInterrupts()
 	tail := pwmRingTail
 	for i := 0; i < pairs; i++ {
 		if (tail - pwmRingHead) >= pwmRingCap {
-			pwmOverruns += uint32(pairs - i)
 			break
 		}
 		l := m32x.EncodePWMSample(m32x.ScalePWMSample(samples[i*2], vol), cycle)
@@ -194,9 +123,8 @@ func platformSubmit(samples []int16, vol uint8) int {
 		accepted++
 	}
 	pwmRingTail = tail
-	if !pwmBackFilled && (pwmRingTail-pwmRingHead) >= uint32(pwmHalfLen) {
-		fillHalfFromRing(pwmActiveBuf ^ 1)
-		pwmBackFilled = true
+	if !pwmFeeder.BackBufferReady() && (pwmRingTail-pwmRingHead) >= uint32(pwmHalfLen) {
+		pwmRingHead = pwmFeeder.FillBackBufferFromRing(pwmRing[:], pwmRingHead, pwmRingTail, pwmRingMask)
 	}
 	servicePWMDMAC()
 	reg.EnableInterrupts()
@@ -206,7 +134,7 @@ func platformSubmit(samples []int16, vol uint8) int {
 func platformSetVolume(_ uint8) {}
 
 func platformService() bool {
-	if !pwmRunning {
+	if !pwmFeeder.Running() {
 		return false
 	}
 	reg.DisableInterrupts()
@@ -216,15 +144,15 @@ func platformService() bool {
 }
 
 func platformQueued() int {
-	if !pwmRunning {
+	if !pwmFeeder.Running() {
 		return 0
 	}
 	return int(pwmRingTail - pwmRingHead)
 }
 
 func platformStop() {
-	reg.Write32(m32x.SH2DMACCHCR1, 0)
-	reg.Write16(m32x.SH2PWMCtrl, 0)
-	m32x.ClearSH2PWMIRQ()
-	pwmRunning = false
+	pwmFeeder.Stop()
+	mask := reg.Read16(m32x.SH2IntMask)
+	reg.Write16(m32x.SH2IntMask, mask&^m32x.SH2IntMaskVBlank)
+	m32x.ClearSH2VBlankIRQ()
 }

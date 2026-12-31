@@ -25,59 +25,90 @@ import (
 var (
 	desktopMu       sync.Mutex
 	fallbackPWMSyn  *ebitenhost.PWMSynth
+	configuredSynth *ebitenhost.PWMSynth
+	configuredRate  uint32
+	configuredVol   uint8 = 255
 )
 
-func activeSynth() *ebitenhost.PWMSynth {
+func activeSynthLocked() *ebitenhost.PWMSynth {
 	if s := ebitenhost.ActivePWMSynth(); s != nil {
 		return s
 	}
-	desktopMu.Lock()
-	defer desktopMu.Unlock()
 	if fallbackPWMSyn == nil {
 		fallbackPWMSyn = ebitenhost.NewPWMSynth(44100)
 	}
 	return fallbackPWMSyn
 }
 
+// syncedSynth returns the currently active PWMSynth and lazily propagates the
+// configured sample rate and volume if the active AudioMixer changed after Init
+// (for example, when pwm.Init runs before SetActiveAudioMixer).
+func syncedSynth() *ebitenhost.PWMSynth {
+	desktopMu.Lock()
+	defer desktopMu.Unlock()
+	s := activeSynthLocked()
+	if configuredRate != 0 && s != configuredSynth {
+		_ = s.Init(configuredRate)
+		s.SetVolume(configuredVol)
+		configuredSynth = s
+	}
+	return s
+}
+
 func platformInit(sampleRate uint32, _ uint16) error {
-	s := activeSynth()
+	desktopMu.Lock()
+	defer desktopMu.Unlock()
+	s := activeSynthLocked()
 	if err := s.Init(sampleRate); err != nil {
 		return err
 	}
 	s.SetVolume(curVolume)
+	configuredSynth = s
+	configuredRate = sampleRate
+	configuredVol = curVolume
 	return nil
 }
 
 func platformSubmit(samples []int16, vol uint8) int {
-	s := activeSynth()
+	s := syncedSynth()
 	s.SetVolume(vol)
 	return s.Submit(samples)
 }
 
 func platformSetVolume(vol uint8) {
-	if s := ebitenhost.ActivePWMSynth(); s != nil {
-		s.SetVolume(vol)
-	}
 	desktopMu.Lock()
-	if fallbackPWMSyn != nil {
-		fallbackPWMSyn.SetVolume(vol)
+	configuredVol = vol
+	s := activeSynthLocked()
+	if configuredRate != 0 && s != configuredSynth {
+		_ = s.Init(configuredRate)
+		configuredSynth = s
 	}
+	fb := fallbackPWMSyn
 	desktopMu.Unlock()
+
+	s.SetVolume(vol)
+	if fb != nil && fb != s {
+		fb.SetVolume(vol)
+	}
 }
 
 func platformService() bool { return false }
 
 func platformQueued() int {
-	return activeSynth().QueuedPairs()
+	return syncedSynth().QueuedPairs()
 }
 
 func platformStop() {
+	desktopMu.Lock()
+	configuredRate = 0
+	configuredSynth = nil
+	fb := fallbackPWMSyn
+	desktopMu.Unlock()
+
 	if s := ebitenhost.ActivePWMSynth(); s != nil {
 		s.Silence()
 	}
-	desktopMu.Lock()
-	if fallbackPWMSyn != nil {
-		fallbackPWMSyn.Silence()
+	if fb != nil {
+		fb.Silence()
 	}
-	desktopMu.Unlock()
 }

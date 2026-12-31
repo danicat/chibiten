@@ -356,3 +356,35 @@ func TestPWMDMACFeederDoubleBuffer(t *testing.T) {
 		t.Fatalf("Stop did not disable DMAC1/PWM: CHCR1=0x%X PWMCtrl=0x%X", bus.chcr1, bus.pwmCtrl)
 	}
 }
+
+func TestPWMDMACFeederFillBackBufferFromRing(t *testing.T) {
+	bus := &mockPWMBus{}
+	prev := reg.SetTestBus(bus)
+	defer reg.SetTestBus(prev)
+
+	var f PWMDMACFeeder
+	buf0 := SH2SDRAMUncachedBase + 0x1000
+	buf1 := SH2SDRAMUncachedBase + 0x2000
+	if err := f.Init(22050, buf0, buf1, 4); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	var ring [8]uint32
+	ring[0] = PackPWMStereoWord(100, 900)
+	ring[1] = PackPWMStereoWord(200, 800)
+	head := f.FillBackBufferFromRing(ring[:], 0, 2, 7)
+	if head != 2 || !f.BackBufferReady() {
+		t.Fatalf("FillBackBufferFromRing head=%d ready=%v, want 2/true", head, f.BackBufferReady())
+	}
+
+	_ = bus.runDMACTransfer()
+	if !f.Service() {
+		t.Fatal("expected Service to swap to buf1")
+	}
+	got := bus.runDMACTransfer()
+	center := PWMCenterValue(f.Cycle())
+	if len(got) != 4 || got[0] != [2]uint16{100, 900} || got[1] != [2]uint16{200, 800} ||
+		got[2] != [2]uint16{center, center} || got[3] != [2]uint16{center, center} {
+		t.Fatalf("unexpected ring-fed pairs: %v (center=%d)", got, center)
+	}
+}

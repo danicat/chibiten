@@ -57,8 +57,8 @@ var pwmChordStepR = [4][4]uint32{
 	{187888, 223696, 251088, 335160}, // Act 3: B4, D5, E5, A5
 }
 
-// SynthesizePWMFrame generates 368 interleaved stereo int16 samples (1 NTSC 60 Hz
-// frame at 22,050 Hz) with smooth L/R stereo panning, harmonic chord motion, and
+// SynthesizePWMFrame generates 184 stereo pairs (368 interleaved int16 samples,
+// 1 NTSC 60 Hz frame at 11,025 Hz) with smooth L/R stereo panning, harmonic chord
 // a punchy stereo sub-pulse synced to tick and act.
 func (s *PWMSynthState) SynthesizePWMFrame(tick uint32, act uint16, dst *[PWMFrameSamples]int16) {
 	a := int(act & 3)

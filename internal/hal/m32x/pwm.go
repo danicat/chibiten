@@ -36,19 +36,13 @@ const (
 	PWMFIFOFullFlag  uint16 = 1 << 15 // Read-only: FIFO full
 )
 
-// Hitachi SH7604 (SH-2) on-chip DMAC registers used for PWM DREQ1 transfers.
+// Hitachi SH7604 (SH-2) on-chip DMAC Channel 1 registers used for PWM DREQ1 transfers.
 const (
-	SH2DMACDRCR0   uint32 = 0xFFFFFE71 // DMA Request/Response Selection 0 (8-bit)
 	SH2DMACDRCR1   uint32 = 0xFFFFFE72 // DMA Request/Response Selection 1 (8-bit, 0 = external DREQ1)
-	SH2DMACSAR0    uint32 = 0xFFFFFF80 // Channel 0 Source Address (32-bit)
-	SH2DMACDAR0    uint32 = 0xFFFFFF84 // Channel 0 Destination Address (32-bit)
-	SH2DMACTCR0    uint32 = 0xFFFFFF88 // Channel 0 Transfer Count (32-bit)
-	SH2DMACCHCR0   uint32 = 0xFFFFFF8C // Channel 0 Control (32-bit)
 	SH2DMACSAR1    uint32 = 0xFFFFFF90 // Channel 1 Source Address (32-bit)
 	SH2DMACDAR1    uint32 = 0xFFFFFF94 // Channel 1 Destination Address (32-bit)
 	SH2DMACTCR1    uint32 = 0xFFFFFF98 // Channel 1 Transfer Count (32-bit)
 	SH2DMACCHCR1   uint32 = 0xFFFFFF9C // Channel 1 Control (32-bit)
-	SH2DMACVCRDMA0 uint32 = 0xFFFFFFA0 // Channel 0 Vector Number (32-bit)
 	SH2DMACVCRDMA1 uint32 = 0xFFFFFFA8 // Channel 1 Vector Number (32-bit)
 	SH2DMACDMAOR   uint32 = 0xFFFFFFB0 // DMA Operation Register (32-bit)
 	SH2INTCIPRA    uint32 = 0xFFFFFEE2 // INTC Interrupt Priority A (16-bit, bits 11..8 = DMAC priority)
@@ -342,6 +336,9 @@ func (f *PWMDMACFeeder) EnableDMACIRQ(vector uint8) {
 	f.dmacVector = vector
 }
 
+// Running reports whether the PWM DMAC feeder is currently active.
+func (f *PWMDMACFeeder) Running() bool { return f.running }
+
 // Cycle returns the programmed 12-bit PWM cycle value.
 func (f *PWMDMACFeeder) Cycle() uint16 { return f.cycle }
 
@@ -396,6 +393,29 @@ func (f *PWMDMACFeeder) WriteBackBuffer(samples []int16, vol uint8) int {
 	}
 	f.backReady = true
 	return pairs
+}
+
+// FillBackBufferFromRing drains up to halfFrames packed 32-bit stereo words
+// from a power-of-2 ring buffer into the inactive back buffer, padding any
+// remaining tail with DC center silence, marks the back buffer ready for DMAC
+// swap, and returns the updated ring head index.
+func (f *PWMDMACFeeder) FillBackBufferFromRing(ring []uint32, head, tail, mask uint32) uint32 {
+	if !f.running || f.halfFrames == 0 {
+		return head
+	}
+	dst := f.bufAddr[f.activeBuf^1]
+	silence := PackPWMStereoWord(f.center, f.center)
+	n := uint32(f.halfFrames)
+	for i := uint32(0); i < n; i++ {
+		w := silence
+		if head != tail {
+			w = ring[head&mask]
+			head++
+		}
+		reg.Write32(dst+i*4, w)
+	}
+	f.backReady = true
+	return head
 }
 
 // HandleIRQ services a PWM or DMAC Channel 1 interrupt: clears the PWM IRQ

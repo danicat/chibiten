@@ -220,34 +220,6 @@ func (s *PWMSynth) Submit(samples []int16) int {
 	return accepted
 }
 
-// SubmitRawPulseWidths pushes already-quantized 12-bit [L0, R0, ...] hardware
-// PWM pulse widths directly into the stereo ring buffer.
-func (s *PWMSynth) SubmitRawPulseWidths(lrPulses []uint16) int {
-	pairs := len(lrPulses) / 2
-	if pairs == 0 {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.enabled {
-		s.enabled = true
-	}
-	s.hasSubmitted = true
-	accepted := 0
-	for i := 0; i < pairs; i++ {
-		if s.ringLen >= pwmRingCapPairs {
-			s.overruns += uint32(pairs - i)
-			break
-		}
-		tail := (s.ringHead + s.ringLen) % pwmRingCapPairs
-		s.ring[tail][0] = lrPulses[i*2] & m32x.PWMCycleMask
-		s.ring[tail][1] = lrPulses[i*2+1] & m32x.PWMCycleMask
-		s.ringLen++
-		accepted++
-	}
-	return accepted
-}
-
 func (s *PWMSynth) decodePulseLocked(pw uint16) float64 {
 	if pw == 0 || s.cycle < 4 {
 		return 0

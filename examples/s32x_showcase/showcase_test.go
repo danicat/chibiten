@@ -68,7 +68,7 @@ func TestS32XShowcaseDesktopAllActs(t *testing.T) {
 	}
 
 	// Verify live Desktop Ebitengine AudioMixer produces active stereo PWM + FM + PSG audio.
-	// Step one more frame (which submits 368 PWM pairs) and render from a fresh PCM slice.
+	// Synthesize one frame (184 stereo PWM pairs at 11,025 Hz) and render from a fresh PCM slice.
 	var synth render.PWMSynthState
 	var pwmBuf [render.PWMFrameSamples]int16
 	synth.SynthesizePWMFrame(app.tick, 0, &pwmBuf)
