@@ -56,7 +56,7 @@ Players choose their own route through the five realms. Collecting Soul Fragment
 | :--- | :--- | :--- |
 | **Eclipse Unbroken** *(Early / Hard Path)* | Challenge Mugen Thanatos after claiming only 3 Soul Fragments | Sophie forces the eclipse back long enough to escape, but the Astral Vessel remains fractured; bittersweet twilight epilogue. |
 | **Dawn of Quiet Memory** *(Standard)* | Claim all 5 Realm Soul Fragments and defeat Mugen Thanatos | The four humours and Aether return to harmony; Sophie returns to Tokyo at sunrise, carrying Paprika's silver crescent charm. |
-| **Infinite Angel — Paprika's Promise** *(True Ending)* | Claim all 5 Soul Fragments, defeat at least 4 Hidden Bosses, and awaken the *Paprikat* bond before the Final Boss | Unlocks the extended 24 FPS anime Ending sequence: Sophie and Paprika's final transformation shatters the pale veil, closing on a quiet sunlit window where Paprika's warmth lingers forever. |
+| **Infinite Angel — Paprika's Promise** *(True Ending)* | Claim all 5 Soul Fragments, defeat at least 4 of the 6 Hidden Bosses—including **Neuro-Astral** in Level 5 to obtain the *Crescent Starlight Bell*—then rest with Paprika at **Aion's Whisper** (Level 5 Threshold Shrine) before entering the throne room to awaken the *Paprikat* bond | Unlocks the extended 24 FPS anime Ending sequence: Sophie and Paprika's final transformation shatters the pale veil, closing on a quiet sunlit window where Paprika's warmth lingers forever. |
 
 ---
 
@@ -95,7 +95,7 @@ Inspired by *Hiryu no Ken* and *Magic Knight Rayearth*, Sophie's sword and bikin
 | **4. Choleric Aegis** | Yellow Bile Soul Fragment | Burnished brass-and-amber sun-plate armor, twin flame pauldrons, heavy blazing claymore | Guard-breaking heavy swings; *Solar Cleave* eruption | **Ignis Wall-Kick & Cracked-Wall Smash** |
 | **5. Melancholic Nocturne** | Black Bile Soul Fragment | Deep indigo-and-obsidian gothic armor, silver filigree cape, crescent greatsword | High critical rate; absorbs shadow projectiles into MP | **Gravity Anchor** (walk on heavy-gravity ceilings & resist wind) |
 | **6. Celestial Aether** | Aether Soul Fragment | Iridescent pearl-and-violet prism bikini armor, floating halo rings, twin energy wings | Twin-edged astral blade; *Starlight Rain* multi-hit Soul Art | **Astral Double-Jump & Prism-Rift Phase** |
-| **7. Mugen Tenshi Paprikat** | Final Boss Stage 3 / True Path | Luminous midnight-black, gold, and starlight angelic armor with cosmic wings; Paprika fights in tandem | Combines all elemental bonuses; zero-cost *Infinite Promise* finisher | Full aerial hover during the final climax |
+| **7. Mugen Tenshi Paprikat** | Final Boss Stage 3 (full transformation when the *Paprikat* bond is awakened at Aion's Whisper; brief climax burst on Standard Path) | Luminous midnight-black, gold, and starlight angelic bikini armor with cosmic wings; Paprika fights in tandem | Combines all elemental bonuses; zero-cost *Infinite Promise* finisher | Full aerial hover during the final climax |
 
 ### 3.3 Paprika (Black Cat Familiar)
 
@@ -157,7 +157,7 @@ flowchart TD
 ### 4.3 RPG Progression, Loot & Saving
 
 - **XP & Leveling (Levels 1–50):** Every slain enemy awards XP and triggers a crisp arcade damage pop-up. Leveling restores 25% HP/MP and raises five core stats: `STR` (sword damage), `VIT` (max HP & defense), `INT` (Soul Art power & MP regen), `AGI` (dash cooldown & move speed), and `LCK` (drop rate & critical chance).
-- **Item Drops & Equipment:** Every regular enemy has a common drop (healing snacks, MP phials, Gold) and a rare drop (elemental rings, ribbons, Paprika collars, relic blades). Equipment slots: **Active Armor Form**, **Sword Relic**, **Ribbon/Cape**, **2 Accessory Rings**, and **Paprika Charm**.
+- **Item Drops & Equipment:** Every regular enemy has a common drop (healing snacks, MP phials, Gold) and a rare drop (elemental rings, ribbons, Paprika collars, tempering shards). Equipment slots: **Active Armor Form** (each form pairs Sophie's evolving bikini armor with its bound magical sword), **Ribbon/Cape**, **2 Accessory Rings**, and **Paprika Charm**.
 - **Save System (`sram` / `_BURAM`):** 3 checksummed save slots stored in Sega CD internal Backup RAM (`_BURAM`), recording level, XP, map discovery bitmask, defeated bosses, unlocked Soul Fragments, inventory, and active ending flags.
 
 ---
@@ -176,7 +176,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 - **Visual Stack:** Mega Drive Plane B twilight sky with `x/palette` HBlank aurora gradient; Plane A warm stonework; 32X SuperVDP lantern glow particles and floating petals.
 - **NPCs (4):**
   1. **Hana the Hearth-Keeper** *(Apothecary)* — Restores HP/MP and sells healing teas and remedies. *"Sit a moment, dear. Even angels need warm milk and a quiet fire."*
-  2. **Kurogane the Relic-Smith** *(Blacksmith)* — Upgrades secondary sword relics and refines rare enemy drops. *"Your blade remembers every shadow you cut. Bring me shards and I'll sharpen its memory."*
+  2. **Kurogane the Relic-Smith** *(Blacksmith)* — Tempers Sophie's unlocked Armor Forms (raising both sword damage and armor defense) and refines rare enemy drops. *"Your blade remembers every shadow you cut. Bring me shards and I'll sharpen its memory."*
   3. **Old Man Galen** *(Humoral Scholar)* — Offers lore on the Four Humours, Aether, and subtle clues to Hidden Bosses. *"When blood boils or bile hardens, the body forgets its own melody."*
   4. **Mimi the Astral Peddler** *(Curiosity Shop)* — Sells Paprika charms, map compasses, and rare accessories. *"Ooh, your black cat has starlight in its whiskers! Half off on ribbon bells!"*
 - **Regular Enemies (5 — Shadowed Cloister):**
@@ -210,7 +210,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 - **Bosses (Cancer Metaphors):**
   - **Sub-Boss — *Ferrum-Vein, the Clotted Knight*** *(Polycythemia / Myeloproliferative Disorder):* An overcharged crimson juggernaut whose heavy slams thicken the floor into slowing ruby pools.
   - **Boss — *Countess Leukaria, the Pale Tide*** *(Acute Leukemia):* A baroque crimson-and-ivory seraphic matriarch framed by thorny stained-glass halos; she floods the cathedral with relentless waves of pale, unformed wraiths until Sophie shatters her ruby core. Drops the **Sanguine Soul Fragment**.
-  - **Hidden Boss — *Aneurys, the Sanguine Chimera*** *(Angiosarcoma):* A ferocious winged blood-vessel wyrm sealed atop the shattered belfry; rewards the rare *Scarlet Feather* relic.
+  - **Hidden Boss — *Aneurys, the Sanguine Chimera*** *(Angiosarcoma):* A ferocious winged blood-vessel wyrm sealed atop the shattered belfry; rewards the rare *Scarlet Feather* cape.
 
 ---
 
@@ -242,7 +242,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 - **Theme & Atmosphere:** Towering volcanic foundry of burnished brass, molten amber rivers, rotating clockwork gears, and roaring furnace spires.
 - **Traversal & Secrets:** Moving gear-wheels, timed piston crushers, and cracked smelter walls hiding a direct drop shaft into the Melancholic Catacombs.
 - **NPCs (4):**
-  1. **Master Ignis** *(Furnace Smith)* — Tempers elemental blades and sells attack-boosting charms. *"Anger burns fast. Discipline burns clean."*
+  1. **Master Ignis** *(Furnace Smith)* — Imbues unlocked Armor Forms with extra elemental potency and sells attack-boosting charms. *"Anger burns fast. Discipline burns clean."*
   2. **Tessa the Gear-Tinker** *(Gadget Vendor)* — Sells throwable spark-bombs and heat wards. *"Mind the third gear! It runs backward on purpose!"*
   3. **Brother Sol** *(Kiln Keeper)* — Shares the myth of how the Crucible's amber rivers turned bitter. *"Gold was meant to warm the world, not scorch its own vessel."*
   4. **Cinder-Boy Riku** *(Collector)* — Trades rare enemy drops for unique Paprika collars. *"Your cat isn't scared of the sparks at all! So cool!"*
@@ -254,7 +254,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
   5. *Kiln Salamander:* Clings to furnace ceilings, dropping amber fireballs onto the path below (74 XP; drops *Amber Scale* / *Flame Ward*).
 - **Bosses (Cancer Metaphors):**
   - **Sub-Boss — *Gastron, the Acidic Cauldron*** *(Gastric Carcinoma):* A boiling brass smelter-beast whose corrosive bile waves gradually melt temporary iron walkways.
-  - **Boss — *Hepatos, the Gilded Tyrant*** *(Hepatocellular / Liver Carcinoma):* A towering golden-armored clockwork emperor whose overheated, corrupted forge poisons the realm's amber rivers. Uses Sega CD Graphics ASIC rotating gear-platforms in Phase 2. Drops the **Choleric Soul Fragment**.
+  - **Boss — *Hepatos, the Gilded Tyrant*** *(Hepatocellular / Liver Carcinoma):* A towering golden-armored clockwork emperor whose overheated, corrupted forge poisons the realm's amber rivers. Uses dual-SH2 32X SuperVDP affine-rotated gear-platforms in Phase 2 (keeping Word RAM free of Graphics ASIC contention). Drops the **Choleric Soul Fragment**.
   - **Hidden Boss — *Pancrea, the Silent Furnace*** *(Pancreatic Adenocarcinoma):* A deeply buried, mercilessly fast subterranean clockwork wyrm discovered only by smashing a hidden vent behind the main kiln; telegraphs late and hits hard, rewarding the *Amber Heart* accessory.
 
 ---
@@ -283,12 +283,12 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 ### Level 5 — Aether Realm (Greek Quintessence / Celestial): *Celestial Aetherium*
 
 - **Theme & Atmosphere:** Floating iridescent prism towers, starlight bridges suspended in a deep cosmic nebula, golden astrolabe rings, and zero-gravity crystal spires leading to the Throne of the Pale Eclipse.
-- **Traversal & Secrets:** Prism portals flip vertical orientation briefly; astrolabe rings rotate via Graphics ASIC affine transforms to align starlight bridges.
+- **Traversal & Secrets:** Prism portals flip vertical orientation briefly; astrolabe rings rotate via SH-2 32X SuperVDP affine transforms to align starlight bridges (reserving the Mega CD Graphics ASIC for non-combat realm-portal transitions).
 - **NPCs (4):**
   1. **Astronomer Hipparchus** *(Star-Chart Vendor)* — Sells end-game accessories and reveals remaining map percentage. *"The fifth element binds the other four. Without starlight, clay is only clay."*
   2. **Seraphina the Echo** *(Fragment of Aion-Somatis)* — Explains the true nature of the Pale Eclipse and blesses Sophie's sword before the final ascent.
   3. **Lyris the Prism-Weaver** *(Master Tailor)* — Crafts ultimate ribbons and Paprika's *Starlight Crown* from boss trophies.
-  4. **Aion's Whisper** *(Threshold Shrine)* — Final rest point where Paprika curls up beside Sophie before the throne doors open.
+  4. **Aion's Whisper** *(Threshold Shrine)* — Final rest point where Paprika curls up beside Sophie before the throne doors open. If Sophie carries all 5 Soul Fragments, has defeated at least 4 Hidden Bosses, and holds the *Crescent Starlight Bell* from Neuro-Astral, resting here awakens the **Paprikat** bond for the True Ending.
 - **Regular Enemies (5):**
   1. *Aether Prism-Seraph:* Floating geometric crystal angel wielding a starlight spear (145 XP; drops *Prism Shard* / *Seraph Ring*).
   2. *Astrolabe Drone:* Orbiting golden ring that fires rotating laser arcs (130 XP; drops *Gold Filament* / *Orbit Charm*).
@@ -298,7 +298,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 - **Bosses (Cancer Metaphors):**
   - **Sub-Boss — *Thyrion, the Butterfly of Brass*** *(Thyroid Carcinoma):* A radiant twin-winged clockwork seraph that alternates between frenetic hyper-speed bursts and sluggish heavy-armor phases.
   - **Boss — *Glioma, the Crown of Static*** *(Glioblastoma):* A terrifying, luminous multi-winged neural star-angel that warps gravity and weaves psychic constellation webs across the spire. Drops the **Aether Soul Fragment**.
-  - **Hidden Boss — *Neuro-Astral, the Fallen Child-Star*** *(Neuroblastoma):* A dazzling, melancholic astral chimera hidden in an inverted zero-gravity prism gallery; defeating it unlocks the final key to the True Ending.
+  - **Hidden Boss — *Neuro-Astral, the Fallen Child-Star*** *(Neuroblastoma):* A dazzling, melancholic astral chimera hidden in an inverted zero-gravity prism gallery; drops the *Crescent Starlight Bell* required (alongside 3+ other defeated Hidden Bosses and all 5 Soul Fragments) to awaken the *Paprikat* bond at Aion's Whisper.
 
 ---
 
@@ -316,8 +316,8 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 | Stage | Name | Visual & Hardware Showcase | Combat Pattern & Counterplay |
 | :--- | :--- | :--- | :--- |
 | **Stage 1** | **Indolent Veil** *(The Quiet Node)* | Pale-cloaked celestial reaper wearing a porcelain crescent mask; calm midnight-and-silver robe gliding over a starry floor. | Measured, graceful scythe sweeps and slow-drifting pale-violet petals. Petals deal minimal contact damage but silently stack a *Waning* debuff that caps max HP unless Sophie clears them with Soul Arts or Paprika's *Shadow Pounce*. |
-| **Stage 2** | **Systemic Choir** *(The Spreading Eclipse)* | The mask cracks; the arena shatters into rotating astral shards rendered via **Mega CD Graphics ASIC** behind **32X SuperVDP** 256-color prism beams. | Thanatos splits into 4 orbiting pale-violet *Node Phantoms* linked by starlight threads to the central heart. Destroying nodes weakens the central barrier; ignoring them lets the choir heal and intensify. |
-| **Stage 3** | **Mugen Thanatos** *(The Unforgetting Dawn)* | Full-screen **32X Direct Color + Mega Drive VDP** dual-layer spectacle: cosmic wings of eclipsing constellations fill the background. Paprika leaps onto Sophie's shoulder, triggering the **Mugen Tenshi Paprikat** transformation. | High-tempo arcade climax: sweeping constellation blades, gravity shifts, and desperation eclipses. Every clash between Sophie's blade and Thanatos's scythe blooms into golden dawn light; finishing the fight triggers a playable final *Infinite Promise* slash before transitioning into the 24 FPS anime Ending. |
+| **Stage 2** | **Systemic Choir** *(The Spreading Eclipse)* | The mask cracks; the arena shatters into rotating astral shards and 256-color prism beams rendered directly by **dual SH-2s on the 32X SuperVDP** over Mega Drive VDP parallax (avoiding Mega CD Graphics ASIC Word RAM contention). | Thanatos splits into 4 orbiting pale-violet *Node Phantoms* linked by starlight threads to the central heart. Destroying nodes weakens the central barrier; ignoring them lets the choir heal and intensify. |
+| **Stage 3** | **Mugen Thanatos** *(The Unforgetting Dawn)* | **32X 8-bit Packed Pixel (`320x224`, 256-color BGR555, within the 128 KB framebuffer cap) + Mega Drive VDP** dual-layer spectacle: cosmic wings of eclipsing constellations fill the background with VBlank palette cycling. Paprika leaps onto Sophie's shoulder, triggering the **Mugen Tenshi Paprikat** transformation. | High-tempo arcade climax: sweeping constellation blades, gravity shifts, and desperation eclipses. Every clash between Sophie's blade and Thanatos's scythe blooms into golden dawn light; finishing the fight triggers a playable final *Infinite Promise* slash before transitioning into the 24 FPS anime Ending. |
 
 ---
 
@@ -330,7 +330,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 | Processor | Clock & RAM Budget | Assigned Responsibility |
 | :--- | :--- | :--- |
 | **Main 68000** *(Mega Drive)* | 7.67 MHz, 64 KB WRAM | Mega Drive VDP Plane A/B multi-band parallax backgrounds, Window HUD, 6-button input polling, `COMM0` frame sync, and 68K-to-SH2 DREQ FIFO asset streaming. |
-| **Sub 68000** *(Mega CD)* | 12.5 MHz, 512 KB PRG-RAM | Core gameplay simulation (`segacd.SubApp`), enemy AI, RPG math/loot tables, ISO-9660 `disc.Cache`, 8-channel RF5C164 PCM SFX (`audio/pcm`), `_BURAM` saves (`sram`), and Graphics ASIC affine/Mode-7 boss arenas (`asic`). |
+| **Sub 68000** *(Mega CD)* | 12.5 MHz, 512 KB PRG-RAM | Core gameplay simulation (`segacd.SubApp`), enemy AI, RPG math/loot tables, ISO-9660 `disc.Cache`, 8-channel RF5C164 PCM SFX (`audio/pcm`), `_BURAM` saves (`sram`), and Graphics ASIC affine/Mode-7 realm-portal transitions and overworld map zooms (`asic`, run outside active dual-SH2 boss combat to avoid Word RAM contention). |
 | **Master SH-2** *(32X)* | 23.01 MHz, 256 KB shared SDRAM (with Slave) + 2 KB scratchpad | Primary 32X SuperVDP renderer (`s32x.FrameSurface`): 256-color BGR555 Packed Pixel hero/boss sprites and spell VFX via **Overwrite Image** (`0x24020000` zero-cost transparency), upper-half scanline band, and 24 FPS cutscene decoder. |
 | **Slave SH-2** *(32X)* | 23.01 MHz, shared SDRAM + 2 KB scratchpad | Parallel lower-half SuperVDP rasterization, particle/lighting passes, 32X Line Table raster warps, and SH-2 DMAC Channel 1 stereo **PWM audio** feeder (`audio/pwm`). |
 | **Z80** *(Mega Drive)* | 3.58 MHz, 8 KB SRAM | Zero-Word-RAM `audio/z80sram` YM2612 FM + SN76489 PSG UI chimes, pause/menu stingers, and seamless bridge cues while the CD laser seeks between realms. |
@@ -341,19 +341,19 @@ Using the 32X SuperVDP `PRI` and `Through` bits prevents framebuffer overdraw an
 
 - **Backgrounds & HUD (Mega Drive VDP):** Calm, multi-band parallax skies (`Plane B` + `x/palette` HBlank gradients), detailed 4bpp foreground terrain (`Plane A`), and razor-sharp RPG HUD (`Window` plane).
 - **Hero, Bosses & Spell FX (32X SuperVDP Packed 8-bit BGR555):** Large, expressive anime sprites for Sophie, Paprika, and multi-part cancer-metaphor bosses rendered into the 128 KB 32X framebuffer using 16-bit word blits to the Overwrite Image alias—breaking the Mega Drive's 61-color and 20-sprites-per-scanline bottlenecks without losing authentic 16-bit pixel crispness.
-- **Boss Spectacle:** Mega CD Graphics ASIC renders rotating clockwork gears (*Hepatos*) and shattered astral floors (*Mugen Thanatos*) into Word RAM, streamed to MD VDP Plane B while both SH-2s composite translucent-style starlight particles on top.
+- **Boss Spectacle:** Master and Slave SH-2 split scanline bands to render rotating clockwork gears (*Hepatos*), astrolabe rings, and shattered astral shards (*Mugen Thanatos*) directly in the 32X SuperVDP framebuffer over MD VDP parallax—avoiding Mega CD Graphics ASIC Word RAM contention during boss fights. The Graphics ASIC is reserved for dedicated realm-portal warps and overworld map zooms when SH-2 DREQ streaming is idle.
 
 ### 7.3 Breaking Traditional Cutscene Limits (24 FPS Full-Color Anime OP, ED & Story Scenes)
 
 Traditional 1993 Mega CD FMV was trapped at 15 colors, postage-stamp resolution, and 10–15 FPS. *Mugen Tenshi Paprikat* breaks all three limits using documented 32X CD hardware capabilities:
 
 1. **Resolution & Framing:** Authentic 1990s OVA widescreen (`256x144` or `320x160` active picture letterboxed inside `320x224`, with vertical/horizontal presentation managed zero-copy via the **32X Line Table**).
-2. **Color Depth:** **15-bit Direct Color (`BGR555`, 32,768 colors)** or per-frame 256-color **BGR555** dynamically quantized palettes (`0x20004200`, updated strictly in VBlank to avoid snow), eliminating 4bpp Mega Drive color banding.
+2. **Color Depth:** **Per-frame 256-color `BGR555` Packed Pixel** (`0x20004200`, dynamically quantized per frame from the 32,768-color BGR555 space and updated strictly in VBlank to avoid snow). Committing to 8-bit Packed Pixel keeps every frame well inside the 128 KB 32X framebuffer cap (`<= 51.2 KB` at `320x160`), eliminates 4bpp Mega Drive color banding, and leaves maximum bandwidth for 24 FPS cel deltas.
 3. **24 FPS Streaming & Single-Laser Compliance:**
    - **Real-hardware constraint:** The Mega CD has a **single CD laser**—it cannot read ISO-9660 video sectors and play Red Book CD-DA simultaneously.
-   - **Solution (Interleaved ISO Stream + 32X PWM Stereo):** The 1:30 Opening and Ending stream sequentially from ISO-9660 at 150 KB/s (`75` sectors/s = `6,250` bytes per frame at 24 FPS). Each frame packet interleaves:
-     - **~1.8 KB/frame** of 4:1 IMA-ADPCM stereo vocal audio (decoded in real time by Slave SH-2 into the 22.05 kHz stereo 32X PWM DMAC ring).
-     - **~4.4 KB/frame** of dual-SH2-decoded RLE + 4x4 vector-quantized (VQ) anime cel-frame deltas, streamed via `Sub-68K CDC DMA -> 1M/1M Word RAM -> Main-68K DREQ FIFO -> SH-2 SDRAM -> 32X Framebuffer`.
+   - **Solution (Interleaved ISO Stream + 32X PWM Stereo):** The 1:30 Opening and Ending stream sequentially from ISO-9660 at 150 KB/s (`75` Mode-1 sectors/s, `~6.25 KB/frame` sustainable payload at 24 FPS). Each frame packet interleaves:
+     - **~0.92 KB/frame** of 22.05 kHz stereo 4:1 IMA-ADPCM vocal audio (`22,050 * 2 * 0.5 B/s / 24 = 918.75 B/frame`, decoded in real time by Slave SH-2 into the 22.05 kHz stereo 32X PWM DMAC ring).
+     - **~5.3 KB/frame** of dual-SH2-decoded RLE + 4x4 vector-quantized (VQ) anime cel-frame deltas and 512-byte BGR555 palette updates, streamed via `Sub-68K CDC DMA -> 1M/1M Word RAM -> Main-68K DREQ FIFO -> SH-2 SDRAM -> 32X Framebuffer`.
    - **Result:** Uninterrupted **24 FPS full-color anime OP and ED** with synchronized Japanese vocals on real 32X CD hardware.
    - **Story Cutscenes:** Shorter mid-game story dialogues preload character portrait cels into PRG-RAM + SDRAM, allowing **Red Book CD-DA** BGM to play uninterrupted while 32X renders full-color anime portraits with lip-sync and parallax sky motion.
 
