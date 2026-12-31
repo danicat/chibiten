@@ -387,6 +387,18 @@ func EncStsLPR(rn Reg) uint16 { return 0x4022 | uint16(rn&0xF)<<8 }
 // EncLdsLPR encodes LDS.L @Rm+, PR.
 func EncLdsLPR(rm Reg) uint16 { return 0x4026 | uint16(rm&0xF)<<8 }
 
+// EncStsLMACH encodes STS.L MACH, @-Rn.
+func EncStsLMACH(rn Reg) uint16 { return 0x4002 | uint16(rn&0xF)<<8 }
+
+// EncLdsLMACH encodes LDS.L @Rm+, MACH.
+func EncLdsLMACH(rm Reg) uint16 { return 0x4006 | uint16(rm&0xF)<<8 }
+
+// EncStsLMACL encodes STS.L MACL, @-Rn.
+func EncStsLMACL(rn Reg) uint16 { return 0x4012 | uint16(rn&0xF)<<8 }
+
+// EncLdsLMACL encodes LDS.L @Rm+, MACL.
+func EncLdsLMACL(rm Reg) uint16 { return 0x4016 | uint16(rm&0xF)<<8 }
+
 // --- Delay-Slot Classification & Static Validation ---
 
 // IsDelayedBranch reports whether op is an SH-2 delayed control-flow instruction.

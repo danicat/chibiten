@@ -1156,7 +1156,7 @@ type SubFrameCoproc struct {
 	StepCycles func(cycles uint32, ym *YM2612Synth, psg *PSGSynth)
 }
 
-// AudioMixer mixes PSGSynth, YM2612Synth, XGMPlayer, CDDAPlayer, and RF5C164Synth
+// AudioMixer mixes PSGSynth, YM2612Synth, XGMPlayer, CDDAPlayer, RF5C164Synth, and PWMSynth
 // into a unified 60 Hz frame-locked stereo 44100 Hz float32/PCM16 output stream
 // with headroom soft-limiting.
 type AudioMixer struct {
@@ -1167,6 +1167,7 @@ type AudioMixer struct {
 	xgm               *XGMPlayer
 	cdda              *CDDAPlayer
 	rf5c164           *RF5C164Synth
+	pwm               *PWMSynth
 	samplesPerFrame   int
 	ringBuf           []float32
 	frameScratch      []float32
@@ -1208,6 +1209,7 @@ func NewAudioMixer(psg *PSGSynth, ym *YM2612Synth) *AudioMixer {
 		ym:              ym,
 		cdda:            NewCDDAPlayer(sampleRate),
 		rf5c164:         NewRF5C164Synth(sampleRate),
+		pwm:             NewPWMSynth(sampleRate),
 		samplesPerFrame: samplesPerFrame,
 		ringBuf:         make([]float32, ringCap*2),
 		frameScratch:    make([]float32, samplesPerFrame*2),
@@ -1266,6 +1268,24 @@ func (m *AudioMixer) SetRF5C164(rf *RF5C164Synth) {
 	m.rf5c164 = rf
 }
 
+// PWM returns the software Sega 32X stereo PWM synthesizer attached to this mixer.
+func (m *AudioMixer) PWM() *PWMSynth {
+	if m == nil {
+		return nil
+	}
+	m.renderMu.Lock()
+	p := m.pwm
+	m.renderMu.Unlock()
+	return p
+}
+
+// SetPWM replaces the software Sega 32X stereo PWM synthesizer mixed by this AudioMixer.
+func (m *AudioMixer) SetPWM(p *PWMSynth) {
+	m.renderMu.Lock()
+	defer m.renderMu.Unlock()
+	m.pwm = p
+}
+
 var (
 	activeMixerMu sync.RWMutex
 	activeMixer   *AudioMixer
@@ -1294,6 +1314,15 @@ func ActiveCDDAPlayer() *CDDAPlayer {
 		return nil
 	}
 	return m.CDDA()
+}
+
+// ActivePWMSynth returns the PWMSynth of the currently bound AudioMixer, or nil.
+func ActivePWMSynth() *PWMSynth {
+	m := ActiveAudioMixer()
+	if m == nil {
+		return nil
+	}
+	return m.PWM()
 }
 
 // SetSubFrameCoproc installs a persistent sub-frame coprocessor callback invoked during every
@@ -1353,9 +1382,15 @@ func (m *AudioMixer) lockSynths() {
 	if m.rf5c164 != nil {
 		m.rf5c164.mu.Lock()
 	}
+	if m.pwm != nil {
+		m.pwm.mu.Lock()
+	}
 }
 
 func (m *AudioMixer) unlockSynths() {
+	if m.pwm != nil {
+		m.pwm.mu.Unlock()
+	}
 	if m.rf5c164 != nil {
 		m.rf5c164.mu.Unlock()
 	}
@@ -1398,7 +1433,12 @@ func (m *AudioMixer) sampleMixedSynthsLocked() (float32, float32) {
 		l, r := m.rf5c164.stepStereoF32Locked()
 		rfL, rfR = float64(l), float64(r)
 	}
-	return softLimitAudio(psgVal + ymL + cddaL + rfL), softLimitAudio(psgVal + ymR + cddaR + rfR)
+	var pwmL, pwmR float64
+	if m.pwm != nil {
+		l, r := m.pwm.stepStereoF32Locked()
+		pwmL, pwmR = float64(l), float64(r)
+	}
+	return softLimitAudio(psgVal + ymL + cddaL + rfL + pwmL), softLimitAudio(psgVal + ymR + cddaR + rfR + pwmR)
 }
 
 func (m *AudioMixer) renderSliceLocked(dstF32 []float32, dstI16 []int16, start, count int) {

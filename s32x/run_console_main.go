@@ -17,6 +17,7 @@
 package s32x
 
 import (
+	"github.com/danicat/chibiten/internal/engine"
 	"github.com/danicat/chibiten/internal/hal/m32x"
 	"github.com/danicat/chibiten/internal/hal/md"
 	"github.com/danicat/chibiten/internal/hal/reg"
@@ -195,6 +196,7 @@ func runMainHW(
 			if drawFn != nil {
 				drawFn(appPtr, &ctx, frameBufAddr)
 			}
+			engine.FlushAudioMD()
 			if err := m32x.WaitMainAck(token, 0); err != nil {
 				return err
 			}
@@ -219,6 +221,7 @@ func runMainHW(
 				if drawFn != nil {
 					drawFn(appPtr, &ctx, frameBufAddr)
 				}
+				engine.FlushAudioMD()
 				if err := m32x.WaitMainAck(token, 0); err != nil {
 					return err
 				}

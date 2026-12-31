@@ -116,7 +116,8 @@ func (p *BakedProject) HasS32XAssets() bool {
 	return len(p.S32XPalettes) > 0 ||
 		len(p.S32XPackedSheets) > 0 ||
 		len(p.S32XDirectBitmaps) > 0 ||
-		len(p.S32XRLEFrames) > 0
+		len(p.S32XRLEFrames) > 0 ||
+		len(p.S32XPWMBanks) > 0
 }
 
 func bakeS32XAssets(proj *BakedProject, m *Manifest, baseDir string, alloc allocAssetFn) error {
@@ -207,6 +208,14 @@ func bakeS32XAssets(proj *BakedProject, m *Manifest, baseDir string, alloc alloc
 			return err
 		}
 		proj.S32XRLEFrames = append(proj.S32XRLEFrames, frame)
+	}
+
+	for _, spec := range m.S32XPWMBanks {
+		bank, err := bakeS32XPWMBank(spec, baseDir, alloc)
+		if err != nil {
+			return err
+		}
+		proj.S32XPWMBanks = append(proj.S32XPWMBanks, bank)
 	}
 
 	return nil
@@ -592,6 +601,7 @@ func emitGoS32XTypes(b *bytes.Buffer, proj *BakedProject) {
 	AssetKindS32XPackedSheet  AssetKind = 8
 	AssetKindS32XDirectBitmap AssetKind = 9
 	AssetKindS32XRLEFrame     AssetKind = 10
+	AssetKindS32XPWMBank      AssetKind = 11
 )
 
 // S32XPackedSheetInfo describes a baked 8-bit packed pixel sheet for 32X ModePacked8.
@@ -623,6 +633,16 @@ type S32XRLEFrameInfo struct {
 	ByteSize uint32
 }
 
+// S32XPWMBankInfo describes a baked 11/22 kHz Sega 32X "CPWM" PWM audio bank.
+type S32XPWMBankInfo struct {
+	ID         AssetID
+	SampleRate uint16
+	Cycle      uint16
+	Channels   uint8
+	ClipCount  uint16
+	ByteSize   uint32
+}
+
 `)
 }
 
@@ -649,6 +669,9 @@ func emitGoS32XPayloadConstants(b *bytes.Buffer, proj *BakedProject) {
 			ltRaw[i*2+1] = byte(off)
 		}
 		fmt.Fprintf(b, "\trawS32XRLELines%d = %s\n", fr.AssetID, formatByteStringConst(ltRaw))
+	}
+	for _, bank := range proj.S32XPWMBanks {
+		fmt.Fprintf(b, "\trawS32XPWM%d = %s\n", bank.AssetID, formatByteStringConst(bank.Data))
 	}
 }
 
@@ -798,4 +821,5 @@ func S32XRLEFrameMetadata(id AssetID) S32XRLEFrameInfo {
 			fr.ConstName, fr.ConstName, palConst, fr.Width, fr.Height, len(fr.Data))
 	}
 	b.WriteString("\tdefault:\n\t\treturn S32XRLEFrameInfo{}\n\t}\n}\n\n")
+	emitGoS32XPWMBankAccessors(b, proj)
 }

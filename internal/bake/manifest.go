@@ -68,6 +68,7 @@ type Manifest struct {
 	S32XPackedSheets  []S32XPackedSheetSpec  `json:"packed_sheets_32x,omitempty"`
 	S32XDirectBitmaps []S32XDirectBitmapSpec `json:"direct_bitmaps_32x,omitempty"`
 	S32XRLEFrames     []S32XRLEFrameSpec     `json:"rle_frames_32x,omitempty"`
+	S32XPWMBanks      []S32XPWMBankSpec      `json:"pwm_banks_32x,omitempty"`
 }
 
 // PaletteSpec declares a 16-color BGR333 palette (slot 0..3, up to 15 opaque colors).
@@ -172,6 +173,7 @@ const (
 	KindS32XPackedSheet
 	KindS32XDirectBitmap
 	KindS32XRLEFrame
+	KindS32XPWMBank
 )
 
 // BakedProject holds all validated, deduplicated, and compiled assets ready for emission.
@@ -187,6 +189,7 @@ type BakedProject struct {
 	S32XPackedSheets  []*BakedS32XPackedSheet
 	S32XDirectBitmaps []*BakedS32XDirectBitmap
 	S32XRLEFrames     []*BakedS32XRLEFrame
+	S32XPWMBanks      []*BakedS32XPWMBank
 	Assets            []*BakedAssetRef
 	MCDEntries        []MCDSectorEntry
 }
@@ -890,6 +893,11 @@ func populateAssetSizesAndMCD(proj *BakedProject) {
 	for _, fr := range proj.S32XRLEFrames {
 		if ref := byID[fr.AssetID]; ref != nil {
 			ref.ByteSize = uint32(len(fr.Data) + len(fr.LineOffsets)*2)
+		}
+	}
+	for _, bank := range proj.S32XPWMBanks {
+		if ref := byID[bank.AssetID]; ref != nil {
+			ref.ByteSize = uint32(len(bank.Data))
 		}
 	}
 

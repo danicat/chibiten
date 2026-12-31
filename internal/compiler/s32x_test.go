@@ -220,3 +220,100 @@ func main() {
 			cx, cy, px.R, px.G, px.B, px.A)
 	}
 }
+
+// TestBuild32XPWMAudioOnlyAndVerify compiles a pure-Go 32X multi-CPU ROM whose
+// Slave SH-2 drives stereo 22.05 kHz PWM audio via Tier-1 audio/pwm (with zero
+// YM2612 FM or SN76489 PSG output) and verifies active PWM RMS with zero dropout
+// frames headlessly in PicoDrive.
+func TestBuild32XPWMAudioOnlyAndVerify(t *testing.T) {
+	dir := writeTestModule(t, repoRoot(t), map[string]string{
+		"main68k/main.go": `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_m68k
+
+package main
+
+func main() {
+	for {
+	}
+}
+`,
+		"master/main.go": `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_sh2 && chibiten_cpu_sh2_master
+
+package main
+
+func main() {
+	for {
+	}
+}
+`,
+		"slave/main.go": `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_sh2 && chibiten_cpu_sh2_slave
+
+package main
+
+import "github.com/danicat/chibiten/audio/pwm"
+
+var buf [368 * 2]int16
+
+func main() {
+	if err := pwm.Init(22050); err != nil {
+		for {
+		}
+	}
+	pwm.Volume(220)
+	for i := 0; i < 368; i++ {
+		if (i & 16) != 0 {
+			buf[i*2] = 20000
+			buf[i*2+1] = -20000
+		} else {
+			buf[i*2] = -20000
+			buf[i*2+1] = 20000
+		}
+	}
+	for {
+		if pwm.Queued() < 1024 {
+			pwm.Submit(buf[:])
+		} else {
+			pwm.Service()
+		}
+	}
+}
+`,
+	})
+
+	outPath := filepath.Join(t.TempDir(), "pwm_only.32x")
+	res, err := compiler.BuildToFile(compiler.BuildConfig{
+		Target:            compiler.Target32X,
+		S32XMode:          compiler.S32XModeMultiCPU,
+		Dir:               dir,
+		Title:             "CHIBITEN 32X PWM",
+		S32XMainPackage:   "./main68k",
+		S32XMasterPackage: "./master",
+		S32XSlavePackage:  "./slave",
+	}, outPath)
+	if err != nil {
+		t.Fatalf("BuildToFile(pwm_only): %v", err)
+	}
+	for name, addr := range res.SH2Linked.Slave.Symbols {
+		if len(name) >= 12 && name[len(name)-12:] == "handlePWMIRQ" {
+			t.Logf("found slave PWM ISR symbol: %s @ 0x%08X", name, addr)
+		}
+	}
+
+	if !libretro.Supported() || libretro.Default32XCorePath() == "" {
+		t.Skip("picodrive_libretro not available")
+	}
+	rep, err := libretro.Run(libretro.Config{
+		ContentPath: outPath,
+		Frames:      60,
+	})
+	if err != nil {
+		t.Fatalf("libretro.Run(pwm_only.32x): %v", err)
+	}
+	t.Logf("PicoDrive compiled Go audio/pwm only: RMS=%.5f peak=%.5f active=%d/%d dropouts=%d",
+		rep.AudioRMS, rep.AudioPeak, rep.AudioActiveFrames, rep.FramesRun, rep.AudioDropoutFrames)
+	if rep.AudioRMS < 0.08 {
+		t.Fatalf("expected active stereo PWM-only RMS >= 0.08, got %.5f", rep.AudioRMS)
+	}
+	if rep.AudioDropoutFrames != 0 {
+		t.Fatalf("expected 0 PWM-only audio dropout frames, got %d", rep.AudioDropoutFrames)
+	}
+}

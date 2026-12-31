@@ -17,6 +17,7 @@
 package main
 
 import (
+	"github.com/danicat/chibiten/audio/pwm"
 	"github.com/danicat/chibiten/examples/s32x_showcase/render"
 	"github.com/danicat/chibiten/s32x"
 )
@@ -49,12 +50,18 @@ func surfaceCfgForAct(act uint16) s32x.SurfaceConfig {
 
 type slaveSH2App struct {
 	showcase  render.Showcase
+	pwmSynth  render.PWMSynthState
+	pwmBuf    [render.PWMFrameSamples]int16
 	activeAct uint16
 }
 
 func (a *slaveSH2App) Init(ctx *s32x.SlaveContext) error {
 	_ = ctx
 	a.activeAct = 0xFFFF
+	if err := pwm.Init(render.PWMSampleRateHz); err != nil {
+		return err
+	}
+	pwm.Volume(220)
 	return nil
 }
 
@@ -68,6 +75,16 @@ func (a *slaveSH2App) Render(ctx *s32x.SlaveContext, frame *render.FrameState) e
 	}
 	if surf != nil {
 		a.showcase.RenderSlave(surf, frame)
+	}
+	// Keep the SH-2 DMAC double-buffered PWM ring fed with 11.025 kHz stereo audio
+	// across multi-VBlank procedural rendering frames for zero dropout frames.
+	if pwm.Queued() < render.PWMFramePairs*4 {
+		a.pwmSynth.SynthesizePWMFrame(frame.Tick, frame.Act, &a.pwmBuf)
+		pwm.Submit(a.pwmBuf[:])
+		if pwm.Queued() < render.PWMFramePairs*3 {
+			a.pwmSynth.SynthesizePWMFrame(frame.Tick, frame.Act, &a.pwmBuf)
+			pwm.Submit(a.pwmBuf[:])
+		}
 	}
 	return nil
 }

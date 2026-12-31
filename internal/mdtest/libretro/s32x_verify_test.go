@@ -157,3 +157,140 @@ func TestPicoDrive32XBootHandshakeAndSolidColor(t *testing.T) {
 			cx, cy, px.R, px.G, px.B, px.A)
 	}
 }
+
+// TestPicoDrive32XPWMDMACAudio verifies that SH-2 DMAC Channel 1 driven by
+// 32X PWM DREQ1 (RTP=1, TM=1) produces active stereo PWM audio RMS with zero
+// dropout frames in headless PicoDrive.
+func TestPicoDrive32XPWMDMACAudio(t *testing.T) {
+	if !Supported() {
+		t.Skip("libretro requires cgo on darwin/linux")
+	}
+	if Default32XCorePath() == "" {
+		t.Skip("picodrive_libretro core not installed")
+	}
+
+	// Master SH-2 program:
+	// 1. Fill an uncached SDRAM buffer at 0x26010000 with 368 stereo square-wave
+	//    PWM pulse-width pairs ((L<<16)|R): half at 820, half at 220 (cycle=1045).
+	// 2. Configure SH2PWMCycle = 1045 (~22.04 kHz) and SH2PWMCtrl = 0x0185 (Stereo+RTP+TM=1).
+	// 3. Configure SH-2 DMAC1: DRCR1=0, DMAOR=1, SAR1=0x26010000, DAR1=0x20004034,
+	//    TCR1=368, CHCR1=0x1801 (SM=Inc, DM=Fixed, TS=Long, AR=0, DE=1).
+	// 4. Loop: wait for CHCR1 TE bit (bit 1), then re-arm SAR1/TCR1/CHCR1 continuously.
+	e := sh2.NewEmitter()
+
+	// Fill 368 longwords at 0x26010000 with alternating 16-sample square wave (~689 Hz).
+	// High word = L, Low word = R.
+	e.EmitLoadConst32(sh2.R1, 0x26010000)
+	e.EmitLoadConst32(sh2.R2, (820<<16)|820) // +amp
+	e.EmitLoadConst32(sh2.R3, (220<<16)|220) // -amp
+	e.EmitLoadConst16(sh2.R4, 23)            // 23 * 16 = 368 pairs
+	fillOuter := e.NewLabel()
+	e.Bind(fillOuter)
+	e.EmitLoadConst16(sh2.R5, 8)
+	fillHi := e.NewLabel()
+	e.Bind(fillHi)
+	e.EmitPinned(sh2.EncMovLStore(sh2.R2, sh2.R1))
+	e.EmitPinned(sh2.EncAddImm(4, sh2.R1))
+	e.EmitPinned(sh2.EncDT(sh2.R5))
+	e.EmitBF(fillHi)
+	e.EmitLoadConst16(sh2.R5, 8)
+	fillLo := e.NewLabel()
+	e.Bind(fillLo)
+	e.EmitPinned(sh2.EncMovLStore(sh2.R3, sh2.R1))
+	e.EmitPinned(sh2.EncAddImm(4, sh2.R1))
+	e.EmitPinned(sh2.EncDT(sh2.R5))
+	e.EmitBF(fillLo)
+	e.EmitPinned(sh2.EncDT(sh2.R4))
+	e.EmitBF(fillOuter)
+
+	// Program SH2PWMCycle (0x20004032) = 1045, SH2PWMCtrl (0x20004030) = 0x0185.
+	e.EmitLoadConst32(sh2.R1, 0x20004032)
+	e.EmitLoadConst16(sh2.R0, 1045)
+	e.EmitPinned(sh2.EncMovWStore(sh2.R0, sh2.R1))
+	e.EmitLoadConst32(sh2.R1, 0x20004030)
+	e.EmitLoadConst16(sh2.R0, 0x0185)
+	e.EmitPinned(sh2.EncMovWStore(sh2.R0, sh2.R1))
+
+	// Prime 1 center stereo sample into PWML/PWMR.
+	e.EmitLoadConst32(sh2.R1, 0x20004034)
+	e.EmitLoadConst16(sh2.R0, 522)
+	e.EmitPinned(sh2.EncMovWStore(sh2.R0, sh2.R1))
+	e.EmitLoadConst32(sh2.R1, 0x20004036)
+	e.EmitPinned(sh2.EncMovWStore(sh2.R0, sh2.R1))
+
+	// Enable DMAC: DRCR1 (0xFFFFFE72) = 0, DMAOR (0xFFFFFFB0) = 1.
+	e.EmitLoadConst32(sh2.R1, 0xFFFFFE72)
+	e.EmitPinned(sh2.EncMovImm(0, sh2.R0))
+	e.EmitPinned(sh2.EncMovBStore(sh2.R0, sh2.R1))
+	e.EmitLoadConst32(sh2.R1, 0xFFFFFFB0)
+	e.EmitPinned(sh2.EncMovImm(1, sh2.R0))
+	e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R1))
+
+	// Keep DMAC1 register addresses in R8..R11.
+	e.EmitLoadConst32(sh2.R8, 0xFFFFFF90)  // SAR1
+	e.EmitLoadConst32(sh2.R9, 0xFFFFFF94)  // DAR1
+	e.EmitLoadConst32(sh2.R10, 0xFFFFFF98) // TCR1
+	e.EmitLoadConst32(sh2.R11, 0xFFFFFF9C) // CHCR1
+
+	armLoop := e.NewLabel()
+	e.Bind(armLoop)
+	// CHCR1 = 0
+	e.EmitPinned(sh2.EncMovImm(0, sh2.R0))
+	e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R11))
+	// SAR1 = 0x26010000
+	e.EmitLoadConst32(sh2.R0, 0x26010000)
+	e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R8))
+	// DAR1 = 0x20004034 (SH2PWML)
+	e.EmitLoadConst32(sh2.R0, 0x20004034)
+	e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R9))
+	// TCR1 = 368
+	e.EmitLoadConst16(sh2.R0, 368)
+	e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R10))
+	// CHCR1 = 0x1801 (SM=Inc, DM=Fixed, TS=Long, DE=1)
+	e.EmitLoadConst16(sh2.R0, 0x1801)
+	e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R11))
+
+	// Poll CHCR1 bit 1 (TE).
+	e.EmitPinned(sh2.EncMovImm(2, sh2.R2))
+	waitTE := e.NewLabel()
+	e.Bind(waitTE)
+	e.EmitPinned(sh2.EncMovLLoad(sh2.R11, sh2.R0))
+	e.EmitPinned(sh2.EncTst(sh2.R2, sh2.R0))
+	e.EmitBT(waitTE) // T=1 when (R0 & 2) == 0 -> keep waiting
+	e.EmitBRA(armLoop)
+
+	masterCode, _, _, err := e.Finalize(sh2.SecCode)
+	if err != nil {
+		t.Fatalf("finalize Master SH-2 PWM DMAC routine: %v", err)
+	}
+	romBytes, err := rom.Build32XROM(rom.S32XConfig{
+		Title: "CHIBITEN 32X PWM",
+		MasterSH2Unit: &sh2.CompiledUnit{
+			Core: ir.ArchSH2Master,
+			Code: masterCode,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Build32XROM: %v", err)
+	}
+	romPath := filepath.Join(t.TempDir(), "pwm_dmac.32x")
+	if err := os.WriteFile(romPath, romBytes, 0o644); err != nil {
+		t.Fatalf("write .32x ROM: %v", err)
+	}
+
+	rep, err := Run(Config{
+		ContentPath: romPath,
+		Frames:      60,
+	})
+	if err != nil {
+		t.Fatalf("libretro.Run(.32x): %v", err)
+	}
+	t.Logf("PicoDrive PWM DMAC: RMS=%.5f peak=%.5f active=%d/%d dropouts=%d sr=%.0f",
+		rep.AudioRMS, rep.AudioPeak, rep.AudioActiveFrames, rep.FramesRun, rep.AudioDropoutFrames, rep.SampleRate)
+	if rep.AudioRMS < 0.05 {
+		t.Fatalf("expected active PWM DMAC audio RMS >= 0.05, got %.5f", rep.AudioRMS)
+	}
+	if rep.AudioDropoutFrames != 0 {
+		t.Fatalf("expected 0 PWM audio dropout frames, got %d", rep.AudioDropoutFrames)
+	}
+}

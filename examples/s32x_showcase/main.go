@@ -28,12 +28,14 @@ package main
 
 import (
 	"github.com/danicat/chibiten"
+	"github.com/danicat/chibiten/audio/pwm"
 	"github.com/danicat/chibiten/examples/s32x_showcase/render"
 	"github.com/danicat/chibiten/s32x"
 )
 
 type desktopMainApp struct {
 	tick uint32
+	seq  render.FMPSGSequencer
 }
 
 func (a *desktopMainApp) Init(ctx *s32x.MainContext) error { return nil }
@@ -59,6 +61,7 @@ func (a *desktopMainApp) Update(ctx *s32x.MainContext, in s32x.InputSnapshot, ou
 		DREQSum:  sum,
 		DREQOK:   1,
 	}
+	a.seq.Step(a.tick, uint16(act))
 	a.tick++
 	return nil
 }
@@ -96,9 +99,18 @@ func (a *desktopMasterApp) Render(ctx *s32x.MasterContext, frame *render.FrameSt
 
 type desktopSlaveApp struct {
 	showcase render.Showcase
+	pwmSynth render.PWMSynthState
+	pwmBuf   [render.PWMFrameSamples]int16
 }
 
-func (a *desktopSlaveApp) Init(ctx *s32x.SlaveContext) error { return nil }
+func (a *desktopSlaveApp) Init(ctx *s32x.SlaveContext) error {
+	_ = ctx
+	if err := pwm.Init(render.PWMSampleRateHz); err != nil {
+		return err
+	}
+	pwm.Volume(220)
+	return nil
+}
 
 func (a *desktopSlaveApp) Render(ctx *s32x.SlaveContext, frame *render.FrameState) error {
 	surf := ctx.Surface()
@@ -106,6 +118,8 @@ func (a *desktopSlaveApp) Render(ctx *s32x.SlaveContext, frame *render.FrameStat
 		return nil
 	}
 	a.showcase.RenderSlave(surf, frame)
+	a.pwmSynth.SynthesizePWMFrame(frame.Tick, frame.Act, &a.pwmBuf)
+	pwm.Submit(a.pwmBuf[:])
 	return nil
 }
 

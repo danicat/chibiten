@@ -100,6 +100,10 @@ const (
 	SH2COMM6       uint32 = 0x2000402C
 	SH2COMM7       uint32 = 0x2000402E
 	SH2PWMCtrl     uint32 = 0x20004030
+	SH2PWMCycle    uint32 = 0x20004032
+	SH2PWML        uint32 = 0x20004034
+	SH2PWMR        uint32 = 0x20004036
+	SH2PWMMono     uint32 = 0x20004038
 	SH2VDPBase     uint32 = 0x20004100
 	SH2VDPMode     uint32 = 0x20004100
 	SH2VDPScreen   uint32 = 0x20004102
@@ -294,10 +298,4 @@ func ValidateFramebufferBudget(mode BitmapMode, width, height int, unrestricted 
 		}
 	}
 	return nil
-}
-
-// SubmitPWM fails fast until Milestone 4 PWM audio support lands.
-func SubmitPWM(lrSamples []uint16) (int, error) {
-	_ = lrSamples
-	return 0, ErrNotImplemented
 }

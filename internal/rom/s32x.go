@@ -17,6 +17,7 @@ package rom
 import (
 	"encoding/binary"
 	"fmt"
+	"strings"
 
 	"github.com/danicat/chibiten/internal/arch/m68k"
 	"github.com/danicat/chibiten/internal/arch/sh2"
@@ -47,8 +48,8 @@ const (
 	S32XHandshakeSlaveOK  = uint32(0x535F4F4B) // "S_OK" written to COMM2/COMM3
 
 	s32xHeaderConsoleName = "SEGA 32X        "
-	s32xSH2VectorCount    = 64
-	s32xSH2VectorSize     = s32xSH2VectorCount * 4 // 256 bytes
+	s32xSH2VectorCount    = 128
+	s32xSH2VectorSize     = s32xSH2VectorCount * 4 // 512 bytes (covers IRL 6..14 vectors 67..71 & DMAC vectors)
 	s32xSH2CCRAddr        = uint32(0xFFFFFE92)     // SH7604 Cache Control Register
 	s32xSH2AdapterCtrl    = uint32(0x20004000)     // SH-2 Adapter Control / Interrupt Mask (bit 7 = FM)
 )
@@ -200,12 +201,14 @@ func Build32XROMDetailed(cfg S32XConfig) (*S32XBuildResult, error) {
 
 	// 4. Emit Master and Slave SH-2 boot stubs (SP init, cache enable, .data/.bss
 	// init, M_OK/S_OK handshake, FM=1 on Master, JSR EntryAddr, SLEEP halt) and
-	// their 256-byte exception vector tables immediately after Slave's ROM image.
-	masterStub, masterRTEOff, err := emitS32XSH2BootStub(sh2Linked.Master, true)
+	// their 512-byte exception vector tables immediately after Slave's ROM image.
+	masterPWMHandler := findSH2PWMHandler(sh2Linked.Master)
+	slavePWMHandler := findSH2PWMHandler(sh2Linked.Slave)
+	masterStub, masterRTEOff, masterPWMISROff, err := emitS32XSH2BootStub(sh2Linked.Master, true, masterPWMHandler)
 	if err != nil {
 		return nil, fmt.Errorf("rom: emit Master SH-2 boot stub: %w", err)
 	}
-	slaveStub, slaveRTEOff, err := emitS32XSH2BootStub(sh2Linked.Slave, false)
+	slaveStub, slaveRTEOff, slavePWMISROff, err := emitS32XSH2BootStub(sh2Linked.Slave, false, slavePWMHandler)
 	if err != nil {
 		return nil, fmt.Errorf("rom: emit Slave SH-2 boot stub: %w", err)
 	}
@@ -217,10 +220,18 @@ func Build32XROMDetailed(cfg S32XConfig) (*S32XBuildResult, error) {
 	masterStubROMOff := alignUp32(sh2Linked.Slave.ImageEnd-sh2.CachedROMBase, 4)
 	masterPC := sh2.UncachedROMBase + masterStubROMOff
 	masterRTEAddr := sh2.CachedROMBase + masterStubROMOff + masterRTEOff
+	masterPWMISRAddr := masterRTEAddr
+	if masterPWMHandler != 0 {
+		masterPWMISRAddr = sh2.CachedROMBase + masterStubROMOff + masterPWMISROff
+	}
 
 	slaveStubROMOff := alignUp32(masterStubROMOff+uint32(len(masterStub)), 4)
 	slavePC := sh2.UncachedROMBase + slaveStubROMOff
 	slaveRTEAddr := sh2.CachedROMBase + slaveStubROMOff + slaveRTEOff
+	slavePWMISRAddr := slaveRTEAddr
+	if slavePWMHandler != 0 {
+		slavePWMISRAddr = sh2.CachedROMBase + slaveStubROMOff + slavePWMISROff
+	}
 
 	masterVBRROMOff := alignUp32(slaveStubROMOff+uint32(len(slaveStub)), 4)
 	masterVBR := sh2.CachedROMBase + masterVBRROMOff
@@ -306,8 +317,8 @@ func Build32XROMDetailed(cfg S32XConfig) (*S32XBuildResult, error) {
 	// 11. Copy Master & Slave SH-2 boot stubs and exception vector tables.
 	copy(romBytes[int(masterStubROMOff):], masterStub)
 	copy(romBytes[int(slaveStubROMOff):], slaveStub)
-	writeSH2VectorTable(romBytes[masterVBRROMOff:masterVBRROMOff+s32xSH2VectorSize], masterPC, sh2Linked.Master.StackTop, masterRTEAddr)
-	writeSH2VectorTable(romBytes[slaveVBRROMOff:slaveVBRROMOff+s32xSH2VectorSize], slavePC, sh2Linked.Slave.StackTop, slaveRTEAddr)
+	writeSH2VectorTable(romBytes[masterVBRROMOff:masterVBRROMOff+s32xSH2VectorSize], masterPC, sh2Linked.Master.StackTop, masterRTEAddr, masterPWMISRAddr)
+	writeSH2VectorTable(romBytes[slaveVBRROMOff:slaveVBRROMOff+s32xSH2VectorSize], slavePC, sh2Linked.Slave.StackTop, slaveRTEAddr, slavePWMISRAddr)
 
 	// 12. Patch 16-bit big-endian ROM checksum over 0x000200..end at 0x00018E.
 	checksum := ComputeChecksum(romBytes)
@@ -356,15 +367,32 @@ func writeMarsBootHeader(dst []byte, p marsHeaderParams) {
 	binary.BigEndian.PutUint32(dst[0x2C:0x30], p.slaveVBR)
 }
 
-func writeSH2VectorTable(dst []byte, entryPC, stackTop, rteAddr uint32) {
+func findSH2PWMHandler(img *sh2.LinkedImage) uint32 {
+	if img == nil {
+		return 0
+	}
+	for name, addr := range img.Symbols {
+		if strings.HasSuffix(name, ".handlePWMIRQ") {
+			return addr
+		}
+	}
+	return 0
+}
+
+func writeSH2VectorTable(dst []byte, entryPC, stackTop, rteAddr, pwmISRAddr uint32) {
 	// SH-2 power-on reset PC (0), SP (1), manual reset PC (2), SP (3),
-	// followed by general exceptions and interrupt vectors (4..63).
+	// followed by general exceptions and interrupt vectors (4..127).
+	// Vector 67 = IRL 6 (32X PWM IRQ), Vector 72 = DMAC Channel 1 TE IRQ.
 	binary.BigEndian.PutUint32(dst[0:4], entryPC)
 	binary.BigEndian.PutUint32(dst[4:8], stackTop)
 	binary.BigEndian.PutUint32(dst[8:12], entryPC)
 	binary.BigEndian.PutUint32(dst[12:16], stackTop)
 	for i := 4; i < s32xSH2VectorCount; i++ {
-		binary.BigEndian.PutUint32(dst[i*4:i*4+4], rteAddr)
+		vec := rteAddr
+		if i == 67 || i == 70 || i == 72 {
+			vec = pwmISRAddr
+		}
+		binary.BigEndian.PutUint32(dst[i*4:i*4+4], vec)
 	}
 }
 
@@ -609,7 +637,7 @@ func emitS32X68kBootStub(hasData, hasBSS, hasHBlank bool) (*s32xBootStub, error)
 	return s, nil
 }
 
-func emitS32XSH2BootStub(img *sh2.LinkedImage, isMaster bool) ([]byte, uint32, error) {
+func emitS32XSH2BootStub(img *sh2.LinkedImage, isMaster bool, pwmHandlerAddr uint32) ([]byte, uint32, uint32, error) {
 	e := sh2.NewEmitter()
 
 	// 1. Initialize hardware stack pointer R15 to this core's private SDRAM stack top.
@@ -698,11 +726,33 @@ func emitS32XSH2BootStub(img *sh2.LinkedImage, isMaster bool) ([]byte, uint32, e
 	e.EmitPinned(sh2.EncRTE())
 	e.EmitPinned(sh2.EncNop())
 
+	// 10. Optional PWM / DMAC Channel 1 IRQ trampoline preserving caller-saved regs.
+	pwmISRLbl := e.NewLabel()
+	if pwmHandlerAddr != 0 {
+		e.Bind(pwmISRLbl)
+		for r := sh2.R0; r <= sh2.R7; r++ {
+			e.EmitPinned(sh2.EncMovLStorePreDec(r, sh2.SP))
+		}
+		e.EmitPinned(sh2.EncStsLPR(sh2.SP))
+		e.EmitPinned(sh2.EncStsLMACH(sh2.SP))
+		e.EmitPinned(sh2.EncStsLMACL(sh2.SP))
+		e.EmitLoadConst32(sh2.R0, pwmHandlerAddr)
+		e.EmitJSR(sh2.R0)
+		e.EmitPinned(sh2.EncLdsLMACL(sh2.SP))
+		e.EmitPinned(sh2.EncLdsLMACH(sh2.SP))
+		e.EmitPinned(sh2.EncLdsLPR(sh2.SP))
+		for i := int(sh2.R7); i >= int(sh2.R0); i-- {
+			e.EmitPinned(sh2.EncMovLLoadPostInc(sh2.SP, sh2.Reg(i)))
+		}
+		e.EmitPinned(sh2.EncRTE())
+		e.EmitPinned(sh2.EncNop())
+	}
+
 	code, labels, _, err := e.Finalize(sh2.SecCode)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	return code, labels[rteLbl], nil
+	return code, labels[rteLbl], labels[pwmISRLbl], nil
 }
 
 func alignUp32(n, align uint32) uint32 {

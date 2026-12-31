@@ -17,6 +17,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,6 +62,32 @@ func TestS32XShowcaseDesktopAllActs(t *testing.T) {
 	if last := app.runner.LastFrame(); last.DREQOK != 1 {
 		t.Fatalf("expected DREQOK=1 on Desktop lockstep runner, got %+v", last)
 	}
+	if host.Audio.PWM().Underruns() != 0 || host.Audio.PWM().Overruns() != 0 {
+		t.Fatalf("expected 0 Desktop PWM underruns/overruns during 60 Hz playback, got under=%d over=%d",
+			host.Audio.PWM().Underruns(), host.Audio.PWM().Overruns())
+	}
+
+	// Verify live Desktop Ebitengine AudioMixer produces active stereo PWM + FM + PSG audio.
+	// Step one more frame (which submits 368 PWM pairs) and render from a fresh PCM slice.
+	var synth render.PWMSynthState
+	var pwmBuf [render.PWMFrameSamples]int16
+	synth.SynthesizePWMFrame(app.tick, 0, &pwmBuf)
+	host.Audio.PWM().Submit(pwmBuf[:])
+	pcm := make([]int16, 735*2)
+	host.Audio.RenderPCM16(pcm)
+	var sumSqL, sumSqR float64
+	for i := 0; i < 735; i++ {
+		l := float64(pcm[i*2]) / 32768.0
+		r := float64(pcm[i*2+1]) / 32768.0
+		sumSqL += l * l
+		sumSqR += r * r
+	}
+	rmsL := math.Sqrt(sumSqL / 735.0)
+	rmsR := math.Sqrt(sumSqR / 735.0)
+	t.Logf("Desktop showcase audio: RMS_L=%.5f RMS_R=%.5f", rmsL, rmsR)
+	if rmsL < 0.05 || rmsR < 0.05 {
+		t.Fatalf("expected active Desktop stereo PWM+FM+PSG RMS >= 0.05, got L=%.5f R=%.5f", rmsL, rmsR)
+	}
 }
 
 func TestS32XShowcaseBuildAndVerify(t *testing.T) {
@@ -100,17 +127,25 @@ func TestS32XShowcaseBuildAndVerify(t *testing.T) {
 		t.Fatalf("write ROM: %v", err)
 	}
 
-	const verifyFrames = 1400
+	const verifyFrames = 1560
 	rep, err := libretro.Run(libretro.Config{
 		ContentPath:   romPath,
 		Frames:        verifyFrames,
-		CaptureFrames: []int{60, 500, 820, 1120, 1360},
+		CaptureFrames: []int{60, 460, 780, 1080, 1520},
 	})
 	if err != nil {
 		t.Fatalf("libretro.Run: %v", err)
 	}
 	if rep.NonBlackFrames < verifyFrames-30 {
 		t.Fatalf("expected animated non-black frames, got %d/%d", rep.NonBlackFrames, rep.FramesRun)
+	}
+	t.Logf("PicoDrive showcase audio: RMS=%.5f peak=%.5f active=%d/%d dropouts=%d uniqueFrames=%d",
+		rep.AudioRMS, rep.AudioPeak, rep.AudioActiveFrames, rep.FramesRun, rep.AudioDropoutFrames, rep.UniqueFrames)
+	if rep.AudioRMS < 0.05 {
+		t.Fatalf("expected active stereo PWM+FM+PSG audio RMS >= 0.05, got %.5f", rep.AudioRMS)
+	}
+	if rep.AudioDropoutFrames != 0 {
+		t.Fatalf("expected 0 audio dropout frames, got %d", rep.AudioDropoutFrames)
 	}
 	// Direct Color act produces far more than Genesis's 61-color limit.
 	if rep.UniqueColorsPeak <= 500 {
@@ -122,8 +157,8 @@ func TestS32XShowcaseBuildAndVerify(t *testing.T) {
 
 	// Verify Act 0 Dual SH-2 Split-Band + DREQ OK badge on both initial boot
 	// (frame 60) and after wrapping from Act 3 ModeRLE back to Act 0 ModePacked8
-	// (frame 1360), proving zero VDP mode-transition corruption.
-	for _, cf := range []int{60, 1360} {
+	// (frame 1520), proving zero VDP mode-transition corruption.
+	for _, cf := range []int{60, 1520} {
 		img := rep.CapturedFrames[cf]
 		if img == nil {
 			t.Fatalf("missing captured frame %d", cf)

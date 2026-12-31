@@ -736,6 +736,8 @@ func kindConstName(k AssetKind) string {
 		return "AssetKindS32XDirectBitmap"
 	case KindS32XRLEFrame:
 		return "AssetKindS32XRLEFrame"
+	case KindS32XPWMBank:
+		return "AssetKindS32XPWMBank"
 	default:
 		return "AssetKindInvalid"
 	}

@@ -31,6 +31,7 @@ var (
 type main68kApp struct {
 	tick    uint32
 	scrollB int16
+	seq     render.FMPSGSequencer
 }
 
 func (a *main68kApp) Init(ctx *s32x.MainContext) error {
@@ -164,6 +165,7 @@ func (a *main68kApp) Update(ctx *s32x.MainContext, in s32x.InputSnapshot, out *r
 		DREQSum:  sum,
 		DREQOK:   1,
 	}
+	a.seq.Step(a.tick, uint16(act))
 	a.tick++
 	return nil
 }

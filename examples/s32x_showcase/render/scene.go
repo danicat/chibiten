@@ -29,9 +29,9 @@ const (
 	// Per-act tick budgets balanced for ~5.0-5.8 seconds per act at 60 FPS on SH-2
 	// hardware (~21.5s full 4-act cycle).
 	Act0Frames = 24
-	Act1Frames = 80
-	Act2Frames = 64
-	Act3Frames = 96
+	Act1Frames = 72
+	Act2Frames = 60
+	Act3Frames = 80
 
 	// ActFrames is the default per-act frame step used by tests.
 	ActFrames = Act0Frames

@@ -21,11 +21,13 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/danicat/chibiten/audio/pwm"
 	"github.com/danicat/chibiten/internal/hal/m32x"
 )
 
@@ -208,5 +210,119 @@ func TestBakeS32XDirectBitmapRejects320x224UnlessUnrestricted(t *testing.T) {
 	m.S32XDirectBitmaps[0].Unrestricted = true
 	if _, err := Bake(m, dir, Options{}); err != nil {
 		t.Fatalf("expected unrestricted 320x224 Direct Color bitmap to succeed, got: %v", err)
+	}
+}
+
+func writeTestPCM16WAV(t *testing.T, path string, sampleRate, channels, frames int) {
+	t.Helper()
+	dataSize := frames * channels * 2
+	buf := make([]byte, 44+dataSize)
+	copy(buf[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(36+dataSize))
+	copy(buf[8:12], "WAVE")
+	copy(buf[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(buf[16:20], 16)
+	binary.LittleEndian.PutUint16(buf[20:22], 1)
+	binary.LittleEndian.PutUint16(buf[22:24], uint16(channels))
+	binary.LittleEndian.PutUint32(buf[24:28], uint32(sampleRate))
+	binary.LittleEndian.PutUint32(buf[28:32], uint32(sampleRate*channels*2))
+	binary.LittleEndian.PutUint16(buf[32:34], uint16(channels*2))
+	binary.LittleEndian.PutUint16(buf[34:36], 16)
+	copy(buf[36:40], "data")
+	binary.LittleEndian.PutUint32(buf[40:44], uint32(dataSize))
+	for i := 0; i < frames; i++ {
+		phL := 2.0 * math.Pi * 440.0 * float64(i) / float64(sampleRate)
+		sL := int16(math.Sin(phL) * 24000)
+		off := 44 + i*channels*2
+		binary.LittleEndian.PutUint16(buf[off:off+2], uint16(sL))
+		if channels == 2 {
+			phR := 2.0 * math.Pi * 660.0 * float64(i) / float64(sampleRate)
+			sR := int16(math.Sin(phR) * 24000)
+			binary.LittleEndian.PutUint16(buf[off+2:off+4], uint16(sR))
+		}
+	}
+	if err := os.WriteFile(path, buf, 0o644); err != nil {
+		t.Fatalf("write WAV %s: %v", path, err)
+	}
+}
+
+func TestBakeS32XPWMBanks11And22kHz(t *testing.T) {
+	dir := t.TempDir()
+	writeTestPCM16WAV(t, filepath.Join(dir, "chord.wav"), 44100, 2, 4410)
+	writeTestPCM16WAV(t, filepath.Join(dir, "kick.wav"), 22050, 1, 551)
+
+	loop0 := 10
+	m := &Manifest{
+		Package: "s32xassets",
+		S32XPWMBanks: []S32XPWMBankSpec{
+			{
+				Name:       "sfx_22k",
+				SampleRate: 22050,
+				Channels:   2,
+				Clips: []S32XPWMClipSpec{
+					{Name: "chord", Path: "chord.wav", LoopStart: &loop0},
+					{Name: "kick", Path: "kick.wav"},
+				},
+			},
+			{
+				Name:       "voice_11k",
+				SampleRate: 11025,
+				Channels:   1,
+				Clips: []S32XPWMClipSpec{
+					{Name: "kick", Path: "kick.wav"},
+				},
+			},
+		},
+	}
+
+	res, err := Bake(m, dir, Options{})
+	if err != nil {
+		t.Fatalf("Bake 32X PWM banks: %v", err)
+	}
+	if len(res.Project.S32XPWMBanks) != 2 {
+		t.Fatalf("S32XPWMBanks count = %d, want 2", len(res.Project.S32XPWMBanks))
+	}
+
+	b22 := res.Project.S32XPWMBanks[0]
+	info22, err := pwm.ParseBankInfo(b22.Data)
+	if err != nil {
+		t.Fatalf("ParseBankInfo(22k): %v", err)
+	}
+	if info22.SampleRate != 22050 || info22.Channels != 2 || info22.ClipCount != 2 || info22.Cycle != m32x.PWMCycleForRate(22050) {
+		t.Fatalf("unexpected 22k BankInfo: %+v", info22)
+	}
+	clip0, err := pwm.ParseBankClip(b22.Data, 0)
+	if err != nil {
+		t.Fatalf("ParseBankClip(0): %v", err)
+	}
+	if clip0.SamplePairs != 2205 || clip0.LoopStart != 10 {
+		t.Fatalf("unexpected resampled clip0: %+v (want 2205 pairs, loop=10)", clip0)
+	}
+
+	b11 := res.Project.S32XPWMBanks[1]
+	info11, err := pwm.ParseBankInfo(b11.Data)
+	if err != nil {
+		t.Fatalf("ParseBankInfo(11k): %v", err)
+	}
+	if info11.SampleRate != 11025 || info11.Channels != 1 || info11.ClipCount != 1 || info11.Cycle != m32x.PWMCycleForRate(11025) {
+		t.Fatalf("unexpected 11k BankInfo: %+v", info11)
+	}
+
+	goSrc := string(res.GoSource)
+	for _, want := range []string{"AssetKindS32XPWMBank", "func S32XPWMBankBytes(", "func S32XPWMBankData(", "func S32XPWMBankMetadata("} {
+		if !strings.Contains(goSrc, want) {
+			t.Fatalf("generated Go source missing %q", want)
+		}
+	}
+
+	// Reject unsupported sample rates.
+	bad := &Manifest{
+		Package: "s32xassets",
+		S32XPWMBanks: []S32XPWMBankSpec{
+			{Name: "bad", SampleRate: 16000, Clips: []S32XPWMClipSpec{{Path: "kick.wav"}}},
+		},
+	}
+	if _, err := Bake(bad, dir, Options{}); err == nil || !strings.Contains(err.Error(), "11025 or 22050") {
+		t.Fatalf("expected unsupported sample rate error, got: %v", err)
 	}
 }

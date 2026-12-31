@@ -91,6 +91,11 @@ type RF5C164Driver interface {
 	SyncRF5C164(rf *RF5C164Synth)
 }
 
+// PWMDriver is an optional Driver extension for syncing Sega 32X stereo PWM audio state.
+type PWMDriver interface {
+	SyncPWM(pwm *PWMSynth)
+}
+
 // VDPAttachDriver is an optional Driver extension invoked before the first Update
 // so single-pass FrameGame drivers can flush VDP commands during Update.
 type VDPAttachDriver interface {
@@ -295,6 +300,9 @@ func (h *hostGame) Update() error {
 	}
 	if rfd, ok := h.driver.(RF5C164Driver); ok {
 		rfd.SyncRF5C164(h.mixer.RF5C164())
+	}
+	if pwmd, ok := h.driver.(PWMDriver); ok {
+		pwmd.SyncPWM(h.mixer.PWM())
 	}
 	h.mixer.StepFrame()
 	return nil

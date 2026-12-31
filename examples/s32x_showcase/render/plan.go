@@ -23,7 +23,7 @@ var ShowcasePlan = s32x.MemoryPlan{
 	MasterBSSBytes:    24576,
 	MasterStackBytes:  4096,
 	SlaveDataBytes:    4096,
-	SlaveBSSBytes:     16384,
+	SlaveBSSBytes:     24576,
 	SlaveStackBytes:   4096,
 	ExtraMailboxBytes: 256,
 	DMARingBytes:      512,
