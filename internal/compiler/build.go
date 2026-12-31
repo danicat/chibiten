@@ -40,6 +40,7 @@ const (
 	TargetZ80       = "z80"
 	TargetSegaCD    = "segacd"
 	Target32X       = "32x"
+	Target32XCD     = "32xcd"
 
 	// Sega CD Main-CPU layout modes for BuildConfig.SegaCDLayout.
 	SegaCDLayout2M   = "2m"   // Execute MAIN.BIN from 256 KB Word RAM 2M ($200000); 2 KB top staging slot reserved
@@ -136,6 +137,11 @@ func Targets() []TargetInfo {
 			Status: "ready",
 			Notes:  "Sega 32X expansion (Master/Slave Hitachi SH-2, dual overlay framebuffers, PWM, .32x ROM)",
 		},
+		{
+			Name:   Target32XCD,
+			Status: "ready",
+			Notes:  "Sega 32X CD expansion (4-CPU + Z80: Main-68K, Sub-68K, Master/Slave SH-2 SDRAM, ISO-9660 .iso/.cue)",
+		},
 	}
 }
 
@@ -154,9 +160,11 @@ func NormalizeTarget(target string) (string, error) {
 		return TargetSegaCD, nil
 	case Target32X, "m32x", "mega32x":
 		return Target32X, nil
+	case Target32XCD, "m32xcd", "scd32x":
+		return Target32XCD, nil
 	default:
-		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s, %s, %s)",
-			target, TargetMegaDrive, TargetZ80, TargetSegaCD, Target32X)
+		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s, %s, %s, %s)",
+			target, TargetMegaDrive, TargetZ80, TargetSegaCD, Target32X, Target32XCD)
 	}
 }
 
@@ -234,6 +242,8 @@ type BuildResult struct {
 	WordRAMUsed       int
 	MainBinSize       int
 	SubBinSize        int
+	SH2BinSize        int
+	SH2SDRAMBytes     uint32
 	MainWRAMProfile   *SegaCDCPUProfile
 	SubPRGRAMProfile  *SegaCDCPUProfile
 	CodeProfile       *CodeProfile
@@ -285,6 +295,13 @@ func Check(cfg CheckConfig, patterns ...string) (*checker.Result, error) {
 		if len(flags) == 0 {
 			flags = s32xMainBuildFlags
 		}
+	case Target32XCD:
+		if len(flags) == 0 {
+			flags = s32xcdSingleMainBuildFlags
+		}
+		if wramBudget == 0 {
+			wramBudget = segaCDMainWRAMBudget
+		}
 	default:
 		flags = defaultBuildFlags(flags)
 	}
@@ -311,8 +328,8 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 		cdMode, cdModeErr := NormalizeSegaCDMode(cfg.SegaCDMode)
 		_, s32xModeErr := NormalizeS32XMode(cfg.S32XMode)
 		hasDualCDMain := target == TargetSegaCD && cdModeErr == nil && cdMode == SegaCDModeDualCPU && strings.TrimSpace(cfg.SegaCDMainPackage) != ""
-		has32XPkg := target == Target32X && s32xModeErr == nil &&
-			(strings.TrimSpace(cfg.S32XMainPackage) != "" || strings.TrimSpace(cfg.S32XMasterPackage) != "" || strings.TrimSpace(cfg.S32XSlavePackage) != "")
+		has32XPkg := (target == Target32X || target == Target32XCD) && s32xModeErr == nil &&
+			(strings.TrimSpace(cfg.S32XMainPackage) != "" || strings.TrimSpace(cfg.S32XMasterPackage) != "" || strings.TrimSpace(cfg.S32XSlavePackage) != "" || strings.TrimSpace(cfg.SegaCDMainPackage) != "")
 		if !hasDualCDMain && !has32XPkg {
 			return nil, fmt.Errorf("compiler: at least one package pattern is required")
 		}
@@ -327,6 +344,8 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 		return buildSegaCD(cfg, patterns...)
 	case Target32X:
 		return build32X(cfg, patterns...)
+	case Target32XCD:
+		return build32XCD(cfg, patterns...)
 	default:
 		return nil, fmt.Errorf("compiler: unsupported target %q", target)
 	}
@@ -517,7 +536,7 @@ func BuildToFile(cfg BuildConfig, outPath string, patterns ...string) (*BuildRes
 		}
 	}
 	var stagedTracks []string
-	if res.Target == TargetSegaCD {
+	if res.Target == TargetSegaCD || res.Target == Target32XCD {
 		var stageErr error
 		stagedTracks, stageErr = stageSegaCDAudioTracks(dir, cfg.SegaCDAudioTracks)
 		if stageErr != nil {
@@ -527,7 +546,7 @@ func BuildToFile(cfg BuildConfig, outPath string, patterns ...string) (*BuildRes
 	if err := os.WriteFile(outPath, res.ROM, 0o644); err != nil {
 		return nil, fmt.Errorf("compiler: write output %q: %w", outPath, err)
 	}
-	if res.Target == TargetSegaCD {
+	if res.Target == TargetSegaCD || res.Target == Target32XCD {
 		cuePath := cuePathForISO(outPath)
 		cue := rom.GenerateCUE(filepath.Base(outPath), stagedTracks)
 		if err := os.WriteFile(cuePath, []byte(cue), 0o644); err != nil {

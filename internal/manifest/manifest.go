@@ -41,6 +41,9 @@ const (
 
 	SegaCDLayout2M   = "2m"
 	SegaCDLayoutWRAM = "wram"
+
+	S32XModeSingleCPU = "single-cpu"
+	S32XModeMultiCPU  = "multi-cpu"
 )
 
 // Manifest represents optional project-level defaults loaded from chibiten.toml.
@@ -51,6 +54,28 @@ type Manifest struct {
 	Target string
 	Region string
 	SegaCD SegaCDManifest
+	S32X   S32XManifest
+}
+
+// S32XManifest holds Sega 32X and 32X CD settings from [s32x] in chibiten.toml.
+type S32XManifest struct {
+	Mode          string // "" / "single-cpu" or "multi-cpu"
+	MainPackage   string // Main-68K Go package (e.g. "./main68k")
+	MasterPackage string // Master SH-2 Go package (e.g. "./master")
+	SlavePackage  string // Slave SH-2 Go package (e.g. "./slave")
+	SubPackage    string // Optional Sub-68K Go package for -target 32xcd (e.g. "./sub68k")
+}
+
+// NormalizeS32XMode normalizes and validates a Sega 32X execution mode.
+func NormalizeS32XMode(mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "single", S32XModeSingleCPU:
+		return S32XModeSingleCPU, nil
+	case "multi", S32XModeMultiCPU:
+		return S32XModeMultiCPU, nil
+	default:
+		return "", fmt.Errorf("compiler: unsupported 32X mode %q (want %q or %q)", mode, S32XModeSingleCPU, S32XModeMultiCPU)
+	}
 }
 
 // SegaCDManifest holds Sega CD-specific settings from [segacd] in chibiten.toml.
@@ -169,7 +194,7 @@ func parseWithJoin(src, baseDir string, joinFn func(baseDir, p string) string) (
 			}
 			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
 			switch section {
-			case "", "project", "segacd", "cd":
+			case "", "project", "segacd", "cd", "s32x", "32x":
 			default:
 				return nil, fmt.Errorf("line %d: unknown section [%s]", lineNo, section)
 			}
@@ -227,30 +252,68 @@ func parseWithJoin(src, baseDir string, joinFn func(baseDir, p string) string) (
 		}
 		m.SegaCD.Layout = norm
 	}
+	if m.S32X.Mode != "" {
+		norm, err := NormalizeS32XMode(m.S32X.Mode)
+		if err != nil {
+			return nil, err
+		}
+		m.S32X.Mode = norm
+	}
 	return m, nil
 }
 
 func applyManifestKV(m *Manifest, section, key, rawVal string, lineNo int, joinFn func(baseDir, p string) string) error {
 	isSegaCD := section == "segacd" || section == "cd"
+	isS32X := section == "s32x" || section == "32x"
 	switch {
-	case !isSegaCD && key == "title":
+	case !isSegaCD && !isS32X && key == "title":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.Title = s
-	case !isSegaCD && key == "target":
+	case !isSegaCD && !isS32X && key == "target":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.Target = s
-	case !isSegaCD && key == "region":
+	case !isSegaCD && !isS32X && key == "region":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {
 			return err
 		}
 		m.Region = s
+	case isS32X && key == "mode":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.S32X.Mode = s
+	case isS32X && key == "main_package":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.S32X.MainPackage = s
+	case isS32X && key == "master_package":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.S32X.MasterPackage = s
+	case isS32X && key == "slave_package":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.S32X.SlavePackage = s
+	case isS32X && key == "sub_package":
+		s, err := parseTOMLString(rawVal, lineNo)
+		if err != nil {
+			return err
+		}
+		m.S32X.SubPackage = s
 	case isSegaCD && key == "mode":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {

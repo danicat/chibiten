@@ -284,9 +284,67 @@ func Default32XCorePath() string {
 	return findCoreInDefaultPaths("picodrive_libretro")
 }
 
-// Is32XContent reports whether contentPath refers to a Sega 32X cartridge ROM (.32x).
+// Is32XContent reports whether contentPath refers to a Sega 32X cartridge ROM
+// (.32x) or a Sega 32X CD disc image (.iso or .cue whose Track 01 ISO header at
+// LBA 0 $0100 starts with "SEGA 32X").
 func Is32XContent(contentPath string) bool {
-	return strings.EqualFold(filepath.Ext(strings.TrimSpace(contentPath)), ".32x")
+	trimmed := strings.TrimSpace(contentPath)
+	ext := strings.ToLower(filepath.Ext(trimmed))
+	if ext == ".32x" {
+		return true
+	}
+	isoPath := ""
+	switch ext {
+	case ".iso":
+		isoPath = trimmed
+	case ".cue":
+		isoPath = firstISOFromCUE(trimmed)
+	default:
+		return false
+	}
+	if isoPath == "" {
+		return false
+	}
+	f, err := os.Open(isoPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	var hdr [0x110]byte
+	if _, err := f.ReadAt(hdr[:], 0); err != nil {
+		return false
+	}
+	return string(hdr[0x0100:0x0108]) == "SEGA 32X"
+}
+
+func firstISOFromCUE(cuePath string) string {
+	data, err := os.ReadFile(cuePath)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(strings.ToUpper(line), "FILE ") {
+			continue
+		}
+		rest := strings.TrimSpace(line[5:])
+		var name string
+		if strings.HasPrefix(rest, "\"") {
+			if end := strings.IndexByte(rest[1:], '"'); end >= 0 {
+				name = rest[1 : 1+end]
+			}
+		} else if fields := strings.Fields(rest); len(fields) > 0 {
+			name = fields[0]
+		}
+		if name == "" {
+			continue
+		}
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(filepath.Dir(cuePath), name)
+		}
+		return name
+	}
+	return ""
 }
 
 func findCoreInDefaultPaths(coreBaseName string) string {

@@ -135,3 +135,47 @@ func TestMemoryPlanValidationErrors(t *testing.T) {
 		t.Fatalf("expected ErrStackTooSmall for Slave, got %v", err)
 	}
 }
+
+func TestMemoryPlan32XCDOverlayBudget(t *testing.T) {
+	plan := MemoryPlan{
+		ResidentCodeBytes: 48 * 1024,
+		OverlayCodeBytes:  32 * 1024,
+		MasterDataBytes:   4096,
+		MasterBSSBytes:    8192,
+		MasterStackBytes:  4096,
+		SlaveDataBytes:    2048,
+		SlaveBSSBytes:     4096,
+		SlaveStackBytes:   4096,
+		FrameStateBytes:   256,
+		DMARingBytes:      8192,
+	}
+	res, err := plan.Resolve(128)
+	if err != nil {
+		t.Fatalf("Resolve 32X CD overlay plan: %v", err)
+	}
+	if res.OverlayCodeAddr != SDRAMCachedBase+48*1024 {
+		t.Fatalf("OverlayCodeAddr = 0x%08X, want 0x%08X", res.OverlayCodeAddr, SDRAMCachedBase+48*1024)
+	}
+	if (res.OverlayCodeAddr & (CacheLineBytes - 1)) != 0 {
+		t.Fatalf("OverlayCodeAddr = 0x%08X is not 16B cache-line aligned", res.OverlayCodeAddr)
+	}
+	if res.OverlayCodeSize != 32*1024 {
+		t.Fatalf("OverlayCodeSize = %d, want 32768", res.OverlayCodeSize)
+	}
+	if res.MasterDataAddr != res.OverlayCodeAddr+res.OverlayCodeSize {
+		t.Fatalf("MasterDataAddr = 0x%08X, want 0x%08X", res.MasterDataAddr, res.OverlayCodeAddr+res.OverlayCodeSize)
+	}
+
+	var buf [256]byte
+	s := string(buf[:res.Breakdown.FormatInto(buf[:])])
+	if !strings.Contains(s, "overlay=32768") {
+		t.Fatalf("FormatInto %q missing overlay=32768", s)
+	}
+
+	// Exceeding 256 KB via ResidentCodeBytes + OverlayCodeBytes fails fast.
+	over := plan
+	over.OverlayCodeBytes = 200 * 1024
+	if _, err := over.Resolve(128); !errors.Is(err, ErrSDRAMOverflow) {
+		t.Fatalf("expected ErrSDRAMOverflow for oversized 32X CD overlay, got %v", err)
+	}
+}

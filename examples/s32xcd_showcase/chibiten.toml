@@ -1,0 +1,14 @@
+title = "STARBREAKER 32X CD"
+target = "32xcd"
+region = "us"
+
+[segacd]
+data_dir = "discdata"
+sub_package = "./sub68k"
+word_ram = "1m"
+
+[s32x]
+mode = "multi-cpu"
+main_package = "./main68k"
+master_package = "./master"
+slave_package = "./slave"

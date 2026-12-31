@@ -105,6 +105,8 @@ type SegaCDConfig struct {
 
 	MainProgram   []byte    // Stored as MAIN.BIN in ISO-9660 root directory
 	SubBin        []byte    // Optional Dual-CPU Sub-68K binary stored as SUB.BIN in ISO-9660 root dir
+	SH2Bin        []byte    // Optional Sega 32X CD SH-2 SDRAM binary stored as SH2.BIN in ISO-9660 root dir
+	Is32XCD       bool      // When true (or len(SH2Bin) > 0), emit 32X CD header ("SEGA 32X        ") and 32X CD IP
 	SubProgram    []byte    // Optional custom SP binary (alias for SPBinary)
 	IPBinary      []byte    // Optional custom IP binary (defaults to BuildDefaultSegaCDIP)
 	SPBinary      []byte    // Optional custom SP binary (defaults to BuildDualCPUSegaCDSP when SubBin set, else BuildDefaultSegaCDSP)
@@ -451,10 +453,16 @@ func BuildSegaCDISO(cfg SegaCDConfig) ([]byte, error) {
 		}
 	}
 
+	is32XCD := cfg.Is32XCD || len(cfg.SH2Bin) > 0
+
 	// 2. Resolve Main-CPU IP and Sub-CPU SP binaries.
 	ipBin := cfg.IPBinary
 	if len(ipBin) == 0 {
-		ipBin, err = BuildDefaultSegaCDIP()
+		if is32XCD {
+			ipBin, err = Build32XCDIP()
+		} else {
+			ipBin, err = BuildDefaultSegaCDIP()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -504,19 +512,25 @@ func BuildSegaCDISO(cfg SegaCDConfig) ([]byte, error) {
 	if err := writeSegaHeader(sysArea[0x0100:0x0200], mdCfg, uint32(SegaCDWordRAM2MSize-1), false); err != nil {
 		return nil, err
 	}
+	if is32XCD {
+		copyPadded(sysArea[0x0100:0x0110], s32xHeaderConsoleName)
+	}
 
 	// Security block ($0200-$07FF), IP ($0800+), and SP (spDiscOffset+).
 	copy(sysArea[SegaCDSecurityBlockOffset:SegaCDSecurityBlockOffset+SegaCDSecurityBlockSize], secBlock)
 	copy(sysArea[SegaCDIPDiscOffset:], ipBin)
 	copy(sysArea[spDiscOffset:], spBin)
 
-	// 4. Collect ISO-9660 files (MAIN.BIN + optional SUB.BIN + extra files).
-	files := make([]ISOFile, 0, len(cfg.Files)+2)
+	// 4. Collect ISO-9660 files (MAIN.BIN + optional SUB.BIN + optional SH2.BIN + extra files).
+	files := make([]ISOFile, 0, len(cfg.Files)+3)
 	if len(cfg.MainProgram) > 0 {
 		files = append(files, ISOFile{Name: "MAIN.BIN", Data: cfg.MainProgram})
 	}
 	if len(cfg.SubBin) > 0 {
 		files = append(files, ISOFile{Name: "SUB.BIN", Data: cfg.SubBin})
+	}
+	if len(cfg.SH2Bin) > 0 {
+		files = append(files, ISOFile{Name: "SH2.BIN", Data: cfg.SH2Bin})
 	}
 	files = append(files, cfg.Files...)
 

@@ -49,14 +49,17 @@ const (
 	ErrMasterRenderFailed  Error = "s32x: MasterApp.Render failed"
 	ErrSlaveRenderFailed   Error = "s32x: SlaveApp.Render failed"
 	ErrDREQStreamOverflow  Error = "s32x: DREQ payload exceeds MemoryPlan.DMARingBytes"
+	ErrOverlayOverflow     Error = "s32x: scene overlay exceeds MemoryPlan.OverlayCodeBytes"
 )
 
 // MemoryPlan declares the exact 256 KB SDRAM budget used by a dual SH-2 Sega 32X
-// game across Master/Slave .data, .bss, stacks, uncached mailboxes, and DMA rings.
+// or 32X CD game across resident code, scene overlays, Master/Slave .data, .bss,
+// stacks, uncached mailboxes, and DMA rings.
 // Any optional subsystem left at 0 costs 0 bytes (Master/Slave stacks default to
 // DefaultStackBytes = 4096 B when left at 0).
 type MemoryPlan struct {
 	ResidentCodeBytes uint32 // Optional SDRAM-resident SH-2 .text/.rodata (0 for cartridge XIP, >0 for 32X CD)
+	OverlayCodeBytes  uint32 // Optional SDRAM scene overlay slot streamed via DREQ (32X CD, 16B aligned)
 
 	MasterDataBytes  uint32 // Master SH-2 initialized .data in cached SDRAM (4B aligned)
 	MasterBSSBytes   uint32 // Master SH-2 zero-initialized .bss in cached SDRAM (4B aligned)
@@ -76,6 +79,7 @@ type MemoryPlan struct {
 // and console builds.
 type BudgetBreakdown struct {
 	ResidentCodeBytes uint32
+	OverlayCodeBytes  uint32
 	MasterDataBytes   uint32
 	MasterBSSBytes    uint32
 	MasterStackBytes  uint32
@@ -138,6 +142,10 @@ func (b BudgetBreakdown) FormatInto(dst []byte) int {
 	}
 	n = appendPlanStr(dst, n, " [code=")
 	n = appendPlanU32(dst, n, b.ResidentCodeBytes)
+	if b.OverlayCodeBytes > 0 {
+		n = appendPlanStr(dst, n, " overlay=")
+		n = appendPlanU32(dst, n, b.OverlayCodeBytes)
+	}
 	n = appendPlanStr(dst, n, " master(data=")
 	n = appendPlanU32(dst, n, b.MasterDataBytes)
 	n = appendPlanStr(dst, n, ",bss=")
@@ -165,6 +173,8 @@ type ResolvedMemoryPlan struct {
 	Breakdown BudgetBreakdown
 
 	// Cached private SDRAM regions (0x06000000+).
+	OverlayCodeAddr   uint32
+	OverlayCodeSize   uint32
 	MasterDataAddr    uint32
 	MasterBSSAddr     uint32
 	MasterStackBottom uint32
@@ -250,6 +260,7 @@ func (p MemoryPlan) Resolve(frameSize uint32) (ResolvedMemoryPlan, error) {
 	}
 
 	resCode, ok0 := alignUpU32Checked(p.ResidentCodeBytes, AlignSH2Bytes)
+	ovCode, okOv := alignUpU32Checked(p.OverlayCodeBytes, CacheLineBytes)
 	mData, ok1 := alignUpU32Checked(p.MasterDataBytes, AlignSH2Bytes)
 	mBSS, ok2 := alignUpU32Checked(p.MasterBSSBytes, AlignSH2Bytes)
 	mStackAl, ok3 := alignUpU32Checked(mStack, AlignSH2Bytes)
@@ -260,11 +271,22 @@ func (p MemoryPlan) Resolve(frameSize uint32) (ResolvedMemoryPlan, error) {
 	extraAl, ok8 := alignUpU32Checked(p.ExtraMailboxBytes, CacheLineBytes)
 	dmaAl, ok9 := alignUpU32Checked(p.DMARingBytes, CacheLineBytes)
 
+	// Align resident code end up to 16B cache line when an overlay slot is reserved
+	// so DREQ overlay cache invalidations never straddle resident code lines.
+	codeBaseOff := resCode
+	if ovCode > 0 {
+		if aligned, ok := alignUpU32Checked(resCode, CacheLineBytes); ok {
+			codeBaseOff = aligned
+		} else {
+			okOv = false
+		}
+	}
+	codeTotal := addU32Sat(codeBaseOff, ovCode)
 	mTotal := addU32Sat(addU32Sat(mData, mBSS), mStackAl)
 	sTotal := addU32Sat(addU32Sat(sData, sBSS), sStackAl)
 	mbTotal := addU32Sat(frameAl, extraAl)
 	sharedTotal := addU32Sat(mbTotal, dmaAl)
-	privateTotal := addU32Sat(addU32Sat(resCode, mTotal), sTotal)
+	privateTotal := addU32Sat(addU32Sat(codeTotal, mTotal), sTotal)
 	// Align private boundary up to 16-byte cache line when shared regions exist
 	// so private cached data and uncached shared mailboxes never share a cache line.
 	privateAligned := privateTotal
@@ -279,6 +301,7 @@ func (p MemoryPlan) Resolve(frameSize uint32) (ResolvedMemoryPlan, error) {
 
 	bd := BudgetBreakdown{
 		ResidentCodeBytes: resCode,
+		OverlayCodeBytes:  ovCode,
 		MasterDataBytes:   mData,
 		MasterBSSBytes:    mBSS,
 		MasterStackBytes:  mStackAl,
@@ -295,7 +318,7 @@ func (p MemoryPlan) Resolve(frameSize uint32) (ResolvedMemoryPlan, error) {
 		LimitBytes:        SDRAMTotalBytes,
 	}
 
-	allOK := ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && okTotal
+	allOK := ok0 && okOv && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && okTotal
 	if !allOK || totalUsed > SDRAMTotalBytes {
 		if totalUsed > SDRAMTotalBytes {
 			bd.OverrunBytes = totalUsed - SDRAMTotalBytes
@@ -310,7 +333,12 @@ func (p MemoryPlan) Resolve(frameSize uint32) (ResolvedMemoryPlan, error) {
 	out.Breakdown = bd
 
 	// Place private cached regions at the base of SDRAM (0x06000000+).
-	cursor := SDRAMCachedBase + resCode
+	cursor := SDRAMCachedBase + codeBaseOff
+	if ovCode > 0 {
+		out.OverlayCodeAddr = cursor
+		out.OverlayCodeSize = ovCode
+		cursor += ovCode
+	}
 	out.MasterDataAddr = cursor
 	cursor += mData
 	out.MasterBSSAddr = cursor

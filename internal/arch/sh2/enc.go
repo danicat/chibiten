@@ -372,6 +372,9 @@ func EncStcSR(rn Reg) uint16 { return 0x0002 | uint16(rn&0xF)<<8 }
 // EncLdcSR encodes LDC Rm, SR.
 func EncLdcSR(rm Reg) uint16 { return 0x400E | uint16(rm&0xF)<<8 }
 
+// EncLdcVBR encodes LDC Rm, VBR.
+func EncLdcVBR(rm Reg) uint16 { return 0x402E | uint16(rm&0xF)<<8 }
+
 // EncLdcLSR encodes LDC.L @Rm+, SR.
 func EncLdcLSR(rm Reg) uint16 { return 0x4007 | uint16(rm&0xF)<<8 }
 

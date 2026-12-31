@@ -32,7 +32,7 @@ import (
 func runExec(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, segacd, 32x)")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, segacd, 32x, 32xcd)")
 	emu := fs.String("emu", "", "build console image and launch emulator ('auto' or path to blastem/ares/retroarch)")
 	outPath := fs.String("o", "", "output ROM/ISO path when launching in emulator")
 	region := fs.String("region", "", "Sega CD region (us, eu, jp)")
@@ -87,8 +87,8 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		writeln(stderr, err)
 		return 1
 	}
-	if normTarget != compiler.TargetMegaDrive && normTarget != compiler.TargetSegaCD && normTarget != compiler.Target32X {
-		writef(stderr, "chibiten run: unsupported target %q (supported: megadrive, segacd, 32x)\n", normTarget)
+	if normTarget != compiler.TargetMegaDrive && normTarget != compiler.TargetSegaCD && normTarget != compiler.Target32X && normTarget != compiler.Target32XCD {
+		writef(stderr, "chibiten run: unsupported target %q (supported: megadrive, segacd, 32x, 32xcd)\n", normTarget)
 		return 1
 	}
 
@@ -105,7 +105,9 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		cmd.Stderr = stderr
 		cmd.Stdin = os.Stdin
 		env := os.Environ()
-		if normTarget == compiler.Target32X {
+		if normTarget == compiler.Target32XCD {
+			env = append(env, "CHIBITEN_TARGET=32xcd")
+		} else if normTarget == compiler.Target32X {
 			env = append(env, "CHIBITEN_TARGET=32x")
 		} else if normTarget == compiler.TargetSegaCD {
 			env = append(env, "CHIBITEN_TARGET=segacd")
@@ -127,7 +129,7 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	emuBin := emuChoice
 	var retroCore string
 	if emuBin == "auto" {
-		if normTarget == compiler.Target32X {
+		if normTarget == compiler.Target32X || normTarget == compiler.Target32XCD {
 			detected, core := detect32XEmulator()
 			if detected == "" {
 				writeln(stderr, "chibiten run: no Sega 32X emulator found (install ares, or install RetroArch with the picodrive_libretro core, or pass -emu /path/to/emu)")
@@ -192,7 +194,12 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	}
 	cu := res.CompiledUnit
 	launchPath := resolvedOut
-	if res.Target == compiler.Target32X {
+	if res.Target == compiler.Target32XCD {
+		launchPath = res.CUEPath
+		writef(stdout, "Built %s (%s/%s, %d bytes, cue=%s; main=%d B, sub=%d B, sh2=%d B, sdram=%d/%d B)\n",
+			resolvedOut, res.Target, res.S32XMode, len(res.ROM), res.CUEPath,
+			res.MainBinSize, res.SubBinSize, res.SH2BinSize, res.SH2SDRAMBytes, 256*1024)
+	} else if res.Target == compiler.Target32X {
 		var mainCode, masterCode, slaveCode int
 		var totalSDRAM uint32
 		if cu != nil {

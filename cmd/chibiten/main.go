@@ -79,10 +79,10 @@ func printUsage(w io.Writer) {
 	writeln(w, "")
 	writeln(w, "Usage:")
 	writeln(w, "  chibiten init [-dir DIR] [-chibiten-path PATH] <name>")
-	writeln(w, "  chibiten run [-target megadrive|segacd|32x] [-emu auto|PATH] [-o out.md|out.iso|out.32x] <pkg>")
+	writeln(w, "  chibiten run [-target megadrive|segacd|32x|32xcd] [-emu auto|PATH] [-o out.md|out.iso|out.32x] <pkg>")
 	writeln(w, "  chibiten doctor [pkg]")
-	writeln(w, "  chibiten check [-target megadrive|z80|segacd|32x] [-profile] [-top N] [segacd/32x flags] <pkg...>")
-	writeln(w, "  chibiten build [-target megadrive|z80|segacd|32x] [-o out.md|out.iso|out.32x] [-title TITLE] [-sram] [segacd/32x flags] <pkg...>")
+	writeln(w, "  chibiten check [-target megadrive|z80|segacd|32x|32xcd] [-profile] [-top N] [segacd/32x flags] <pkg...>")
+	writeln(w, "  chibiten build [-target megadrive|z80|segacd|32x|32xcd] [-o out.md|out.iso|out.32x] [-title TITLE] [-sram] [segacd/32x flags] <pkg...>")
 	writeln(w, "  chibiten bake [-o FILE] [-pkg PKG] <manifest.json>")
 	writeln(w, "  chibiten bake discpack -o DIR [-vblank-budget BYTES] <authoring-dir-or-manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
@@ -93,7 +93,7 @@ func printUsage(w io.Writer) {
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd, 32x)")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd, 32x, 32xcd)")
 	profile := fs.Bool("profile", false, "print detailed WRAM/PRG-RAM breakdown and top symbols")
 	topN := fs.Int("top", 0, "with -profile, print top N .text functions (with 68000 hotspot metrics) and .rodata symbols")
 	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode ('single-cpu' or 'dual-cpu')")
@@ -142,14 +142,56 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if normTarget == compiler.Target32XCD {
+		mainPkg := *s32xMain
+		subPkg := *cdSub
+		masterPkg := *s32xMaster
+		slavePkg := *s32xSlave
+		dir := ""
+		if manifest != nil {
+			dir = manifest.Dir
+			if !setFlags["32x-main"] && mainPkg == "" {
+				mainPkg = firstNonEmptyStr(manifest.S32X.MainPackage, manifest.SegaCD.MainPackage)
+			}
+			if !setFlags["cd-sub"] && subPkg == "" {
+				subPkg = firstNonEmptyStr(manifest.S32X.SubPackage, manifest.SegaCD.SubPackage)
+			}
+			if !setFlags["32x-master"] && masterPkg == "" {
+				masterPkg = manifest.S32X.MasterPackage
+			}
+			if !setFlags["32x-slave"] && slavePkg == "" {
+				slavePkg = manifest.S32X.SlavePackage
+			}
+		}
+		return runCheck32XCDMulti(dir, mainPkg, subPkg, masterPkg, slavePkg, pkgs, stdout, stderr)
+	}
+
 	if normTarget == compiler.Target32X {
-		normS32XMode, merr := compiler.NormalizeS32XMode(*s32xMode)
+		s32xModeStr := *s32xMode
+		mainPkg := *s32xMain
+		masterPkg := *s32xMaster
+		slavePkg := *s32xSlave
+		if manifest != nil {
+			if !setFlags["32x-mode"] && s32xModeStr == "" {
+				s32xModeStr = manifest.S32X.Mode
+			}
+			if !setFlags["32x-main"] && mainPkg == "" {
+				mainPkg = manifest.S32X.MainPackage
+			}
+			if !setFlags["32x-master"] && masterPkg == "" {
+				masterPkg = manifest.S32X.MasterPackage
+			}
+			if !setFlags["32x-slave"] && slavePkg == "" {
+				slavePkg = manifest.S32X.SlavePackage
+			}
+		}
+		normS32XMode, merr := compiler.NormalizeS32XMode(s32xModeStr)
 		if merr != nil {
 			writeln(stderr, merr)
 			return 1
 		}
-		if normS32XMode == compiler.S32XModeMultiCPU || has32XMultiPkgs {
-			return runCheck32XMulti(*s32xMain, *s32xMaster, *s32xSlave, pkgs, stdout, stderr)
+		if normS32XMode == compiler.S32XModeMultiCPU || has32XMultiPkgs || masterPkg != "" || slavePkg != "" {
+			return runCheck32XMulti(mainPkg, masterPkg, slavePkg, pkgs, stdout, stderr)
 		}
 	}
 
@@ -486,10 +528,61 @@ func runCheck32XMulti(s32xMain, s32xMaster, s32xSlave string, pkgs []string, std
 	return 0
 }
 
+func runCheck32XCDMulti(dir, s32xMain, cdSub, s32xMaster, s32xSlave string, pkgs []string, stdout, stderr io.Writer) int {
+	mainPkg := strings.TrimSpace(s32xMain)
+	if mainPkg == "" && len(pkgs) > 0 {
+		mainPkg = pkgs[0]
+	}
+	res, err := compiler.Check32XCDMulti(compiler.S32XCDCheckConfig{
+		Dir:           dir,
+		MainPackage:   mainPkg,
+		SubPackage:    strings.TrimSpace(cdSub),
+		MasterPackage: strings.TrimSpace(s32xMaster),
+		SlavePackage:  strings.TrimSpace(s32xSlave),
+	})
+	hasCheckErr := false
+	if res != nil {
+		for _, chk := range []*checker.Result{res.MainCheck, res.SubCheck, res.MasterCheck, res.SlaveCheck} {
+			if chk == nil {
+				continue
+			}
+			printSpillWarnings(stderr, chk)
+			if chk.HasErrors() {
+				for _, d := range chk.Diagnostics {
+					writeln(stderr, d.Error())
+				}
+				hasCheckErr = true
+			}
+		}
+	}
+	if hasCheckErr {
+		return 1
+	}
+	if err != nil {
+		writeln(stderr, err)
+		return 1
+	}
+	var parts []string
+	if res.MainCheck != nil {
+		parts = append(parts, fmt.Sprintf("main=%s (%d pkgs, WRAM+stack %d B)", res.MainPackage, len(res.MainCheck.Packages), res.MainCheck.EstWRAMBytes))
+	}
+	if res.SubCheck != nil {
+		parts = append(parts, fmt.Sprintf("sub=%s (%d pkgs, PRG-RAM+stack %d B)", res.SubPackage, len(res.SubCheck.Packages), res.SubCheck.EstWRAMBytes))
+	}
+	if res.MasterCheck != nil {
+		parts = append(parts, fmt.Sprintf("master=%s (%d pkgs, SDRAM+stack %d B)", res.MasterPackage, len(res.MasterCheck.Packages), res.MasterCheck.EstWRAMBytes))
+	}
+	if res.SlaveCheck != nil {
+		parts = append(parts, fmt.Sprintf("slave=%s (%d pkgs, SDRAM+stack %d B)", res.SlavePackage, len(res.SlaveCheck.Packages), res.SlaveCheck.EstWRAMBytes))
+	}
+	writef(stdout, "OK (32xcd): %s\n", strings.Join(parts, ", "))
+	return 0
+}
+
 func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd, 32x)")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd, 32x, 32xcd)")
 	outPath := fs.String("o", "", "output ROM/ISO file path")
 	title := fs.String("title", "", "ROM/disc header title")
 	sram := fs.Bool("sram", false, "enable battery-backed cartridge SRAM in header")
@@ -584,6 +677,13 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if res.Target == compiler.Target32XCD {
+		writef(stdout, "Built %s (%s/%s): %d bytes, cue=%s (main=%d B, sub=%d B, sh2=%d B, sdram=%d/%d B)\n",
+			resolvedOut, res.Target, res.S32XMode, len(res.ROM), res.CUEPath,
+			res.MainBinSize, res.SubBinSize, res.SH2BinSize, res.SH2SDRAMBytes, 256*1024)
+		return 0
+	}
+
 	if res.Target == compiler.Target32X {
 		var mainCode int
 		if res.CompiledUnit != nil {
@@ -652,7 +752,7 @@ func defaultOutputPathForTarget(pkgPattern, target string) string {
 		}
 	}
 	switch target {
-	case compiler.TargetSegaCD:
+	case compiler.TargetSegaCD, compiler.Target32XCD:
 		return base + ".iso"
 	case compiler.Target32X:
 		return base + ".32x"
@@ -737,6 +837,26 @@ func applyManifestToBuildConfig(cfg *compiler.BuildConfig, m *compiler.Manifest,
 	}
 	if !setFlags["cd-security"] && cfg.SegaCDSecurityBlockPath == "" && m.SegaCD.SecurityBlock != "" {
 		cfg.SegaCDSecurityBlockPath = m.SegaCD.SecurityBlock
+	}
+	if !setFlags["32x-mode"] && cfg.S32XMode == "" && m.S32X.Mode != "" {
+		cfg.S32XMode = m.S32X.Mode
+	}
+	if !setFlags["32x-main"] && cfg.S32XMainPackage == "" && m.S32X.MainPackage != "" {
+		cfg.S32XMainPackage = m.S32X.MainPackage
+	}
+	if !setFlags["32x-master"] && cfg.S32XMasterPackage == "" && m.S32X.MasterPackage != "" {
+		cfg.S32XMasterPackage = m.S32X.MasterPackage
+	}
+	if !setFlags["32x-slave"] && cfg.S32XSlavePackage == "" && m.S32X.SlavePackage != "" {
+		cfg.S32XSlavePackage = m.S32X.SlavePackage
+	}
+	if !setFlags["cd-sub"] && cfg.SegaCDSubPackage == "" && m.S32X.SubPackage != "" {
+		cfg.SegaCDSubPackage = m.S32X.SubPackage
+	}
+	if cfg.Target == compiler.Target32X || cfg.Target == compiler.Target32XCD {
+		if cfg.Dir == "" && m.Dir != "" {
+			cfg.Dir = m.Dir
+		}
 	}
 	if mode, err := compiler.NormalizeSegaCDMode(cfg.SegaCDMode); err == nil && mode == compiler.SegaCDModeDualCPU {
 		if cfg.Dir == "" && m.Dir != "" {
