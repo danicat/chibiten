@@ -25,8 +25,7 @@ import (
 
 func TestBuild32XCDSH2BinaryAndOverflow(t *testing.T) {
 	res, err := Build32XCDSH2Binary(S32XCDSH2Config{
-		OverlayBytes: 16 * 1024,
-		SharedSize:   4 * 1024,
+		SharedSize: 4 * 1024,
 	})
 	if err != nil {
 		t.Fatalf("Build32XCDSH2Binary: %v", err)
@@ -42,21 +41,57 @@ func TestBuild32XCDSH2BinaryAndOverflow(t *testing.T) {
 	if payloadLen != uint32(len(res.SH2Bin)) {
 		t.Fatalf("payloadLen = %d, want %d", payloadLen, len(res.SH2Bin))
 	}
+	if payloadLen > S32XCDStage1SDRAMOff {
+		t.Fatalf("payloadLen = 0x%X > Stage-1 boundary 0x%X", payloadLen, S32XCDStage1SDRAMOff)
+	}
+	if sharedPhysOff := res.SH2.SharedBase - sh2.UncachedSDRAMBase; payloadLen > sharedPhysOff {
+		t.Fatalf("payloadLen = 0x%X overlaps SharedBase offset 0x%X", payloadLen, sharedPhysOff)
+	}
 	if res.TotalSDRAMBytes > sh2.SDRAMSize {
 		t.Fatalf("TotalSDRAMBytes = %d > 256 KB", res.TotalSDRAMBytes)
 	}
 
-	// Exceeding 256 KB SDRAM with a huge overlay + BSS fails fast.
+	// Regression 1: payloadEndOff > 0x3FC00 must fail so Stage-1 at 0x2603FC00
+	// cannot overwrite itself during DREQ boot.
 	_, err = Build32XCDSH2Binary(S32XCDSH2Config{
 		MasterSH2Unit: &sh2.CompiledUnit{
 			Core:   ir.ArchSH2Master,
 			Code:   []byte{0x00, 0x0B, 0x00, 0x09},
-			BSSLen: 200 * 1024,
+			BSSLen: 247 * 1024, // LinkDual succeeds (< 256 KB), but payloadEndOff exceeds 0x3FC00
 		},
-		OverlayBytes: 80 * 1024,
 	})
-	if err == nil {
-		t.Fatal("expected 256 KB SDRAM overflow error, got nil")
+	if err == nil || !strings.Contains(err.Error(), "Stage-1 DREQ loader boundary") {
+		t.Fatalf("expected Stage-1 boundary error for payload > 0x3FC00, got: %v", err)
+	}
+
+	// Regression 2: stubs/VBRs must never overlap sh2Linked.SharedBase when SharedSize > 0.
+	// With SharedSize = 8 KB (sharedPhysOff = 0x3E000), Master+Slave fit below 0x3E000
+	// with only ~512 B to spare, so stubs + 2x512 B VBR tables would overlap SharedBase.
+	_, err = Build32XCDSH2Binary(S32XCDSH2Config{
+		MasterSH2Unit: &sh2.CompiledUnit{
+			Core:   ir.ArchSH2Master,
+			Code:   []byte{0x00, 0x0B, 0x00, 0x09},
+			BSSLen: 239 * 1024,
+		},
+		SharedSize: 8 * 1024,
+	})
+	if err == nil || !strings.Contains(err.Error(), "overlapping shared SDRAM") {
+		t.Fatalf("expected shared SDRAM overlap error, got: %v", err)
+	}
+
+	// Regression 3: SH2.BIN >= 128 KB builds cleanly while staying below 0x3FC00.
+	bigRes, err := Build32XCDSH2Binary(S32XCDSH2Config{
+		MasterSH2Unit: &sh2.CompiledUnit{
+			Core:   ir.ArchSH2Master,
+			Code:   []byte{0x00, 0x0B, 0x00, 0x09},
+			BSSLen: 140 * 1024,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Build32XCDSH2Binary (>=128 KB): %v", err)
+	}
+	if uint32(len(bigRes.SH2Bin)) < 128*1024 || uint32(len(bigRes.SH2Bin)) > S32XCDStage1SDRAMOff {
+		t.Fatalf("big SH2.BIN len = %d, want in [131072, %d]", len(bigRes.SH2Bin), S32XCDStage1SDRAMOff)
 	}
 }
 

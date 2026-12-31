@@ -49,7 +49,6 @@ const (
 	ErrMasterRenderFailed  Error = "s32x: MasterApp.Render failed"
 	ErrSlaveRenderFailed   Error = "s32x: SlaveApp.Render failed"
 	ErrDREQStreamOverflow  Error = "s32x: DREQ payload exceeds MemoryPlan.DMARingBytes"
-	ErrOverlayOverflow     Error = "s32x: scene overlay exceeds MemoryPlan.OverlayCodeBytes"
 )
 
 // MemoryPlan declares the exact 256 KB SDRAM budget used by a dual SH-2 Sega 32X

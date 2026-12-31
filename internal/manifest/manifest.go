@@ -63,7 +63,6 @@ type S32XManifest struct {
 	MainPackage   string // Main-68K Go package (e.g. "./main68k")
 	MasterPackage string // Master SH-2 Go package (e.g. "./master")
 	SlavePackage  string // Slave SH-2 Go package (e.g. "./slave")
-	SubPackage    string // Optional Sub-68K Go package for -target 32xcd (e.g. "./sub68k")
 }
 
 // NormalizeS32XMode normalizes and validates a Sega 32X execution mode.
@@ -308,12 +307,6 @@ func applyManifestKV(m *Manifest, section, key, rawVal string, lineNo int, joinF
 			return err
 		}
 		m.S32X.SlavePackage = s
-	case isS32X && key == "sub_package":
-		s, err := parseTOMLString(rawVal, lineNo)
-		if err != nil {
-			return err
-		}
-		m.S32X.SubPackage = s
 	case isSegaCD && key == "mode":
 		s, err := parseTOMLString(rawVal, lineNo)
 		if err != nil {

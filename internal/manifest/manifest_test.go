@@ -60,3 +60,13 @@ mode = "quad-turbo"
 		t.Fatal("expected error for unsupported [s32x].mode")
 	}
 }
+
+func TestParseS32XRejectsDuplicateSubPackage(t *testing.T) {
+	const src = `
+[s32x]
+sub_package = "./sub68k"
+`
+	if _, err := Parse(src, "."); err == nil {
+		t.Fatal("expected error for duplicate [s32x].sub_package key (use [segacd].sub_package)")
+	}
+}

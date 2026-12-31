@@ -25,7 +25,7 @@ import (
 	"github.com/danicat/chibiten/internal/rom"
 )
 
-func buildTest32XCDDisc(t *testing.T, biosPath string) string {
+func buildTest32XCDDisc(t *testing.T, extraMasterBSS uint32) string {
 	t.Helper()
 
 	// Master SH-2 routine: fill 32X Direct Color framebuffer with solid BGR555 green (0x03E0).
@@ -85,8 +85,9 @@ func buildTest32XCDDisc(t *testing.T, biosPath string) string {
 
 	sh2Res, err := rom.Build32XCDSH2Binary(rom.S32XCDSH2Config{
 		MasterSH2Unit: &sh2.CompiledUnit{
-			Core: ir.ArchSH2Master,
-			Code: masterCode,
+			Core:   ir.ArchSH2Master,
+			Code:   masterCode,
+			BSSLen: extraMasterBSS,
 		},
 	})
 	if err != nil {
@@ -137,16 +138,11 @@ func Test32XCDMissingHardwareFallbackInGenesisPlusGX(t *testing.T) {
 		t.Skip("libretro requires cgo on darwin/linux")
 	}
 	gpgx := DefaultCorePath()
-	sysDir := DefaultSystemDir()
-	biosPath := filepath.Join(sysDir, "bios_CD_U.bin")
-	if gpgx == "" || sysDir == "" {
-		t.Skip("genesis_plus_gx_libretro or RetroArch system dir not installed")
-	}
-	if _, err := os.Stat(biosPath); err != nil {
-		t.Skip("bios_CD_U.bin not installed")
+	if gpgx == "" {
+		t.Skip("genesis_plus_gx_libretro not installed")
 	}
 
-	cuePath := buildTest32XCDDisc(t, biosPath)
+	cuePath := buildTest32XCDDisc(t, 0)
 	cleanDir := t.TempDir()
 	cleanBIOS, err := rom.BuildCleanRoomSegaCDBIOS()
 	if err != nil {
@@ -202,28 +198,39 @@ func Test32XCDBootInPicoDrive(t *testing.T) {
 		}
 	}
 
-	cuePath := buildTest32XCDDisc(t, "")
-	rep, err := Run(Config{
-		CorePath:      pico,
-		SystemDir:     cleanDir,
-		ContentPath:   cuePath,
-		Frames:        120,
-		CaptureFrames: []int{120},
-	})
-	if err != nil {
-		t.Fatalf("PicoDrive 32X CD run failed: %v", err)
-	}
-	img := rep.CapturedFrames[120]
-	if img == nil {
-		t.Fatal("missing frame 120")
-	}
-	cx, cy := img.Bounds().Dx()/2, img.Bounds().Dy()/2
-	px := img.RGBAAt(cx, cy)
-	bg := img.RGBAAt(4, 4)
-	t.Logf("PicoDrive 32X CD frame 120: %dx%d bg=(%d,%d,%d) center=(%d,%d,%d) unique=%d nonBlack=%d",
-		img.Bounds().Dx(), img.Bounds().Dy(), bg.R, bg.G, bg.B, px.R, px.G, px.B, rep.UniqueColorsPeak, rep.NonBlackFrames)
-	if px.R > 16 || px.G < 240 || px.B > 16 {
-		t.Fatalf("center pixel (%d,%d) = RGBA(%d,%d,%d,%d), want solid green (~0,255,0)",
-			cx, cy, px.R, px.G, px.B, px.A)
+	for _, tc := range []struct {
+		name           string
+		extraMasterBSS uint32
+		frames         int
+	}{
+		{name: "compact", extraMasterBSS: 0, frames: 120},
+		{name: "over_128kb_dreq_chunked", extraMasterBSS: 140 * 1024, frames: 240},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cuePath := buildTest32XCDDisc(t, tc.extraMasterBSS)
+			rep, err := Run(Config{
+				CorePath:      pico,
+				SystemDir:     cleanDir,
+				ContentPath:   cuePath,
+				Frames:        tc.frames,
+				CaptureFrames: []int{tc.frames},
+			})
+			if err != nil {
+				t.Fatalf("PicoDrive 32X CD run failed: %v", err)
+			}
+			img := rep.CapturedFrames[tc.frames]
+			if img == nil {
+				t.Fatalf("missing frame %d", tc.frames)
+			}
+			cx, cy := img.Bounds().Dx()/2, img.Bounds().Dy()/2
+			px := img.RGBAAt(cx, cy)
+			bg := img.RGBAAt(4, 4)
+			t.Logf("PicoDrive 32X CD (%s) frame %d: %dx%d bg=(%d,%d,%d) center=(%d,%d,%d) unique=%d nonBlack=%d",
+				tc.name, tc.frames, img.Bounds().Dx(), img.Bounds().Dy(), bg.R, bg.G, bg.B, px.R, px.G, px.B, rep.UniqueColorsPeak, rep.NonBlackFrames)
+			if px.R > 16 || px.G < 240 || px.B > 16 {
+				t.Fatalf("center pixel (%d,%d) = RGBA(%d,%d,%d,%d), want solid green (~0,255,0)",
+					cx, cy, px.R, px.G, px.B, px.A)
+			}
+		})
 	}
 }

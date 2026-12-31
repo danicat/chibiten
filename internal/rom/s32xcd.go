@@ -33,6 +33,8 @@ const (
 	S32XCDSH2HeaderName   = "CHIBITEN 32XCD  "
 	S32XCDMagicCD         = uint32(0x5F43445F) // "_CD_" written to COMM0/1 to start 32X CD BIOS IPL
 	S32XCDStage1SDRAMAddr = uint32(0x2603FC00) // Uncached top 1 KB of SDRAM for Stage-1 DREQ receiver
+	S32XCDStage1SDRAMOff  = S32XCDStage1SDRAMAddr - sh2.UncachedSDRAMBase
+	s32xcdDREQMaxChunk    = uint32(0x8000) // 32,768 words (64 KB) per DREQ transaction; avoids 16-bit DREQLen wraparound
 	S32XCDMainFBBase      = uint32(0x00840000) // 68K 32X Framebuffer window (FM=0)
 	S32XCDMainDREQCtrl    = uint32(0x00A15106)
 	S32XCDMainDREQSrc     = uint32(0x00A15108)
@@ -52,7 +54,6 @@ type S32XCDSH2Config struct {
 	SlaveSH2         []byte
 	MasterStackBytes uint32
 	SlaveStackBytes  uint32
-	OverlayBytes     uint32 // Optional reserved SDRAM scene overlay slot (16B aligned)
 	SharedSize       uint32
 	SharedSymbols    map[string]uint32
 }
@@ -74,8 +75,11 @@ type S32XCDSH2Result struct {
 // SH2.BIN with a 64-byte header, boot stubs, and 512-byte VBR tables.
 //
 // Because 32X CD has no cartridge ROM at 0x02000000, all SH-2 .text, .rodata,
-// .data, .bss, stacks, boot stubs, VBR tables, optional scene overlay slot, and
-// uncached shared mailboxes must fit within 256 KB SDRAM.
+// .data, .bss, stacks, boot stubs, VBR tables, and uncached shared mailboxes
+// must fit within 256 KB SDRAM. The bootable SH2.BIN payload must also stay
+// below S32XCDStage1SDRAMOff (0x3FC00) so the Stage-1 DREQ receiver at
+// 0x2603FC00 cannot overwrite itself while streaming SH2.BIN, and below
+// sh2Linked.SharedBase when SharedSize > 0.
 func Build32XCDSH2Binary(cfg S32XCDSH2Config) (*S32XCDSH2Result, error) {
 	masterCU, err := normalize32XSH2Unit(ir.ArchSH2Master, cfg.MasterSH2Unit, cfg.MasterSH2)
 	if err != nil {
@@ -86,19 +90,16 @@ func Build32XCDSH2Binary(cfg S32XCDSH2Config) (*S32XCDSH2Result, error) {
 		return nil, err
 	}
 
-	// Reserve space at the top of private SDRAM for the two 512-byte VBR tables
-	// and two compact SH-2 boot stubs (~512 B combined) + optional overlay slot.
-	const stubAndVBRReserve = uint32(2048)
-	overlayAligned := alignUp32(cfg.OverlayBytes, sh2.CacheLineBytes)
 	sharedAligned := alignUp32(cfg.SharedSize, sh2.CacheLineBytes)
-	if S32XCDSH2HeaderSize+stubAndVBRReserve+overlayAligned+sharedAligned > sh2.SDRAMSize {
-		return nil, fmt.Errorf("rom: 32X CD SDRAM reservations (header=%d stubs/VBR=%d overlay=%d shared=%d) exceed 256 KB SDRAM",
-			S32XCDSH2HeaderSize, stubAndVBRReserve, overlayAligned, sharedAligned)
+	if S32XCDSH2HeaderSize+sharedAligned > sh2.SDRAMSize {
+		return nil, fmt.Errorf("rom: 32X CD SDRAM reservations (header=%d shared=%d) exceed 256 KB SDRAM",
+			S32XCDSH2HeaderSize, sharedAligned)
 	}
 
 	// Link Master + Slave SH-2 directly into cached SDRAM starting after the
-	// 64-byte SH2.BIN header, leaving room for stubs/VBRs + overlay + shared.
-	sdramEndForUnits := sh2.CachedSDRAMBase + sh2.SDRAMSize - stubAndVBRReserve - overlayAligned
+	// 64-byte SH2.BIN header, with uncached shared mailboxes anchored at the top
+	// of 256 KB SDRAM (0x26040000 - sharedAligned).
+	sdramEndForUnits := sh2.CachedSDRAMBase + sh2.SDRAMSize
 	sh2Linked, err := sh2.LinkDual(masterCU, slaveCU, sh2.DualLinkConfig{
 		CodeBase:         sh2.CachedSDRAMBase + S32XCDSH2HeaderSize,
 		CodeMaxEnd:       sdramEndForUnits,
@@ -151,10 +152,21 @@ func Build32XCDSH2Binary(cfg S32XCDSH2Config) (*S32XCDSH2Result, error) {
 	slaveVBR := sh2.CachedSDRAMBase + slaveVBROff
 
 	payloadEndOff := alignUp32(slaveVBROff+s32xSH2VectorSize, 4)
-	totalSDRAM := payloadEndOff + overlayAligned + sh2Linked.SharedSize
+	if payloadEndOff > S32XCDStage1SDRAMOff {
+		return nil, fmt.Errorf("rom: 32X CD SH2.BIN payload %d B (0x%X) exceeds Stage-1 DREQ loader boundary 0x%X (%d B) at 0x%08X",
+			payloadEndOff, payloadEndOff, S32XCDStage1SDRAMOff, S32XCDStage1SDRAMOff, S32XCDStage1SDRAMAddr)
+	}
+	if sh2Linked.SharedSize > 0 {
+		sharedPhysOff := sh2Linked.SharedBase - sh2.UncachedSDRAMBase
+		if payloadEndOff > sharedPhysOff {
+			return nil, fmt.Errorf("rom: 32X CD SH2.BIN stubs/VBRs end at 0x%X (%d B), overlapping shared SDRAM at 0x%08X (offset 0x%X, size %d B)",
+				payloadEndOff, payloadEndOff, sh2Linked.SharedBase, sharedPhysOff, sh2Linked.SharedSize)
+		}
+	}
+	totalSDRAM := payloadEndOff + sh2Linked.SharedSize
 	if totalSDRAM > sh2.SDRAMSize {
-		return nil, fmt.Errorf("rom: 32X CD SH2.BIN SDRAM footprint %d B (payload=%d overlay=%d shared=%d) exceeds 256 KB SDRAM limit (%d B)",
-			totalSDRAM, payloadEndOff, overlayAligned, sh2Linked.SharedSize, sh2.SDRAMSize)
+		return nil, fmt.Errorf("rom: 32X CD SH2.BIN SDRAM footprint %d B (payload=%d shared=%d) exceeds 256 KB SDRAM limit (%d B)",
+			totalSDRAM, payloadEndOff, sh2Linked.SharedSize, sh2.SDRAMSize)
 	}
 
 	bin := make([]byte, payloadEndOff)
@@ -165,7 +177,7 @@ func Build32XCDSH2Binary(cfg S32XCDSH2Config) (*S32XCDSH2Result, error) {
 		version:    S32XCDSH2Magic,
 		copySrc:    sh2.CachedSDRAMBase,
 		copyDst:    payloadEndOff,
-		copySize:   overlayAligned,
+		copySize:   0,
 		masterPC:   masterPC,
 		slavePC:    slavePC,
 		masterVBR:  masterVBR,
@@ -333,24 +345,40 @@ func Build32XCDIP() ([]byte, error) {
 	_ = e.Clr(m68k.SizeL, m68k.AbsL(S32XCommBaseMain))
 	_ = e.Clr(m68k.SizeL, m68k.AbsL(S32XCommBaseMain+4))
 
-	// Program DREQ registers: Src=$00200000, Dst=$06000000, Len=wordCount, Ctrl=0x0004 (68S=1, RV=0).
+	// Program static DREQ Src/Dst, then stream D3.L 16-bit words from Word RAM
+	// ($00200000) to DREQ FIFO ($A15112) in <= s32xcdDREQMaxChunk (32,768-word /
+	// 64 KB) DREQ transactions so the 16-bit DREQLen register never wraps around
+	// for SH2.BIN >= 128 KB. Within each chunk, push 4-word bursts synchronized
+	// via COMM6 (matching the 4-word hardware FIFO).
 	_ = e.Move(m68k.SizeL, m68k.Imm(SegaCDWordRAMMain2M), m68k.AbsL(S32XCDMainDREQSrc))
 	_ = e.Move(m68k.SizeL, m68k.Imm(sh2.CachedSDRAMBase), m68k.AbsL(S32XCDMainDREQDst))
-	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D3), m68k.AbsL(S32XCDMainDREQLen))
-	_ = e.Move(m68k.SizeW, m68k.Imm(0x0004), m68k.AbsL(S32XCDMainDREQCtrl))
-
-	// Stream D3.L 16-bit words from Word RAM ($200000) to DREQ FIFO ($A15112)
-	// in 4-word bursts synchronized via COMM6 (matching the 4-word hardware FIFO).
 	_ = e.MoveA(m68k.SizeL, m68k.Imm(SegaCDWordRAMMain2M), m68k.A0)
+
+	lblChunkLoop := e.NewLabel()
+	lblChunkCap := e.NewLabel()
 	lblBurstLoop := e.NewLabel()
 	lblBurstCap := e.NewLabel()
 	lblPushWord := e.NewLabel()
 	lblWaitDrain := e.NewLabel()
+
+	_ = e.Bind(lblChunkLoop)
+	_ = e.Move(m68k.SizeL, m68k.Imm(s32xcdDREQMaxChunk), m68k.Dn(m68k.D6))
+	_ = e.Cmp(m68k.SizeL, m68k.Dn(m68k.D6), m68k.D3)
+	_ = e.BccS(m68k.CondHS, lblChunkCap)
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D3), m68k.Dn(m68k.D6))
+	_ = e.Bind(lblChunkCap)
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D6), m68k.Dn(m68k.D3))
+
+	// Arm DREQ for D6.W words (1..0x8000): reset 68S=0, set DREQLen, set 68S=1.
+	_ = e.Clr(m68k.SizeW, m68k.AbsL(S32XCDMainDREQCtrl))
+	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D6), m68k.AbsL(S32XCDMainDREQLen))
+	_ = e.Move(m68k.SizeW, m68k.Imm(0x0004), m68k.AbsL(S32XCDMainDREQCtrl))
+
 	_ = e.Bind(lblBurstLoop)
 	_ = e.MoveQ(4, m68k.D4)
-	_ = e.Cmp(m68k.SizeL, m68k.Dn(m68k.D4), m68k.D3)
+	_ = e.Cmp(m68k.SizeL, m68k.Dn(m68k.D4), m68k.D6)
 	_ = e.BccS(m68k.CondHS, lblBurstCap)
-	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D3), m68k.Dn(m68k.D4))
+	_ = e.Move(m68k.SizeL, m68k.Dn(m68k.D6), m68k.Dn(m68k.D4))
 	_ = e.Bind(lblBurstCap)
 	// Push D4 (1..4) words into DREQ FIFO ($A15112).
 	_ = e.Move(m68k.SizeW, m68k.Dn(m68k.D4), m68k.Dn(m68k.D5))
@@ -363,8 +391,11 @@ func Build32XCDIP() ([]byte, error) {
 	_ = e.Bind(lblWaitDrain)
 	_ = e.Tst(m68k.SizeW, m68k.AbsL(S32XCommBaseMain+12))
 	_ = e.BccS(m68k.CondNE, lblWaitDrain)
-	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D4), m68k.Dn(m68k.D3))
+	_ = e.Sub(m68k.SizeL, m68k.Dn(m68k.D4), m68k.Dn(m68k.D6))
 	_ = e.BccS(m68k.CondNE, lblBurstLoop)
+
+	_ = e.Tst(m68k.SizeL, m68k.Dn(m68k.D3))
+	_ = e.BccS(m68k.CondNE, lblChunkLoop)
 
 	// Clear 68S after streaming completes.
 	_ = e.Clr(m68k.SizeW, m68k.AbsL(S32XCDMainDREQCtrl))

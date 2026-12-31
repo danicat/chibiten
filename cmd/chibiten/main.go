@@ -154,7 +154,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 				mainPkg = firstNonEmptyStr(manifest.S32X.MainPackage, manifest.SegaCD.MainPackage)
 			}
 			if !setFlags["cd-sub"] && subPkg == "" {
-				subPkg = firstNonEmptyStr(manifest.S32X.SubPackage, manifest.SegaCD.SubPackage)
+				subPkg = manifest.SegaCD.SubPackage
 			}
 			if !setFlags["32x-master"] && masterPkg == "" {
 				masterPkg = manifest.S32X.MasterPackage
@@ -482,29 +482,25 @@ func printWRAMSymbolsAndStack(w io.Writer, label string, p checker.WRAMProfile) 
 	}
 }
 
-func runCheck32XMulti(s32xMain, s32xMaster, s32xSlave string, pkgs []string, stdout, stderr io.Writer) int {
-	mainPkg := strings.TrimSpace(s32xMain)
-	if mainPkg == "" && len(pkgs) > 0 {
-		mainPkg = pkgs[0]
-	}
-	res, err := compiler.Check32XMulti(compiler.S32XMultiCheckConfig{
-		MainPackage:   mainPkg,
-		MasterPackage: strings.TrimSpace(s32xMaster),
-		SlavePackage:  strings.TrimSpace(s32xSlave),
-	})
+type multiCPUCheckReport struct {
+	role    string
+	pkg     string
+	ramName string
+	chk     *checker.Result
+}
+
+func reportMultiCPUCheck(modeLabel string, cores []multiCPUCheckReport, err error, stdout, stderr io.Writer) int {
 	hasCheckErr := false
-	if res != nil {
-		for _, chk := range []*checker.Result{res.MainCheck, res.MasterCheck, res.SlaveCheck} {
-			if chk == nil {
-				continue
+	for _, c := range cores {
+		if c.chk == nil {
+			continue
+		}
+		printSpillWarnings(stderr, c.chk)
+		if c.chk.HasErrors() {
+			for _, d := range c.chk.Diagnostics {
+				writeln(stderr, d.Error())
 			}
-			printSpillWarnings(stderr, chk)
-			if chk.HasErrors() {
-				for _, d := range chk.Diagnostics {
-					writeln(stderr, d.Error())
-				}
-				hasCheckErr = true
-			}
+			hasCheckErr = true
 		}
 	}
 	if hasCheckErr {
@@ -515,17 +511,34 @@ func runCheck32XMulti(s32xMain, s32xMaster, s32xSlave string, pkgs []string, std
 		return 1
 	}
 	var parts []string
-	if res.MainCheck != nil {
-		parts = append(parts, fmt.Sprintf("main=%s (%d pkgs, WRAM+stack %d B)", res.MainPackage, len(res.MainCheck.Packages), res.MainCheck.EstWRAMBytes))
+	for _, c := range cores {
+		if c.chk != nil {
+			parts = append(parts, fmt.Sprintf("%s=%s (%d pkgs, %s+stack %d B)", c.role, c.pkg, len(c.chk.Packages), c.ramName, c.chk.EstWRAMBytes))
+		}
 	}
-	if res.MasterCheck != nil {
-		parts = append(parts, fmt.Sprintf("master=%s (%d pkgs, SDRAM+stack %d B)", res.MasterPackage, len(res.MasterCheck.Packages), res.MasterCheck.EstWRAMBytes))
-	}
-	if res.SlaveCheck != nil {
-		parts = append(parts, fmt.Sprintf("slave=%s (%d pkgs, SDRAM+stack %d B)", res.SlavePackage, len(res.SlaveCheck.Packages), res.SlaveCheck.EstWRAMBytes))
-	}
-	writef(stdout, "OK (32x/multi-cpu): %s\n", strings.Join(parts, ", "))
+	writef(stdout, "OK (%s): %s\n", modeLabel, strings.Join(parts, ", "))
 	return 0
+}
+
+func runCheck32XMulti(s32xMain, s32xMaster, s32xSlave string, pkgs []string, stdout, stderr io.Writer) int {
+	mainPkg := strings.TrimSpace(s32xMain)
+	if mainPkg == "" && len(pkgs) > 0 {
+		mainPkg = pkgs[0]
+	}
+	res, err := compiler.Check32XMulti(compiler.S32XMultiCheckConfig{
+		MainPackage:   mainPkg,
+		MasterPackage: strings.TrimSpace(s32xMaster),
+		SlavePackage:  strings.TrimSpace(s32xSlave),
+	})
+	var cores []multiCPUCheckReport
+	if res != nil {
+		cores = []multiCPUCheckReport{
+			{"main", res.MainPackage, "WRAM", res.MainCheck},
+			{"master", res.MasterPackage, "SDRAM", res.MasterCheck},
+			{"slave", res.SlavePackage, "SDRAM", res.SlaveCheck},
+		}
+	}
+	return reportMultiCPUCheck("32x/multi-cpu", cores, err, stdout, stderr)
 }
 
 func runCheck32XCDMulti(dir, s32xMain, cdSub, s32xMaster, s32xSlave string, pkgs []string, stdout, stderr io.Writer) int {
@@ -540,43 +553,16 @@ func runCheck32XCDMulti(dir, s32xMain, cdSub, s32xMaster, s32xSlave string, pkgs
 		MasterPackage: strings.TrimSpace(s32xMaster),
 		SlavePackage:  strings.TrimSpace(s32xSlave),
 	})
-	hasCheckErr := false
+	var cores []multiCPUCheckReport
 	if res != nil {
-		for _, chk := range []*checker.Result{res.MainCheck, res.SubCheck, res.MasterCheck, res.SlaveCheck} {
-			if chk == nil {
-				continue
-			}
-			printSpillWarnings(stderr, chk)
-			if chk.HasErrors() {
-				for _, d := range chk.Diagnostics {
-					writeln(stderr, d.Error())
-				}
-				hasCheckErr = true
-			}
+		cores = []multiCPUCheckReport{
+			{"main", res.MainPackage, "WRAM", res.MainCheck},
+			{"sub", res.SubPackage, "PRG-RAM", res.SubCheck},
+			{"master", res.MasterPackage, "SDRAM", res.MasterCheck},
+			{"slave", res.SlavePackage, "SDRAM", res.SlaveCheck},
 		}
 	}
-	if hasCheckErr {
-		return 1
-	}
-	if err != nil {
-		writeln(stderr, err)
-		return 1
-	}
-	var parts []string
-	if res.MainCheck != nil {
-		parts = append(parts, fmt.Sprintf("main=%s (%d pkgs, WRAM+stack %d B)", res.MainPackage, len(res.MainCheck.Packages), res.MainCheck.EstWRAMBytes))
-	}
-	if res.SubCheck != nil {
-		parts = append(parts, fmt.Sprintf("sub=%s (%d pkgs, PRG-RAM+stack %d B)", res.SubPackage, len(res.SubCheck.Packages), res.SubCheck.EstWRAMBytes))
-	}
-	if res.MasterCheck != nil {
-		parts = append(parts, fmt.Sprintf("master=%s (%d pkgs, SDRAM+stack %d B)", res.MasterPackage, len(res.MasterCheck.Packages), res.MasterCheck.EstWRAMBytes))
-	}
-	if res.SlaveCheck != nil {
-		parts = append(parts, fmt.Sprintf("slave=%s (%d pkgs, SDRAM+stack %d B)", res.SlavePackage, len(res.SlaveCheck.Packages), res.SlaveCheck.EstWRAMBytes))
-	}
-	writef(stdout, "OK (32xcd): %s\n", strings.Join(parts, ", "))
-	return 0
+	return reportMultiCPUCheck("32xcd", cores, err, stdout, stderr)
 }
 
 func runBuild(args []string, stdout, stderr io.Writer) int {
@@ -849,9 +835,6 @@ func applyManifestToBuildConfig(cfg *compiler.BuildConfig, m *compiler.Manifest,
 	}
 	if !setFlags["32x-slave"] && cfg.S32XSlavePackage == "" && m.S32X.SlavePackage != "" {
 		cfg.S32XSlavePackage = m.S32X.SlavePackage
-	}
-	if !setFlags["cd-sub"] && cfg.SegaCDSubPackage == "" && m.S32X.SubPackage != "" {
-		cfg.SegaCDSubPackage = m.S32X.SubPackage
 	}
 	if cfg.Target == compiler.Target32X || cfg.Target == compiler.Target32XCD {
 		if cfg.Dir == "" && m.Dir != "" {

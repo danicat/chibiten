@@ -83,43 +83,13 @@ func Check32XCDMulti(cfg S32XCDCheckConfig) (*S32XCDCheckResult, error) {
 		SlavePackage:  slavePkg,
 	}
 
-	specs := []struct {
-		pkg        string
-		flags      []string
-		wramBudget uint32
-		label      string
-		checkTag   string
-		dst        **checker.Result
-	}{
+	err := checkMultiCPUSpecs(cfg.Dir, "32X CD", "32xcd", []multiCPUCheckSpec{
 		{mainPkg, mainFlags, segaCDMainWRAMBudget, "Main-68K", "main68k", &res.MainCheck},
 		{subPkg, s32xcdDualSubBuildFlags, segaCDSubPRGRAMBudget, "Sub-68K", "sub68k", &res.SubCheck},
 		{masterPkg, s32xcdMasterBuildFlags, rom.S32XSDRAMSize, "Master SH-2", "sh2_master", &res.MasterCheck},
 		{slavePkg, s32xcdSlaveBuildFlags, rom.S32XSDRAMSize, "Slave SH-2", "sh2_slave", &res.SlaveCheck},
-	}
-
-	var firstErr error
-	for _, s := range specs {
-		if s.pkg == "" {
-			continue
-		}
-		roots, err := loadPackages(cfg.Dir, s.flags, s.pkg)
-		if err != nil {
-			return res, fmt.Errorf("compiler: load 32X CD %s package %q: %w", s.label, s.pkg, err)
-		}
-		chk, err := checker.CheckPackages(checker.Config{
-			Dir:        cfg.Dir,
-			BuildFlags: s.flags,
-			WRAMBudget: s.wramBudget,
-		}, roots)
-		*s.dst = chk
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: strict hardware go check (32xcd %s %q) failed:\n%w", s.checkTag, s.pkg, err)
-		} else if err == nil && !hasMainPackage(roots) && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: 32X CD %s package %q must be package main with func main()", s.label, s.pkg)
-		}
-	}
-
-	return res, firstErr
+	})
+	return res, err
 }
 
 // build32XCD compiles up to 4 CPUs (+Z80): Main-68K, optional Sub-68K, Master SH-2,

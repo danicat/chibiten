@@ -53,6 +53,40 @@ type S32XMultiCheckResult struct {
 	SlaveCheck    *checker.Result
 }
 
+type multiCPUCheckSpec struct {
+	pkg        string
+	flags      []string
+	wramBudget uint32
+	label      string
+	checkTag   string
+	dst        **checker.Result
+}
+
+func checkMultiCPUSpecs(dir, targetLabel, targetTag string, specs []multiCPUCheckSpec) error {
+	var firstErr error
+	for _, s := range specs {
+		if s.pkg == "" {
+			continue
+		}
+		roots, err := loadPackages(dir, s.flags, s.pkg)
+		if err != nil {
+			return fmt.Errorf("compiler: load %s %s package %q: %w", targetLabel, s.label, s.pkg, err)
+		}
+		chk, err := checker.CheckPackages(checker.Config{
+			Dir:        dir,
+			BuildFlags: s.flags,
+			WRAMBudget: s.wramBudget,
+		}, roots)
+		*s.dst = chk
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("compiler: strict hardware go check (%s %s %q) failed:\n%w", targetTag, s.checkTag, s.pkg, err)
+		} else if err == nil && !hasMainPackage(roots) && firstErr == nil {
+			firstErr = fmt.Errorf("compiler: %s %s package %q must be package main with func main()", targetLabel, s.label, s.pkg)
+		}
+	}
+	return firstErr
+}
+
 // Check32XMulti validates each configured CPU package (Main-68K, Master SH-2,
 // Slave SH-2) under its orthogonal 32X build tags and memory budget.
 func Check32XMulti(cfg S32XMultiCheckConfig) (*S32XMultiCheckResult, error) {
@@ -69,42 +103,12 @@ func Check32XMulti(cfg S32XMultiCheckConfig) (*S32XMultiCheckResult, error) {
 		SlavePackage:  slavePkg,
 	}
 
-	specs := []struct {
-		pkg        string
-		flags      []string
-		wramBudget uint32
-		label      string
-		checkTag   string
-		dst        **checker.Result
-	}{
+	err := checkMultiCPUSpecs(cfg.Dir, "32X", "32x", []multiCPUCheckSpec{
 		{mainPkg, s32xMainBuildFlags, 0, "Main-68K", "main68k", &res.MainCheck},
 		{masterPkg, s32xMasterBuildFlags, rom.S32XSDRAMSize, "Master SH-2", "sh2_master", &res.MasterCheck},
 		{slavePkg, s32xSlaveBuildFlags, rom.S32XSDRAMSize, "Slave SH-2", "sh2_slave", &res.SlaveCheck},
-	}
-
-	var firstErr error
-	for _, s := range specs {
-		if s.pkg == "" {
-			continue
-		}
-		roots, err := loadPackages(cfg.Dir, s.flags, s.pkg)
-		if err != nil {
-			return res, fmt.Errorf("compiler: load 32X %s package %q: %w", s.label, s.pkg, err)
-		}
-		chk, err := checker.CheckPackages(checker.Config{
-			Dir:        cfg.Dir,
-			BuildFlags: s.flags,
-			WRAMBudget: s.wramBudget,
-		}, roots)
-		*s.dst = chk
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: strict hardware go check (32x %s %q) failed:\n%w", s.checkTag, s.pkg, err)
-		} else if err == nil && !hasMainPackage(roots) && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: 32X %s package %q must be package main with func main()", s.label, s.pkg)
-		}
-	}
-
-	return res, firstErr
+	})
+	return res, err
 }
 
 func build32X(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
