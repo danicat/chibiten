@@ -430,9 +430,17 @@ func verifySDRAMDisjoint(master, slave *LinkedImage, sharedUncachedBase, sharedS
 		s := toPhys(base)
 		spans = append(spans, physSpan{name: name, start: s, end: s + size})
 	}
+	if master.SingleRegionRAM {
+		addSpan("master.text", master.CodeBase, uint32(len(master.Code)))
+		addSpan("master.rodata", master.RodataBase, uint32(len(master.Rodata)))
+	}
 	addSpan("master.data", master.SDRAMDataBase, master.DataSize)
 	addSpan("master.bss", master.SDRAMBSSBase, master.BSSSize)
 	addSpan("master.stack", master.StackBottom, master.StackTop-master.StackBottom)
+	if slave.SingleRegionRAM {
+		addSpan("slave.text", slave.CodeBase, uint32(len(slave.Code)))
+		addSpan("slave.rodata", slave.RodataBase, uint32(len(slave.Rodata)))
+	}
 	addSpan("slave.data", slave.SDRAMDataBase, slave.DataSize)
 	addSpan("slave.bss", slave.SDRAMBSSBase, slave.BSSSize)
 	addSpan("slave.stack", slave.StackBottom, slave.StackTop-slave.StackBottom)

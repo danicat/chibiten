@@ -27,11 +27,8 @@ type branchKind uint8
 const (
 	brNone branchKind = iota
 	brBRA
-	brBSR
 	brBT
 	brBF
-	brBTS
-	brBFS
 )
 
 type litKind uint8
@@ -259,17 +256,6 @@ func (e *Emitter) EmitBRA(target Label) {
 	})
 }
 
-// EmitBSR emits a delayed BSR target and schedules its delay slot.
-func (e *Emitter) EmitBSR(target Label) {
-	e.emitAutoDelayed(emitItem{
-		kind:   itemInstr,
-		op:     EncBSR(0),
-		pinned: true,
-		brKind: brBSR,
-		target: target,
-	})
-}
-
 // EmitBT emits a non-delayed BT target (automatically relaxed if out of range).
 func (e *Emitter) EmitBT(target Label) {
 	e.items = append(e.items, emitItem{
@@ -288,28 +274,6 @@ func (e *Emitter) EmitBF(target Label) {
 		op:     EncBF(0),
 		pinned: true,
 		brKind: brBF,
-		target: target,
-	})
-}
-
-// EmitBTS emits a delayed BT/S target and schedules its delay slot.
-func (e *Emitter) EmitBTS(target Label) {
-	e.emitAutoDelayed(emitItem{
-		kind:   itemInstr,
-		op:     EncBTS(0),
-		pinned: true,
-		brKind: brBTS,
-		target: target,
-	})
-}
-
-// EmitBFS emits a delayed BF/S target and schedules its delay slot.
-func (e *Emitter) EmitBFS(target Label) {
-	e.emitAutoDelayed(emitItem{
-		kind:   itemInstr,
-		op:     EncBFS(0),
-		pinned: true,
-		brKind: brBFS,
 		target: target,
 	})
 }
@@ -341,51 +305,6 @@ func (e *Emitter) EmitRTS() {
 	})
 }
 
-// EmitRTE emits a delayed RTE and schedules its delay slot.
-func (e *Emitter) EmitRTE() {
-	e.emitAutoDelayed(emitItem{
-		kind:   itemInstr,
-		op:     EncRTE(),
-		pinned: true,
-	})
-}
-
-// EmitBRAF emits a delayed BRAF reg and schedules its delay slot.
-func (e *Emitter) EmitBRAF(reg Reg) {
-	e.emitAutoDelayed(emitItem{
-		kind:   itemInstr,
-		op:     EncBRAF(reg),
-		pinned: true,
-	})
-}
-
-// EmitBSRF emits a delayed BSRF reg and schedules its delay slot.
-func (e *Emitter) EmitBSRF(reg Reg) {
-	e.emitAutoDelayed(emitItem{
-		kind:   itemInstr,
-		op:     EncBSRF(reg),
-		pinned: true,
-	})
-}
-
-// EmitDelayed emits an explicit delayed branch instruction paired with slotOp,
-// statically rejecting illegal delay-slot instructions.
-func (e *Emitter) EmitDelayed(branchOp, slotOp uint16) error {
-	if err := ValidateDelaySlot(branchOp, slotOp); err != nil {
-		return err
-	}
-	e.items = append(e.items,
-		emitItem{kind: itemInstr, op: branchOp, pinned: true},
-		emitItem{kind: itemInstr, op: slotOp, pinned: true, isDelaySlt: true},
-	)
-	if slotOp == EncNop() {
-		e.DelaySlotsNop++
-	} else {
-		e.DelaySlotsFilled++
-	}
-	return nil
-}
-
 // placeLiteralPools walks the instruction stream and inserts itemLitPool nodes
 // after unconditional branches (zero trampoline cost) or via short BRA
 // trampolines whenever a pending literal approaches its PC-relative reach limit.
@@ -408,22 +327,12 @@ func (e *Emitter) placeLiteralPools(in []emitItem) []emitItem {
 	var pc uint32
 
 	poolByteSize := func(lits []pendingLit) uint32 {
-		// Group 32-bit entries first (4-byte aligned), then 16-bit entries.
-		var n32, n16 uint32
-		for _, p := range lits {
-			if p.lit.kind == litConst16 {
-				n16++
-			} else {
-				n32++
-			}
+		entries := make([]*litEntry, len(lits))
+		for i, p := range lits {
+			entries[i] = p.lit
 		}
-		sz := uint32(0)
-		if n32 > 0 {
-			sz += 2 // worst-case 4-byte alignment pad
-			sz += n32 * 4
-		}
-		sz += n16 * 2
-		return sz
+		// Use baseOff=2 to conservatively include worst-case 2-byte 4B alignment pad.
+		return layoutLitPool(entries, 2, false).endOff - 2
 	}
 
 	flushPool := func(needTrampoline bool) {
@@ -557,52 +466,26 @@ func (e *Emitter) Finalize(sec Section) ([]byte, map[Label]uint32, []Reloc, erro
 				emitU16(w)
 			}
 		case itemLitPool:
-			// Place 32-bit entries first (4-byte aligned), then 16-bit entries.
-			var lits32, lits16 []*litEntry
-			for _, l := range it.poolLits {
-				if l.kind == litConst16 {
-					lits16 = append(lits16, l)
-				} else {
-					lits32 = append(lits32, l)
-				}
-			}
-			if len(lits32) > 0 && len(buf)%4 != 0 {
+			pl := layoutLitPool(it.poolLits, uint32(len(buf)), true)
+			if pl.pad16 {
 				emitU16(0x0000) // 2-byte alignment pad
 			}
-			// Deduplicate identical entries inside the pool.
-			emitted32 := make(map[string]uint32)
-			for _, l := range lits32 {
-				key := litKey(l)
-				if prevOff, ok := emitted32[key]; ok {
-					l.poolOff = prevOff
-					continue
-				}
-				off := uint32(len(buf))
-				l.poolOff = off
-				emitted32[key] = off
-				if l.kind == litSym32 {
+			for _, s := range pl.slots32 {
+				if s.lit.kind == litSym32 {
 					relocs = append(relocs, Reloc{
 						Section: sec,
-						Offset:  off,
-						Target:  l.sym,
-						Addend:  l.addend,
+						Offset:  s.off,
+						Target:  s.lit.sym,
+						Addend:  s.lit.addend,
 						Kind:    RelocAbs32,
 					})
 					emitU32(0)
 				} else {
-					emitU32(l.val32)
+					emitU32(s.lit.val32)
 				}
 			}
-			emitted16 := make(map[uint16]uint32)
-			for _, l := range lits16 {
-				if prevOff, ok := emitted16[l.val16]; ok {
-					l.poolOff = prevOff
-					continue
-				}
-				off := uint32(len(buf))
-				l.poolOff = off
-				emitted16[l.val16] = off
-				emitU16(l.val16)
+			for _, s := range pl.slots16 {
+				emitU16(s.lit.val16)
 			}
 		case itemInstr:
 			op := it.op
@@ -627,11 +510,6 @@ func (e *Emitter) Finalize(sec Section) ([]byte, map[Label]uint32, []Reloc, erro
 						return nil, nil, nil, fmt.Errorf("sh2: BRA displacement %d bytes out of 12-bit range", delta)
 					}
 					op = EncBRA(int16(steps))
-				case brBSR:
-					if steps < -2048 || steps > 2047 {
-						return nil, nil, nil, fmt.Errorf("sh2: BSR displacement %d bytes out of 12-bit range", delta)
-					}
-					op = EncBSR(int16(steps))
 				case brBT:
 					if steps < -128 || steps > 127 {
 						return nil, nil, nil, fmt.Errorf("sh2: BT displacement %d bytes out of 8-bit range", delta)
@@ -642,16 +520,6 @@ func (e *Emitter) Finalize(sec Section) ([]byte, map[Label]uint32, []Reloc, erro
 						return nil, nil, nil, fmt.Errorf("sh2: BF displacement %d bytes out of 8-bit range", delta)
 					}
 					op = EncBF(int8(steps))
-				case brBTS:
-					if steps < -128 || steps > 127 {
-						return nil, nil, nil, fmt.Errorf("sh2: BT/S displacement %d bytes out of 8-bit range", delta)
-					}
-					op = EncBTS(int8(steps))
-				case brBFS:
-					if steps < -128 || steps > 127 {
-						return nil, nil, nil, fmt.Errorf("sh2: BF/S displacement %d bytes out of 8-bit range", delta)
-					}
-					op = EncBFS(int8(steps))
 				}
 			}
 			emitU16(op)
@@ -699,6 +567,75 @@ func litKey(l *litEntry) string {
 	return fmt.Sprintf("C:%08x", l.val32)
 }
 
+type poolSlot struct {
+	lit *litEntry
+	off uint32
+}
+
+type poolLayout struct {
+	pad16   bool
+	slots32 []poolSlot
+	slots16 []poolSlot
+	endOff  uint32
+}
+
+// layoutLitPool partitions, 4-byte-aligns, deduplicates, and assigns offsets to
+// a literal pool starting at baseOff. When assignPoolOff is true, every entry
+// (including duplicates) receives its final poolOff.
+func layoutLitPool(lits []*litEntry, baseOff uint32, assignPoolOff bool) poolLayout {
+	var lits32, lits16 []*litEntry
+	for _, l := range lits {
+		if l.kind == litConst16 {
+			lits16 = append(lits16, l)
+		} else {
+			lits32 = append(lits32, l)
+		}
+	}
+
+	var pl poolLayout
+	off := baseOff
+	if len(lits32) > 0 && off%4 != 0 {
+		pl.pad16 = true
+		off += 2
+	}
+
+	seen32 := make(map[string]uint32, len(lits32))
+	for _, l := range lits32 {
+		key := litKey(l)
+		if prevOff, ok := seen32[key]; ok {
+			if assignPoolOff {
+				l.poolOff = prevOff
+			}
+			continue
+		}
+		seen32[key] = off
+		if assignPoolOff {
+			l.poolOff = off
+		}
+		pl.slots32 = append(pl.slots32, poolSlot{lit: l, off: off})
+		off += 4
+	}
+
+	seen16 := make(map[uint16]uint32, len(lits16))
+	for _, l := range lits16 {
+		if prevOff, ok := seen16[l.val16]; ok {
+			if assignPoolOff {
+				l.poolOff = prevOff
+			}
+			continue
+		}
+		seen16[l.val16] = off
+		if assignPoolOff {
+			l.poolOff = off
+		}
+		pl.slots16 = append(pl.slots16, poolSlot{lit: l, off: off})
+		off += 2
+	}
+
+	pl.endOff = off
+	return pl
+}
+
 func assignOffsets(items []emitItem) map[Label]uint32 {
 	labels := make(map[Label]uint32)
 	var off uint32
@@ -713,32 +650,7 @@ func assignOffsets(items []emitItem) map[Label]uint32 {
 		case itemRawWords:
 			off += uint32(len(it.rawWords) * 2)
 		case itemLitPool:
-			var lits32, lits16 []*litEntry
-			for _, l := range it.poolLits {
-				if l.kind == litConst16 {
-					lits16 = append(lits16, l)
-				} else {
-					lits32 = append(lits32, l)
-				}
-			}
-			if len(lits32) > 0 && off%4 != 0 {
-				off += 2
-			}
-			seen32 := make(map[string]bool)
-			for _, l := range lits32 {
-				k := litKey(l)
-				if !seen32[k] {
-					seen32[k] = true
-					off += 4
-				}
-			}
-			seen16 := make(map[uint16]bool)
-			for _, l := range lits16 {
-				if !seen16[l.val16] {
-					seen16[l.val16] = true
-					off += 2
-				}
-			}
+			off = layoutLitPool(it.poolLits, off, false).endOff
 		}
 	}
 	return labels

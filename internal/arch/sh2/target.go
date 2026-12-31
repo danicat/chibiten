@@ -17,14 +17,10 @@
 package sh2
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/danicat/chibiten/internal/ir"
 )
-
-// ErrTargetNotImplemented is retained for API compatibility with Milestone 1 callers.
-var ErrTargetNotImplemented = errors.New("sh2: target codegen is not implemented")
 
 // General-purpose and control register identifiers on Hitachi SH-2.
 type Reg uint8
@@ -57,18 +53,6 @@ const (
 func (r Reg) String() string {
 	return fmt.Sprintf("R%d", r)
 }
-
-// System and control register identifiers on Hitachi SH-2.
-type SysReg uint8
-
-const (
-	SysPR SysReg = iota
-	SysGBR
-	SysVBR
-	SysSR
-	SysMACH
-	SysMACL
-)
 
 // Architecture, instruction encoding, delay slot, literal pool, and memory map
 // constants from Specifications 02, 04, and 06.
@@ -198,36 +182,4 @@ type CompiledUnit struct {
 	StackBytes  uint32
 	Symbols     map[string]SymbolDef
 	Relocs      []Reloc
-}
-
-// Target defines the Hitachi SH-2 code generator contract.
-type Target struct {
-	Core        ir.Arch
-	DividerMode DividerMode
-}
-
-// NewTarget constructs an SH-2 target for ArchSH2Master or ArchSH2Slave.
-func NewTarget(core ir.Arch) (*Target, error) {
-	if core != ir.ArchSH2Master && core != ir.ArchSH2Slave {
-		return nil, fmt.Errorf("sh2: invalid SH-2 core %s", core)
-	}
-	return &Target{Core: core}, nil
-}
-
-// CompileUnit compiles an SH-2 CPUUnit into native big-endian SH-2 machine code.
-func (t *Target) CompileUnit(unit *ir.CPUUnit) (*CompiledUnit, error) {
-	if unit == nil {
-		return nil, fmt.Errorf("sh2: cannot compile nil CPUUnit")
-	}
-	if unit.Arch != ir.ArchSH2Master && unit.Arch != ir.ArchSH2Slave {
-		return nil, fmt.Errorf("sh2: expected SH-2 CPUUnit, got %s", unit.Arch)
-	}
-	if t != nil && t.Core != unit.Arch {
-		return nil, fmt.Errorf("sh2: target core %s does not match CPUUnit arch %s", t.Core, unit.Arch)
-	}
-	var opts CompileOptions
-	if t != nil {
-		opts.DividerMode = t.DividerMode
-	}
-	return CompileUnitWithOptions(unit, opts)
 }

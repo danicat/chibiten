@@ -844,11 +844,20 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 	// Store return value(s).
 	if v.Type != nil && v.Type.Kind == ir.TypeTuple {
 		slots := fc.tupleLocs[v.ID]
+		if len(slots) > 4 {
+			return fmt.Errorf("SH-2 multi-return supports at most 4 scalar results, got %d", len(slots))
+		}
+		if len(slots) > 0 {
+			// Move R0 to caller-saved scratch R7 so storeFP32 (which uses R0 as
+			// index scratch when spillOff >= 64) never clobbers R1..R3.
+			fc.em.Emit(EncMov(R0, R7))
+		}
 		for i, sl := range slots {
-			if i >= 4 {
-				return fmt.Errorf("SH-2 multi-return supports at most 4 scalar results, got %d", len(slots))
+			src := R0 + Reg(i)
+			if i == 0 {
+				src = R7
 			}
-			fc.storeFP32(R0+Reg(i), sl.spillOff)
+			fc.storeFP32(src, sl.spillOff)
 		}
 	} else if needsLocation(v) {
 		fc.storeVal(v, R0)

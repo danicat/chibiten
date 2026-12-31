@@ -228,6 +228,13 @@ func TestLinkDualSingleRegionRAMAndOverflow(t *testing.T) {
 		t.Fatalf("expected error when Master/Slave cores are swapped")
 	}
 
+	// Verify SingleRegionRAM disjointness check catches .text/.rodata overlap.
+	badSlave := *dual.Slave
+	badSlave.CodeBase = dual.Master.CodeBase
+	if err := verifySDRAMDisjoint(dual.Master, &badSlave, dual.SharedBase, dual.SharedSize); err == nil {
+		t.Fatalf("expected verifySDRAMDisjoint to reject overlapping SingleRegionRAM .text spans")
+	}
+
 	// Verify big-endian relocation patching in .data.
 	_ = binary.BigEndian
 }

@@ -38,12 +38,8 @@ func compileAndLinkUnit(t *testing.T, unit *ir.CPUUnit, opts CompileOptions) (*C
 	return cu, img
 }
 
-func TestTargetCompileMasterAndSlave(t *testing.T) {
+func TestCompileMasterAndSlave(t *testing.T) {
 	for _, core := range []ir.Arch{ir.ArchSH2Master, ir.ArchSH2Slave} {
-		tgt, err := NewTarget(core)
-		if err != nil {
-			t.Fatalf("NewTarget(%s): %v", core, err)
-		}
 		fn := &ir.Func{
 			Name:    "main.entry",
 			Params:  []ir.Param{{Name: "x", Type: ir.I32Type}},
@@ -56,7 +52,7 @@ func TestTargetCompileMasterAndSlave(t *testing.T) {
 		b.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{res}}
 
 		unit := &ir.CPUUnit{Name: core.String(), Arch: core, Entry: fn, Funcs: []*ir.Func{fn}}
-		cu, err := tgt.CompileUnit(unit)
+		cu, err := CompileUnit(unit)
 		if err != nil {
 			t.Fatalf("CompileUnit(%s): %v", core, err)
 		}
@@ -201,7 +197,11 @@ func TestDivisionSoftwareAndHardwareDivider(t *testing.T) {
 				t.Errorf("mode=%d smod(%d,%d): got %d, want %d", mode, tc.a, tc.b, int32(gotR), wantR)
 			}
 			if mode == DividerHardware {
-				if simQ.divAccesses == 0 || !simQ.divAllIRQGuarded {
+				if tc.a == -2147483648 && tc.b == -1 {
+					if simQ.divAccesses != 0 {
+						t.Errorf("hw sdiv(INT32_MIN,-1): expected overflow guard to bypass MMIO divider, got %d accesses", simQ.divAccesses)
+					}
+				} else if simQ.divAccesses == 0 || !simQ.divAllIRQGuarded {
 					t.Errorf("hw sdiv(%d,%d): expected IRQ-guarded divider access (accesses=%d guarded=%v)", tc.a, tc.b, simQ.divAccesses, simQ.divAllIRQGuarded)
 				}
 				if simR.SR&SRIMaskAll != 0 {
@@ -516,5 +516,96 @@ func TestAggregateParamsIndirectCallAndSwitch(t *testing.T) {
 	}
 	if got, _ := runLinkedFunc(t, img, "main.entry", 99); got != 42 {
 		t.Errorf("tag=99: got %d, want 42", got)
+	}
+}
+
+func TestSingleParamLeafDoesNotClobberR4(t *testing.T) {
+	// Regression test: single-block, single-parameter leaf function that defines
+	// multiple live SSA values before OpParam 0. Without a home slot for params[0],
+	// linear-scan allocation assigns R4 (from callerSavedPool) to c1 and overwrites
+	// the incoming argument before OpParam 0 reads it.
+	fn := &ir.Func{
+		Name:    "main.leaf",
+		Params:  []ir.Param{{Name: "x", Type: ir.I32Type}},
+		Results: []*ir.Type{ir.I32Type},
+	}
+	b := fn.NewBlock("entry")
+	c0 := b.ConstInt(ir.I32Type, 10)
+	c1 := b.ConstInt(ir.I32Type, 20)
+	c2 := b.ConstInt(ir.I32Type, 30)
+	px := b.NewValue(ir.OpParam, ir.I32Type)
+	px.AuxInt = 0
+	s0 := b.NewValue(ir.OpAdd, ir.I32Type, c0, c1)
+	s1 := b.NewValue(ir.OpAdd, ir.I32Type, s0, c2)
+	res := b.NewValue(ir.OpAdd, ir.I32Type, s1, px)
+	b.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{res}}
+
+	unit := &ir.CPUUnit{Name: "leaf", Arch: ir.ArchSH2Master, Entry: fn, Funcs: []*ir.Func{fn}}
+	_, img := compileAndLinkUnit(t, unit, CompileOptions{})
+
+	got, _ := runLinkedFunc(t, img, "main.leaf", 7)
+	if int32(got) != 67 {
+		t.Fatalf("leaf(7): got %d, want 67", int32(got))
+	}
+}
+
+func TestMultiReturnCallLargeFramePreservesR2(t *testing.T) {
+	// Regression test: 4-result TypeTuple call in a function whose frame locals
+	// push tuple spill slots to FP+64 and beyond. Storing R0 via storeFP32 must
+	// not clobber R2 (the 3rd return value) before it is stored.
+	quad := &ir.Func{
+		Name:    "main.quad",
+		Params:  []ir.Param{{Name: "x", Type: ir.I32Type}},
+		Results: []*ir.Type{ir.I32Type, ir.I32Type, ir.I32Type, ir.I32Type},
+	}
+	qb := quad.NewBlock("entry")
+	qx := qb.NewValue(ir.OpParam, ir.I32Type)
+	qx.AuxInt = 0
+	r0 := qb.NewValue(ir.OpAdd, ir.I32Type, qx, qb.ConstInt(ir.I32Type, 100))
+	r1 := qb.NewValue(ir.OpAdd, ir.I32Type, qx, qb.ConstInt(ir.I32Type, 200))
+	r2 := qb.NewValue(ir.OpAdd, ir.I32Type, qx, qb.ConstInt(ir.I32Type, 300))
+	r3 := qb.NewValue(ir.OpAdd, ir.I32Type, qx, qb.ConstInt(ir.I32Type, 400))
+	qb.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{r0, r1, r2, r3}}
+
+	padType := ir.ArrayType(ir.U32Type, 20) // 80 bytes -> tuple spillOff >= 80 (>= 64)
+	ir.LayoutType(ir.ArchSH2Master, padType)
+
+	caller := &ir.Func{
+		Name:    "main.caller",
+		Params:  []ir.Param{{Name: "x", Type: ir.I32Type}},
+		Results: []*ir.Type{ir.I32Type},
+	}
+	caller.AddLocal("pad", padType)
+	cb := caller.NewBlock("entry")
+	cx := cb.NewValue(ir.OpParam, ir.I32Type)
+	cx.AuxInt = 0
+	tup := cb.NewValue(ir.OpCall, ir.TupleType(quad.Results), cx)
+	tup.AuxSymbol = "main.quad"
+	s0 := cb.NewValue(ir.OpSelect, ir.I32Type, tup)
+	s0.AuxInt = 0
+	s1 := cb.NewValue(ir.OpSelect, ir.I32Type, tup)
+	s1.AuxInt = 1
+	s2 := cb.NewValue(ir.OpSelect, ir.I32Type, tup)
+	s2.AuxInt = 2
+	s3 := cb.NewValue(ir.OpSelect, ir.I32Type, tup)
+	s3.AuxInt = 3
+
+	// Weighted sum so any clobbered/swapped lane fails unambiguously:
+	// s0 + 2*s1 + 3*s2 + 4*s3 for x=5: 105 + 2*205 + 3*305 + 4*405 = 105 + 410 + 915 + 1620 = 3050.
+	t1 := cb.NewValue(ir.OpMul, ir.I32Type, s1, cb.ConstInt(ir.I32Type, 2))
+	t2 := cb.NewValue(ir.OpMul, ir.I32Type, s2, cb.ConstInt(ir.I32Type, 3))
+	t3 := cb.NewValue(ir.OpMul, ir.I32Type, s3, cb.ConstInt(ir.I32Type, 4))
+	acc := cb.NewValue(ir.OpAdd, ir.I32Type, cb.NewValue(ir.OpAdd, ir.I32Type, s0, t1), cb.NewValue(ir.OpAdd, ir.I32Type, t2, t3))
+	cb.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{acc}}
+
+	unit := &ir.CPUUnit{Name: "quad", Arch: ir.ArchSH2Master, Entry: caller, Funcs: []*ir.Func{caller, quad}}
+	_, img := compileAndLinkUnit(t, unit, CompileOptions{})
+
+	got, sim := runLinkedFunc(t, img, "main.caller", 5)
+	if int32(got) != 3050 {
+		t.Fatalf("caller(5): got %d, want 3050", int32(got))
+	}
+	if sim.R[15] != img.StackTop {
+		t.Fatalf("SP unbalanced after 4-result call: got 0x%X, want 0x%X", sim.R[15], img.StackTop)
 	}
 }

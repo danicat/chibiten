@@ -251,7 +251,8 @@ func (s *sh2Sim) write32(addr uint32, v uint32) error {
 				s.dvdntl = 0
 				s.dvdnth = 0
 			} else if dvd == -2147483648 && s.dvsr == -1 {
-				s.dvdntl = -2147483648
+				// Real SH7604 silicon saturates DVDNTL to 0x7FFFFFFF on overflow.
+				s.dvdntl = 0x7FFFFFFF
 				s.dvdnth = 0
 			} else {
 				s.dvdntl = dvd / s.dvsr

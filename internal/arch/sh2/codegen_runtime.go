@@ -174,9 +174,23 @@ func (cg *codegen) emitHWSDivMod32() {
 	cg.em.Bind(lbl)
 
 	divZero := cg.em.NewLabel()
+	doDiv := cg.em.NewLabel()
 	cg.em.Emit(EncTst(R5, R5))
 	cg.em.EmitBT(divZero)
 
+	// Guard INT32_MIN / -1 overflow: real SH7604 hardware saturates DVDNTL to
+	// 0x7FFFFFFF and sets DVCR.OVF instead of wrapping to 0x80000000 (Go semantics).
+	cg.em.Emit(EncMov(R5, R0))
+	cg.em.Emit(EncCmpEqImm(-1))
+	cg.em.EmitBF(doDiv)
+	cg.em.EmitLoadConst32(R0, 0x80000000)
+	cg.em.Emit(EncCmpEq(R4, R0))
+	cg.em.EmitBF(doDiv)
+	// R0 already holds 0x80000000 (quotient); return remainder 0 without touching MMIO divider.
+	cg.em.Emit(EncMovImm(0, R1))
+	cg.em.EmitRTS()
+
+	cg.em.Bind(doDiv)
 	// Save SR in R2 and mask all IRQs (IMASK = 0xF).
 	cg.em.EmitPinned(EncStcSR(R2))
 	cg.em.EmitPinned(EncMov(R2, R0))

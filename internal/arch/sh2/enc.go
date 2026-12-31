@@ -81,16 +81,6 @@ func EncMovLLoad(rm, rn Reg) uint16 {
 	return 0x6002 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
-// EncMovBStorePreDec encodes MOV.B Rm, @-Rn.
-func EncMovBStorePreDec(rm, rn Reg) uint16 {
-	return 0x2004 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMovWStorePreDec encodes MOV.W Rm, @-Rn.
-func EncMovWStorePreDec(rm, rn Reg) uint16 {
-	return 0x2005 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
 // EncMovLStorePreDec encodes MOV.L Rm, @-Rn.
 func EncMovLStorePreDec(rm, rn Reg) uint16 {
 	return 0x2006 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
@@ -101,24 +91,9 @@ func EncMovBLoadPostInc(rm, rn Reg) uint16 {
 	return 0x6004 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
-// EncMovWLoadPostInc encodes MOV.W @Rm+, Rn.
-func EncMovWLoadPostInc(rm, rn Reg) uint16 {
-	return 0x6005 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
 // EncMovLLoadPostInc encodes MOV.L @Rm+, Rn.
 func EncMovLLoadPostInc(rm, rn Reg) uint16 {
 	return 0x6006 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMovBStoreDisp encodes MOV.B R0, @(disp4, Rn).
-func EncMovBStoreDisp(disp4 uint8, rn Reg) uint16 {
-	return 0x8000 | uint16(rn&0xF)<<4 | uint16(disp4&0xF)
-}
-
-// EncMovWStoreDisp encodes MOV.W R0, @(disp4*2, Rn).
-func EncMovWStoreDisp(disp4 uint8, rn Reg) uint16 {
-	return 0x8100 | uint16(rn&0xF)<<4 | uint16(disp4&0xF)
 }
 
 // EncMovLStoreDisp encodes MOV.L Rm, @(disp4*4, Rn).
@@ -126,44 +101,14 @@ func EncMovLStoreDisp(rm Reg, disp4 uint8, rn Reg) uint16 {
 	return 0x1000 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4 | uint16(disp4&0xF)
 }
 
-// EncMovBLoadDisp encodes MOV.B @(disp4, Rm), R0.
-func EncMovBLoadDisp(disp4 uint8, rm Reg) uint16 {
-	return 0x8400 | uint16(rm&0xF)<<4 | uint16(disp4&0xF)
-}
-
-// EncMovWLoadDisp encodes MOV.W @(disp4*2, Rm), R0.
-func EncMovWLoadDisp(disp4 uint8, rm Reg) uint16 {
-	return 0x8500 | uint16(rm&0xF)<<4 | uint16(disp4&0xF)
-}
-
 // EncMovLLoadDisp encodes MOV.L @(disp4*4, Rm), Rn.
 func EncMovLLoadDisp(disp4 uint8, rm, rn Reg) uint16 {
 	return 0x5000 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4 | uint16(disp4&0xF)
 }
 
-// EncMovBStoreIdx encodes MOV.B Rm, @(R0, Rn).
-func EncMovBStoreIdx(rm, rn Reg) uint16 {
-	return 0x0004 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMovWStoreIdx encodes MOV.W Rm, @(R0, Rn).
-func EncMovWStoreIdx(rm, rn Reg) uint16 {
-	return 0x0005 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
 // EncMovLStoreIdx encodes MOV.L Rm, @(R0, Rn).
 func EncMovLStoreIdx(rm, rn Reg) uint16 {
 	return 0x0006 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMovBLoadIdx encodes MOV.B @(R0, Rm), Rn.
-func EncMovBLoadIdx(rm, rn Reg) uint16 {
-	return 0x000C | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMovWLoadIdx encodes MOV.W @(R0, Rm), Rn.
-func EncMovWLoadIdx(rm, rn Reg) uint16 {
-	return 0x000D | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
 // EncMovLLoadIdx encodes MOV.L @(R0, Rm), Rn.
@@ -181,16 +126,6 @@ func EncMovT(rn Reg) uint16 {
 	return 0x0029 | uint16(rn&0xF)<<8
 }
 
-// EncSwapB encodes SWAP.B Rm, Rn.
-func EncSwapB(rm, rn Reg) uint16 {
-	return 0x6008 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncSwapW encodes SWAP.W Rm, Rn.
-func EncSwapW(rm, rn Reg) uint16 {
-	return 0x6009 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
 // --- Arithmetic Instructions ---
 
 // EncAdd encodes ADD Rm, Rn (Rn += Rm).
@@ -203,16 +138,6 @@ func EncAddImm(imm int8, rn Reg) uint16 {
 	return 0x7000 | uint16(rn&0xF)<<8 | uint16(uint8(imm))
 }
 
-// EncAddC encodes ADDC Rm, Rn (Rn += Rm + T, T = carry).
-func EncAddC(rm, rn Reg) uint16 {
-	return 0x300E | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncAddV encodes ADDV Rm, Rn (Rn += Rm, T = overflow).
-func EncAddV(rm, rn Reg) uint16 {
-	return 0x300F | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
 // EncSub encodes SUB Rm, Rn (Rn -= Rm).
 func EncSub(rm, rn Reg) uint16 {
 	return 0x3008 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
@@ -223,19 +148,9 @@ func EncSubC(rm, rn Reg) uint16 {
 	return 0x300A | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
-// EncSubV encodes SUBV Rm, Rn (Rn -= Rm, T = overflow).
-func EncSubV(rm, rn Reg) uint16 {
-	return 0x300B | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
 // EncNeg encodes NEG Rm, Rn (Rn = -Rm).
 func EncNeg(rm, rn Reg) uint16 {
 	return 0x600B | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncNegC encodes NEGC Rm, Rn (Rn = 0 - Rm - T, T = borrow).
-func EncNegC(rm, rn Reg) uint16 {
-	return 0x600A | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
 // EncDT encodes DT Rn (Rn -= 1; T = (Rn == 0)).
@@ -266,16 +181,6 @@ func EncExtUW(rm, rn Reg) uint16 {
 // EncMulL encodes MUL.L Rm, Rn (MACL = Rn * Rm).
 func EncMulL(rm, rn Reg) uint16 {
 	return 0x0007 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMulSW encodes MULS.W Rm, Rn (MACL = int16(Rn) * int16(Rm)).
-func EncMulSW(rm, rn Reg) uint16 {
-	return 0x200F | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncMulUW encodes MULU.W Rm, Rn (MACL = uint16(Rn) * uint16(Rm)).
-func EncMulUW(rm, rn Reg) uint16 {
-	return 0x200E | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
 // EncDMulSL encodes DMULS.L Rm, Rn (MACH:MACL = int64(int32(Rn)) * int64(int32(Rm))).
@@ -335,11 +240,6 @@ func EncCmpGT(rm, rn Reg) uint16 {
 	return 0x3007 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
-// EncCmpPL encodes CMP/PL Rn (T = (int32(Rn) > 0)).
-func EncCmpPL(rn Reg) uint16 {
-	return 0x4015 | uint16(rn&0xF)<<8
-}
-
 // EncCmpPZ encodes CMP/PZ Rn (T = (int32(Rn) >= 0)).
 func EncCmpPZ(rn Reg) uint16 {
 	return 0x4011 | uint16(rn&0xF)<<8
@@ -350,21 +250,11 @@ func EncTst(rm, rn Reg) uint16 {
 	return 0x2008 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
 }
 
-// EncTstImm encodes TST #imm8, R0 (T = ((R0 & uint32(imm8)) == 0)).
-func EncTstImm(imm uint8) uint16 {
-	return 0xC800 | uint16(imm)
-}
-
 // --- Bitwise / Logic Instructions ---
 
 // EncAnd encodes AND Rm, Rn (Rn &= Rm).
 func EncAnd(rm, rn Reg) uint16 {
 	return 0x2009 | uint16(rn&0xF)<<8 | uint16(rm&0xF)<<4
-}
-
-// EncAndImm encodes AND #imm8, R0 (R0 &= uint32(imm8)).
-func EncAndImm(imm uint8) uint16 {
-	return 0xC900 | uint16(imm)
 }
 
 // EncOr encodes OR Rm, Rn (Rn |= Rm).
@@ -424,17 +314,8 @@ func EncShll16(rn Reg) uint16 { return 0x4028 | uint16(rn&0xF)<<8 }
 // EncShlr16 encodes SHLR16 Rn (Rn >>= 16).
 func EncShlr16(rn Reg) uint16 { return 0x4029 | uint16(rn&0xF)<<8 }
 
-// EncRotL encodes ROTL Rn.
-func EncRotL(rn Reg) uint16 { return 0x4004 | uint16(rn&0xF)<<8 }
-
-// EncRotR encodes ROTR Rn.
-func EncRotR(rn Reg) uint16 { return 0x4005 | uint16(rn&0xF)<<8 }
-
 // EncRotCL encodes ROTCL Rn (rotate left through T).
 func EncRotCL(rn Reg) uint16 { return 0x4024 | uint16(rn&0xF)<<8 }
-
-// EncRotCR encodes ROTCR Rn (rotate right through T).
-func EncRotCR(rn Reg) uint16 { return 0x4025 | uint16(rn&0xF)<<8 }
 
 // --- Branch and Control-Flow Instructions ---
 
@@ -485,35 +366,11 @@ func EncNop() uint16 { return NopOpcode }
 // EncSleep encodes SLEEP (0x001B).
 func EncSleep() uint16 { return 0x001B }
 
-// EncClrT encodes CLRT (0x0008).
-func EncClrT() uint16 { return 0x0008 }
-
-// EncSetT encodes SETT (0x0018).
-func EncSetT() uint16 { return 0x0018 }
-
-// EncClrMAC encodes CLRMAC (0x0028).
-func EncClrMAC() uint16 { return 0x0028 }
-
 // EncStcSR encodes STC SR, Rn.
 func EncStcSR(rn Reg) uint16 { return 0x0002 | uint16(rn&0xF)<<8 }
 
-// EncStcGBR encodes STC GBR, Rn.
-func EncStcGBR(rn Reg) uint16 { return 0x0012 | uint16(rn&0xF)<<8 }
-
-// EncStcVBR encodes STC VBR, Rn.
-func EncStcVBR(rn Reg) uint16 { return 0x0022 | uint16(rn&0xF)<<8 }
-
 // EncLdcSR encodes LDC Rm, SR.
 func EncLdcSR(rm Reg) uint16 { return 0x400E | uint16(rm&0xF)<<8 }
-
-// EncLdcGBR encodes LDC Rm, GBR.
-func EncLdcGBR(rm Reg) uint16 { return 0x401E | uint16(rm&0xF)<<8 }
-
-// EncLdcVBR encodes LDC Rm, VBR.
-func EncLdcVBR(rm Reg) uint16 { return 0x402E | uint16(rm&0xF)<<8 }
-
-// EncStcLSR encodes STC.L SR, @-Rn.
-func EncStcLSR(rn Reg) uint16 { return 0x4003 | uint16(rn&0xF)<<8 }
 
 // EncLdcLSR encodes LDC.L @Rm+, SR.
 func EncLdcLSR(rm Reg) uint16 { return 0x4007 | uint16(rm&0xF)<<8 }
@@ -524,32 +381,8 @@ func EncStsMACH(rn Reg) uint16 { return 0x000A | uint16(rn&0xF)<<8 }
 // EncStsMACL encodes STS MACL, Rn.
 func EncStsMACL(rn Reg) uint16 { return 0x001A | uint16(rn&0xF)<<8 }
 
-// EncStsPR encodes STS PR, Rn.
-func EncStsPR(rn Reg) uint16 { return 0x002A | uint16(rn&0xF)<<8 }
-
-// EncLdsMACH encodes LDS Rm, MACH.
-func EncLdsMACH(rm Reg) uint16 { return 0x400A | uint16(rm&0xF)<<8 }
-
-// EncLdsMACL encodes LDS Rm, MACL.
-func EncLdsMACL(rm Reg) uint16 { return 0x401A | uint16(rm&0xF)<<8 }
-
-// EncLdsPR encodes LDS Rm, PR.
-func EncLdsPR(rm Reg) uint16 { return 0x402A | uint16(rm&0xF)<<8 }
-
-// EncStsLMACH encodes STS.L MACH, @-Rn.
-func EncStsLMACH(rn Reg) uint16 { return 0x4002 | uint16(rn&0xF)<<8 }
-
-// EncStsLMACL encodes STS.L MACL, @-Rn.
-func EncStsLMACL(rn Reg) uint16 { return 0x4012 | uint16(rn&0xF)<<8 }
-
 // EncStsLPR encodes STS.L PR, @-Rn.
 func EncStsLPR(rn Reg) uint16 { return 0x4022 | uint16(rn&0xF)<<8 }
-
-// EncLdsLMACH encodes LDS.L @Rm+, MACH.
-func EncLdsLMACH(rm Reg) uint16 { return 0x4006 | uint16(rm&0xF)<<8 }
-
-// EncLdsLMACL encodes LDS.L @Rm+, MACL.
-func EncLdsLMACL(rm Reg) uint16 { return 0x4016 | uint16(rm&0xF)<<8 }
 
 // EncLdsLPR encodes LDS.L @Rm+, PR.
 func EncLdsLPR(rm Reg) uint16 { return 0x4026 | uint16(rm&0xF)<<8 }

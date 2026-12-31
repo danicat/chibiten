@@ -371,19 +371,26 @@ func (cg *codegen) compileFunc(fn *ir.Func) error {
 		off += alignUp32(sz, 4)
 	}
 
-	// Allocate home stack slots for register-passed parameters whose address is
-	// taken (OpParamAddr) OR that are read after a call/clobber.
-	// Saving all incoming R4..R7 parameters into home slots when needed is tiny
-	// and avoids clobbering R4..R7 before OpParam executes.
-	for i := range fc.params {
-		if fc.params[i].inReg {
-			// Always give register params a home slot if OpParamAddr is used or
-			// if there are any calls or multiple blocks where OpParam might appear later.
-			if paramAddrUsed[i] || fc.needPR || len(fn.Blocks) > 1 || len(fn.Params) > 1 {
-				fc.params[i].hasHome = true
-				fc.params[i].homeOff = off
-				off += 4
+	// Allocate home stack slots for register-passed parameters so R4..R7 are
+	// never clobbered by caller-saved register allocation before OpParam runs.
+	// Skip homing only for a single-block leaf function with one parameter whose
+	// sole OpParam is strictly the first instruction.
+	canSkipHome := !fc.needPR && len(fn.Blocks) == 1 && len(fn.Params) == 1 &&
+		!paramAddrUsed[0] && len(fn.Blocks[0].Instrs) > 0 &&
+		fn.Blocks[0].Instrs[0].Op == ir.OpParam && fn.Blocks[0].Instrs[0].AuxInt == 0
+	if canSkipHome {
+		for _, v := range fn.Blocks[0].Instrs[1:] {
+			if v.Op == ir.OpParam && v.AuxInt == 0 {
+				canSkipHome = false
+				break
 			}
+		}
+	}
+	for i := range fc.params {
+		if fc.params[i].inReg && !canSkipHome {
+			fc.params[i].hasHome = true
+			fc.params[i].homeOff = off
+			off += 4
 		}
 	}
 	fc.localsBytes = off
@@ -506,7 +513,7 @@ func (fc *funcCompiler) loadFP32(off uint32, dst Reg) {
 }
 
 // storeFP32 stores a 32-bit word from src into FP + off.
-// Clobbers R0 only when off >= 64.
+// Clobbers R0 (and R2 when src == R0) only when off >= 64.
 func (fc *funcCompiler) storeFP32(src Reg, off uint32) {
 	if off%4 == 0 && off/4 <= 15 {
 		fc.em.Emit(EncMovLStoreDisp(src, uint8(off/4), FP))
