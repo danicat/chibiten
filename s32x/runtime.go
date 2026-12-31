@@ -212,3 +212,14 @@ func (c *SlaveContext) JobToken() uint16 { return c.jobToken }
 func (c *SlaveContext) ReadPayload(slot uint8) uint16 {
 	return c.platformReadPayload(slot & 3)
 }
+
+// nextCOMMToken advances a 16-bit non-zero COMM synchronization token,
+// wrapping 0xFFFF directly to 1 so consecutive frames never repeat a token
+// (0 is reserved for the initial idle COMM register state).
+func nextCOMMToken(prev uint16) uint16 {
+	next := prev + 1
+	if next == 0 {
+		return 1
+	}
+	return next
+}

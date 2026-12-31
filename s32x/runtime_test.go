@@ -243,3 +243,60 @@ func TestHeadlessRunnerRejectsNonFlatFrameStateAndOverrun(t *testing.T) {
 		t.Fatalf("expected ErrInvalidConfig, got %v", err)
 	}
 }
+
+func TestCOMMTokenWraparoundNeverRepeats(t *testing.T) {
+	// Verify nextCOMMToken never emits 0 or repeats consecutive values across
+	// more than a full 16-bit cycle.
+	var tok uint16
+	for i := 0; i < 70000; i++ {
+		next := nextCOMMToken(tok)
+		if next == 0 {
+			t.Fatalf("iteration %d: nextCOMMToken(%d) returned 0", i, tok)
+		}
+		if next == tok {
+			t.Fatalf("iteration %d: consecutive COMM token repeated: %d", i, next)
+		}
+		tok = next
+	}
+
+	// Verify HeadlessRunner advances COMM tokens cleanly across the 65535 -> 65536 -> 65537
+	// boundary without repeating token 1.
+	mainApp := &testMainApp{}
+	masterApp := &testMasterApp{}
+	slaveApp := &testSlaveApp{}
+
+	runner, err := NewHeadlessRunner(Config{
+		Plan: MemoryPlan{
+			MasterStackBytes: 4096,
+			SlaveStackBytes:  4096,
+		},
+	}, mainApp, masterApp, slaveApp)
+	if err != nil {
+		t.Fatalf("NewHeadlessRunner: %v", err)
+	}
+	defer runner.Close()
+
+	runner.frameSeq = 65534
+	runner.commToken = 65534
+
+	wantTokens := []uint16{65535, 1, 2, 3}
+	var prev uint16
+	for i, want := range wantTokens {
+		if err := runner.Step(0, 0); err != nil {
+			t.Fatalf("Step %d (frame %d): %v", i, runner.FrameSeq(), err)
+		}
+		comm := runner.COMMSnapshot()
+		for slot := 0; slot < 4; slot++ {
+			if comm[slot] != want {
+				t.Fatalf("frame %d COMM%d = %d, want %d", runner.FrameSeq(), slot, comm[slot], want)
+			}
+		}
+		if slaveApp.sawJobs[i] != want {
+			t.Fatalf("frame %d Slave jobToken = %d, want %d", runner.FrameSeq(), slaveApp.sawJobs[i], want)
+		}
+		if comm[0] == 0 || comm[0] == prev {
+			t.Fatalf("frame %d invalid/repeated COMM token %d (prev %d)", runner.FrameSeq(), comm[0], prev)
+		}
+		prev = comm[0]
+	}
+}

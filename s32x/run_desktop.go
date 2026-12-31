@@ -180,6 +180,7 @@ type HeadlessRunner[F any] struct {
 	prevPad0  Button
 	prevPad1  Button
 	frameSeq  uint32
+	commToken uint16
 	lastFrame F
 }
 
@@ -302,10 +303,8 @@ func (r *HeadlessRunner[F]) Step(pad0, pad1 Button) error {
 	mainDrawCopy := produced
 
 	// COMM0 trigger + INTM doorbell to Master SH-2.
-	cmdToken := uint16(seq)
-	if cmdToken == 0 {
-		cmdToken = 1
-	}
+	cmdToken := nextCOMMToken(r.commToken)
+	r.commToken = cmdToken
 	r.bus.comm[0] = cmdToken
 	r.bus.intmCount++
 

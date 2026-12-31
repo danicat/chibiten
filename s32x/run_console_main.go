@@ -90,6 +90,7 @@ func RunMain[F any](cfg Config, app MainApp[F]) error {
 	}
 
 	var prevPad0, prevPad1 Button
+	var token uint16
 	for {
 		waitVBlankEdge68k()
 		ctx.frameSeq++
@@ -108,10 +109,7 @@ func RunMain[F any](cfg Config, app MainApp[F]) error {
 		if err := app.Update(&ctx, in, &frame); err != nil {
 			return ErrMainUpdateFailed
 		}
-		token := uint16(ctx.frameSeq)
-		if token == 0 {
-			token = 1
-		}
+		token = nextCOMMToken(token)
 		m32x.SendMainToMaster(token)
 		app.Draw(&ctx, &frame)
 		if err := m32x.WaitMainAck(token, 0); err != nil {
