@@ -12,7 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package s32x provides Chibiten's Tier-1 portable Sega 32X framebuffer API.
+// Package s32x provides Chibiten's Tier-1 portable Sega 32X multi-CPU runtime,
+// 256 KB SDRAM MemoryPlan validator, and double-buffered 128 KB FrameSurface API.
+//
+// MainApp[F], MasterApp[F], and SlaveApp[F] coordinate Main-68K, Master SH-2,
+// and Slave SH-2 across COMM0-7 doorbells, uncached 0x26xxxxxx mailboxes, and
+// 68K-to-SH2 DREQ FIFO streaming (keeping RV=0), with deterministic lockstep
+// Desktop execution that copies FrameState by value.
 //
 // FrameSurface abstracts the Sega 32X double-buffered 128 KB framebuffer across
 // Packed 8-bit (320x224), Direct Color 15-bit (up to 320x200 or 256x224 unless

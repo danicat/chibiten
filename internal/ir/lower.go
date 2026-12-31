@@ -448,6 +448,13 @@ func isIntrinsicFuncDecl(pkgPath, name string) bool {
 			return true
 		}
 	}
+	if isPkgSuffix(pkgPath, "/internal/hal/dma") && (name == "Invalidate" || name == "Clean") {
+		return true
+	}
+	if (isPkgSuffix(pkgPath, "/internal/hal/m32x") || isPkgSuffix(pkgPath, "/hw/32x")) &&
+		(name == "InvalidateCache" || name == "CleanCache") {
+		return true
+	}
 	if isPkgSuffix(pkgPath, "/compress") {
 		switch name {
 		case "ZX0Unpack", "ZX0UnpackString", "UFTCUnpack", "UFTCUnpackString":

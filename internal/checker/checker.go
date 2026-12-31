@@ -1222,13 +1222,19 @@ func (c *checkerState) handleCallExpr(pkg *packages.Package, caller *types.Func,
 		if isSegaCDRun {
 			c.checkSegaCDRunCall(pkg, caller, call, callee)
 		}
+		isS32XRun := callee.Pkg() != nil && isS32XPkgPath(callee.Pkg().Path()) &&
+			(callee.Name() == "RunMain" || callee.Name() == "RunMaster" || callee.Name() == "RunSlave")
+		if isS32XRun {
+			c.checkS32XRunCall(pkg, caller, call, callee)
+		}
+		c.checkS32XCoherencyCall(pkg, call, callee)
 		if caller != nil {
 			c.res.CallGraph[caller] = append(c.res.CallGraph[caller], callEdge{
 				Callee: callee,
 				Pos:    pkg.Fset.Position(call.Pos()),
 			})
 		}
-		if !isSegaCDRun {
+		if !isSegaCDRun && !isS32XRun {
 			if sig, ok := callee.Type().(*types.Signature); ok && sig.Params() != nil {
 				for i, arg := range call.Args {
 					if i < sig.Params().Len() {

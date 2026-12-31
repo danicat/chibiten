@@ -30,6 +30,13 @@ var (
 	ErrDirectColorFBOverflow error = StaticError("m32x: Direct Color 15-bit framebuffer exceeds 128 KB 32X DRAM limit (max 320x200 or 256x224; use -unrestricted to lift cap)")
 	ErrFramebufferOverflow   error = StaticError("m32x: framebuffer payload exceeds 128 KB 32X DRAM limit")
 	ErrFlipOutsideVBlank     error = StaticError("m32x: framebuffer Flip requires VBlank unless -unrestricted is enabled")
+	ErrInvalidMailboxAddr    error = StaticError("m32x: shared mailbox must reside in uncached SDRAM (0x26000000..0x2603FFFF)")
+	ErrMailboxUnaligned      error = StaticError("m32x: shared mailbox address must be 16-byte cache-line aligned")
+	ErrMailboxOutOfBounds    error = StaticError("m32x: shared mailbox exceeds 256 KB SDRAM bounds")
+	ErrDREQInvalidLength     error = StaticError("m32x: DREQ transfer length must be non-zero and fit 16-bit word count")
+	ErrDREQRVForbidden       error = StaticError("m32x: setting RV=1 during gameplay stalls both SH-2 CPUs")
+	ErrDREQTimeout           error = StaticError("m32x: DREQ FIFO transfer timed out")
+	ErrCOMMTimeout           error = StaticError("m32x: COMM register handshake timed out")
 )
 
 // 68000-side 32X adapter, communication, PWM, and VDP registers (0xA15100-0xA153FF).
@@ -69,8 +76,26 @@ const (
 // SH-2 uncached I/O register window (0x20004000-0x200043FF).
 const (
 	SH2IOBase      uint32 = 0x20004000
-	SH2IntCtrl     uint32 = 0x20004002
+	SH2IntMask     uint32 = 0x20004000 // Bits 15=FM, 7=ADEN, 3=VEN, 2=HEN, 1=CEN, 0=PEN
+	SH2IntCtrl     uint32 = 0x20004002 // Doorbell / Standby control (INTM/INTS)
+	SH2DREQCtrl    uint32 = 0x20004006 // SH-2 DREQ Control (68S, FULL, EMPTY)
+	SH2DREQSrcH    uint32 = 0x20004008
+	SH2DREQSrcL    uint32 = 0x2000400A
+	SH2DREQLen     uint32 = 0x2000400C
+	SH2DREQFIFO    uint32 = 0x20004012 // SH-2 16-bit DREQ FIFO read port
+	SH2VRESClear   uint32 = 0x20004014
+	SH2VIntClear   uint32 = 0x20004016
+	SH2HIntClear   uint32 = 0x20004018
+	SH2CMDClear    uint32 = 0x2000401A
+	SH2PWMClear    uint32 = 0x2000401C
 	SH2COMM0       uint32 = 0x20004020
+	SH2COMM1       uint32 = 0x20004022
+	SH2COMM2       uint32 = 0x20004024
+	SH2COMM3       uint32 = 0x20004026
+	SH2COMM4       uint32 = 0x20004028
+	SH2COMM5       uint32 = 0x2000402A
+	SH2COMM6       uint32 = 0x2000402C
+	SH2COMM7       uint32 = 0x2000402E
 	SH2PWMCtrl     uint32 = 0x20004030
 	SH2VDPBase     uint32 = 0x20004100
 	SH2VDPMode     uint32 = 0x20004100
@@ -111,11 +136,37 @@ const (
 	SH2CacheLineBytes uint32 = 16
 )
 
-// Adapter control bits in RegAdapterCtrl (0xA15100) and SH-2 VDP status/mode flags.
+// Adapter control bits in RegAdapterCtrl (0xA15100), RegIntCtrl (0xA15102),
+// RegDREQCtrl (0xA15106 / 0x20004006), and SH-2 VDP status/mode flags.
 const (
 	CtrlADEN uint16 = 1 << 0
 	CtrlRES  uint16 = 1 << 1
 	CtrlFM   uint16 = 1 << 15
+
+	// Doorbell interrupt bits in RegIntCtrl (0xA15102) and SH2IntCtrl (0x20004002).
+	IntCtrlINTM uint16 = 1 << 0 // Trigger Master SH-2 CMD interrupt
+	IntCtrlINTS uint16 = 1 << 1 // Trigger Slave SH-2 CMD interrupt
+
+	// SH-2 Interrupt Mask bits in SH2IntMask (0x20004000).
+	SH2IntMaskPWM    uint16 = 1 << 0 // PEN
+	SH2IntMaskCMD    uint16 = 1 << 1 // CEN
+	SH2IntMaskHBlank uint16 = 1 << 2 // HEN
+	SH2IntMaskVBlank uint16 = 1 << 3 // VEN
+
+	// DREQ Control bits in RegDREQCtrl (0xA15106) and SH2DREQCtrl (0x20004006).
+	DREQCtrlRV    uint16 = 1 << 0  // ROM-to-VRAM DMA (MUST stay 0 during gameplay)
+	DREQCtrlDMA   uint16 = 1 << 1  // DMA mode select
+	DREQCtrl68S   uint16 = 1 << 2  // 68K-to-SH2 DREQ FIFO active
+	DREQCtrlFull  uint16 = 1 << 7  // FIFO full (read-only)
+	DREQCtrlEmpty uint16 = 1 << 14 // SH-2 FIFO empty (read-only)
+
+	// Hardware DREQ FIFO burst alignment (4 x 16-bit words = 8 bytes).
+	DREQFIFOWords = 4
+
+	// Boot handshake magic words in COMM0..3.
+	HandshakeMasterHi uint16 = 0x4D5F // "M_"
+	HandshakeSlaveHi  uint16 = 0x535F // "S_"
+	HandshakeOKLo     uint16 = 0x4F4B // "OK"
 
 	VDPModeMask      uint16 = 0x0003
 	VDPMode240Line   uint16 = 1 << 6
@@ -239,17 +290,6 @@ func ValidateFramebufferBudget(mode BitmapMode, width, height int, unrestricted 
 		}
 	}
 	return nil
-}
-
-// InitAdapter fails fast until Milestone 3 dual-CPU runtime support lands.
-func InitAdapter(cfg AdapterConfig) error {
-	_ = cfg
-	return ErrNotImplemented
-}
-
-// BootSH2 fails fast until Milestone 3 dual-CPU runtime support lands.
-func BootSH2() error {
-	return ErrNotImplemented
 }
 
 // SubmitPWM fails fast until Milestone 4 PWM audio support lands.

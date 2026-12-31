@@ -841,8 +841,11 @@ func (fb *funcBuilder) lowerExpr(expr ast.Expr) (*Value, error) {
 				return fb.lowerBuiltin(b.Name(), ex, irT)
 			}
 		}
-		// 4. reg / comp MMIO & CPU intrinsics
+		// 4. reg / dma / comp MMIO & CPU intrinsics
 		if val, handled, err := fb.tryLowerRegIntrinsic(ex); handled {
+			return val, err
+		}
+		if val, handled, err := fb.tryLowerDMAIntrinsic(ex); handled {
 			return val, err
 		}
 		if val, handled, err := fb.tryLowerCompIntrinsic(ex); handled {
@@ -1677,6 +1680,42 @@ func (fb *funcBuilder) tryLowerRegIntrinsic(call *ast.CallExpr) (*Value, bool, e
 		return fb.cur.ConstInt(VoidType, 0), true, nil
 	}
 	return nil, false, nil
+}
+
+func (fb *funcBuilder) tryLowerDMAIntrinsic(call *ast.CallExpr) (*Value, bool, error) {
+	fn := resolveCalledFunc(fb.pkg, call)
+	if fn == nil || fn.Pkg() == nil {
+		return nil, false, nil
+	}
+	pkgPath := fn.Pkg().Path()
+	var op OpKind
+	switch {
+	case isPkgSuffix(pkgPath, "/internal/hal/dma") && fn.Name() == "Invalidate":
+		op = OpCacheInvalidate
+	case isPkgSuffix(pkgPath, "/internal/hal/dma") && fn.Name() == "Clean":
+		op = OpCacheClean
+	case (isPkgSuffix(pkgPath, "/internal/hal/m32x") || isPkgSuffix(pkgPath, "/hw/32x")) && fn.Name() == "InvalidateCache":
+		op = OpCacheInvalidate
+	case (isPkgSuffix(pkgPath, "/internal/hal/m32x") || isPkgSuffix(pkgPath, "/hw/32x")) && fn.Name() == "CleanCache":
+		op = OpCacheClean
+	default:
+		return nil, false, nil
+	}
+	if len(call.Args) != 2 {
+		return nil, true, fmt.Errorf("ir: %s expects 2 arguments (addr, size), got %d", fn.Name(), len(call.Args))
+	}
+	addr, err := fb.lowerExpr(call.Args[0])
+	if err != nil {
+		return nil, true, err
+	}
+	size, err := fb.lowerExpr(call.Args[1])
+	if err != nil {
+		return nil, true, err
+	}
+	addr = fb.convertIfNeeded(addr, U32Type)
+	size = fb.convertIfNeeded(size, U32Type)
+	fb.cur.NewValue(op, VoidType, addr, size)
+	return fb.cur.ConstInt(VoidType, 0), true, nil
 }
 
 func (fb *funcBuilder) lowerBytesOrStringPtrLen(expr ast.Expr, isString bool) (*Value, *Value, error) {

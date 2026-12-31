@@ -369,7 +369,7 @@ func LinkDual(master, slave *CompiledUnit, cfg DualLinkConfig) (*DualLinkedImage
 	}
 	masterImg, err := Link(master, masterCfg)
 	if err != nil {
-		return nil, fmt.Errorf("sh2: link master: %w", err)
+		return nil, formatDualSDRAMLinkErr("master", master, slave, cfg, actualSharedSize, sdramMaxEnd-sdramBase, err)
 	}
 
 	// Link Slave immediately after Master in both code and SDRAM (disjoint!).
@@ -395,7 +395,7 @@ func LinkDual(master, slave *CompiledUnit, cfg DualLinkConfig) (*DualLinkedImage
 	}
 	slaveImg, err := Link(slave, slaveCfg)
 	if err != nil {
-		return nil, fmt.Errorf("sh2: link slave: %w", err)
+		return nil, formatDualSDRAMLinkErr("slave", master, slave, cfg, actualSharedSize, sdramMaxEnd-sdramBase, err)
 	}
 
 	// Explicit disjointness verification in physical SDRAM address space.
@@ -456,6 +456,45 @@ func verifySDRAMDisjoint(master, slave *LinkedImage, sharedUncachedBase, sharedS
 		}
 	}
 	return nil
+}
+
+func formatDualSDRAMLinkErr(which string, master, slave *CompiledUnit, cfg DualLinkConfig, sharedSize, sdramLimit uint32, cause error) error {
+	mStack := cfg.MasterStackBytes
+	if mStack == 0 {
+		mStack = master.StackBytes
+	}
+	if mStack < DefaultStackBytes {
+		mStack = DefaultStackBytes
+	}
+	mStack = alignUp32(mStack, 4)
+
+	sStack := cfg.SlaveStackBytes
+	if sStack == 0 {
+		sStack = slave.StackBytes
+	}
+	if sStack < DefaultStackBytes {
+		sStack = DefaultStackBytes
+	}
+	sStack = alignUp32(sStack, 4)
+
+	mData := alignUp32(uint32(len(master.Data)), 4)
+	mBSS := alignUp32(master.BSSLen, 4)
+	sData := alignUp32(uint32(len(slave.Data)), 4)
+	sBSS := alignUp32(slave.BSSLen, 4)
+
+	var codeBytes uint32
+	if cfg.SingleRegionRAM {
+		codeBytes = alignUp32(uint32(len(master.Code)), 4) + alignUp32(uint32(len(master.Rodata)), 4) +
+			alignUp32(uint32(len(slave.Code)), 4) + alignUp32(uint32(len(slave.Rodata)), 4)
+	}
+	total := uint64(codeBytes) + uint64(mData) + uint64(mBSS) + uint64(mStack) +
+		uint64(sData) + uint64(sBSS) + uint64(sStack) + uint64(sharedSize)
+	if total > uint64(sdramLimit) {
+		return fmt.Errorf("sh2: link %s: SDRAM budget overflow: %d/%d B (+%d B over) [code=%d master(data=%d,bss=%d,stack=%d) slave(data=%d,bss=%d,stack=%d) shared=%d]: %w",
+			which, total, sdramLimit, total-uint64(sdramLimit),
+			codeBytes, mData, mBSS, mStack, sData, sBSS, sStack, sharedSize, cause)
+	}
+	return fmt.Errorf("sh2: link %s: %w", which, cause)
 }
 
 func alignUp64(n, align uint64) uint64 {

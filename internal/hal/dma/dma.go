@@ -244,3 +244,18 @@ func CachedSDRAMAddr(addr uint32) uint32 {
 	}
 	return addr
 }
+
+// Invalidate purges SH-2 associative cache lines covering [addr, addr+size).
+// On SH-2 console builds, the IR lowerer compiles this directly to
+// ir.OpCacheInvalidate (0x40000000 | (addr & 0x1FFFFFF0) purge writes).
+// On host builds it invokes SH2CacheOps with MMIO purge enabled so test buses
+// can observe exact 16-byte cache-line invalidations.
+func Invalidate(addr, size uint32) {
+	SH2CacheOps{EmitPurgeMMIO: true}.Invalidate(addr, size)
+}
+
+// Clean acts as a compiler write barrier for SH-2 write-through cached space.
+// On SH-2 console builds, the IR lowerer compiles this directly to ir.OpCacheClean.
+func Clean(addr, size uint32) {
+	SH2CacheOps{EmitPurgeMMIO: true}.Clean(addr, size)
+}
