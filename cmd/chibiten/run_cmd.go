@@ -276,16 +276,7 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func detectEmulator() string {
-	candidates := []string{
-		"blastem",
-		"ares",
-		"mednafen",
-		"retroarch",
-		"/Applications/blastem/blastem",
-		"/Applications/ares.app/Contents/MacOS/ares",
-		"/Applications/RetroArch.app/Contents/MacOS/RetroArch",
-	}
+func findFirstExecutable(candidates []string) string {
 	for _, c := range candidates {
 		if strings.HasPrefix(c, "/") {
 			if st, err := os.Stat(c); err == nil && !st.IsDir() {
@@ -300,43 +291,37 @@ func detectEmulator() string {
 	return ""
 }
 
+func detectEmulator() string {
+	return findFirstExecutable([]string{
+		"blastem",
+		"ares",
+		"mednafen",
+		"retroarch",
+		"/Applications/blastem/blastem",
+		"/Applications/ares.app/Contents/MacOS/ares",
+		"/Applications/RetroArch.app/Contents/MacOS/RetroArch",
+	})
+}
+
 // detect32XEmulator detects a Sega 32X-capable emulator: prefers ares, then
 // RetroArch paired with an installed picodrive_libretro core.
 func detect32XEmulator() (emuBin, corePath string) {
-	aresCandidates := []string{
+	if ares := findFirstExecutable([]string{
 		"ares",
 		"/Applications/ares.app/Contents/MacOS/ares",
-	}
-	for _, c := range aresCandidates {
-		if strings.HasPrefix(c, "/") {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() {
-				return c, ""
-			}
-			continue
-		}
-		if p, err := exec.LookPath(c); err == nil {
-			return p, ""
-		}
+	}); ares != "" {
+		return ares, ""
 	}
 
 	picoCore := libretro.Default32XCorePath()
 	if picoCore == "" {
 		return "", ""
 	}
-	retroCandidates := []string{
+	if retro := findFirstExecutable([]string{
 		"retroarch",
 		"/Applications/RetroArch.app/Contents/MacOS/RetroArch",
-	}
-	for _, c := range retroCandidates {
-		if strings.HasPrefix(c, "/") {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() {
-				return c, picoCore
-			}
-			continue
-		}
-		if p, err := exec.LookPath(c); err == nil {
-			return p, picoCore
-		}
+	}); retro != "" {
+		return retro, picoCore
 	}
 	return "", ""
 }

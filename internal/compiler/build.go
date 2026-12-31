@@ -309,12 +309,11 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 
 	if len(patterns) == 0 {
 		cdMode, cdModeErr := NormalizeSegaCDMode(cfg.SegaCDMode)
-		s32xMode, s32xModeErr := NormalizeS32XMode(cfg.S32XMode)
+		_, s32xModeErr := NormalizeS32XMode(cfg.S32XMode)
 		hasDualCDMain := target == TargetSegaCD && cdModeErr == nil && cdMode == SegaCDModeDualCPU && strings.TrimSpace(cfg.SegaCDMainPackage) != ""
-		hasMulti32XPkg := target == Target32X && s32xModeErr == nil && (s32xMode == S32XModeMultiCPU ||
-			strings.TrimSpace(cfg.S32XMasterPackage) != "" || strings.TrimSpace(cfg.S32XSlavePackage) != "") &&
+		has32XPkg := target == Target32X && s32xModeErr == nil &&
 			(strings.TrimSpace(cfg.S32XMainPackage) != "" || strings.TrimSpace(cfg.S32XMasterPackage) != "" || strings.TrimSpace(cfg.S32XSlavePackage) != "")
-		if !hasDualCDMain && !hasMulti32XPkg {
+		if !hasDualCDMain && !has32XPkg {
 			return nil, fmt.Errorf("compiler: at least one package pattern is required")
 		}
 	}

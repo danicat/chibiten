@@ -69,57 +69,38 @@ func Check32XMulti(cfg S32XMultiCheckConfig) (*S32XMultiCheckResult, error) {
 		SlavePackage:  slavePkg,
 	}
 
+	specs := []struct {
+		pkg        string
+		flags      []string
+		wramBudget uint32
+		label      string
+		checkTag   string
+		dst        **checker.Result
+	}{
+		{mainPkg, s32xMainBuildFlags, 0, "Main-68K", "main68k", &res.MainCheck},
+		{masterPkg, s32xMasterBuildFlags, rom.S32XSDRAMSize, "Master SH-2", "sh2_master", &res.MasterCheck},
+		{slavePkg, s32xSlaveBuildFlags, rom.S32XSDRAMSize, "Slave SH-2", "sh2_slave", &res.SlaveCheck},
+	}
+
 	var firstErr error
-	if mainPkg != "" {
-		roots, err := loadPackages(cfg.Dir, s32xMainBuildFlags, mainPkg)
+	for _, s := range specs {
+		if s.pkg == "" {
+			continue
+		}
+		roots, err := loadPackages(cfg.Dir, s.flags, s.pkg)
 		if err != nil {
-			return res, fmt.Errorf("compiler: load 32X Main-68K package %q: %w", mainPkg, err)
+			return res, fmt.Errorf("compiler: load 32X %s package %q: %w", s.label, s.pkg, err)
 		}
 		chk, err := checker.CheckPackages(checker.Config{
 			Dir:        cfg.Dir,
-			BuildFlags: s32xMainBuildFlags,
+			BuildFlags: s.flags,
+			WRAMBudget: s.wramBudget,
 		}, roots)
-		res.MainCheck = chk
+		*s.dst = chk
 		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: strict hardware go check (32x main68k %q) failed:\n%w", mainPkg, err)
+			firstErr = fmt.Errorf("compiler: strict hardware go check (32x %s %q) failed:\n%w", s.checkTag, s.pkg, err)
 		} else if err == nil && !hasMainPackage(roots) && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: 32X Main-68K package %q must be package main with func main()", mainPkg)
-		}
-	}
-
-	if masterPkg != "" {
-		roots, err := loadPackages(cfg.Dir, s32xMasterBuildFlags, masterPkg)
-		if err != nil {
-			return res, fmt.Errorf("compiler: load 32X Master SH-2 package %q: %w", masterPkg, err)
-		}
-		chk, err := checker.CheckPackages(checker.Config{
-			Dir:        cfg.Dir,
-			BuildFlags: s32xMasterBuildFlags,
-			WRAMBudget: rom.S32XSDRAMSize,
-		}, roots)
-		res.MasterCheck = chk
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: strict hardware go check (32x sh2_master %q) failed:\n%w", masterPkg, err)
-		} else if err == nil && !hasMainPackage(roots) && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: 32X Master SH-2 package %q must be package main with func main()", masterPkg)
-		}
-	}
-
-	if slavePkg != "" {
-		roots, err := loadPackages(cfg.Dir, s32xSlaveBuildFlags, slavePkg)
-		if err != nil {
-			return res, fmt.Errorf("compiler: load 32X Slave SH-2 package %q: %w", slavePkg, err)
-		}
-		chk, err := checker.CheckPackages(checker.Config{
-			Dir:        cfg.Dir,
-			BuildFlags: s32xSlaveBuildFlags,
-			WRAMBudget: rom.S32XSDRAMSize,
-		}, roots)
-		res.SlaveCheck = chk
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: strict hardware go check (32x sh2_slave %q) failed:\n%w", slavePkg, err)
-		} else if err == nil && !hasMainPackage(roots) && firstErr == nil {
-			firstErr = fmt.Errorf("compiler: 32X Slave SH-2 package %q must be package main with func main()", slavePkg)
+			firstErr = fmt.Errorf("compiler: 32X %s package %q must be package main with func main()", s.label, s.pkg)
 		}
 	}
 

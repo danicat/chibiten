@@ -15,6 +15,7 @@
 package rom
 
 import (
+	"bytes"
 	"encoding/binary"
 	"strings"
 	"testing"
@@ -79,14 +80,25 @@ func TestBuild32XROMMinimal(t *testing.T) {
 	masterVBR := binary.BigEndian.Uint32(mars[0x28:0x2C])
 	slaveVBR := binary.BigEndian.Uint32(mars[0x2C:0x30])
 
-	if masterPC != res.MasterPC || masterPC < sh2.CachedROMBase+S32XPayloadOffset {
-		t.Fatalf("MARS Master PC = 0x%08X (res 0x%08X), want >= 0x%08X", masterPC, res.MasterPC, sh2.CachedROMBase+S32XPayloadOffset)
+	if masterPC != res.MasterPC || masterPC < sh2.UncachedROMBase+S32XPayloadOffset || masterPC&0xFF000000 != sh2.UncachedROMBase {
+		t.Fatalf("MARS Master PC = 0x%08X (res 0x%08X), want uncached 0x22xxxxxx >= 0x%08X", masterPC, res.MasterPC, sh2.UncachedROMBase+S32XPayloadOffset)
 	}
-	if slavePC != res.SlavePC || slavePC <= masterPC {
-		t.Fatalf("MARS Slave PC = 0x%08X (res 0x%08X), want > Master PC 0x%08X", slavePC, res.SlavePC, masterPC)
+	if slavePC != res.SlavePC || slavePC <= masterPC || slavePC&0xFF000000 != sh2.UncachedROMBase {
+		t.Fatalf("MARS Slave PC = 0x%08X (res 0x%08X), want uncached 0x22xxxxxx > Master PC 0x%08X", slavePC, res.SlavePC, masterPC)
 	}
 	if masterVBR != res.MasterVBR || slaveVBR != res.SlaveVBR || masterVBR == slaveVBR {
 		t.Fatalf("unexpected VBRs: master=0x%08X slave=0x%08X", masterVBR, slaveVBR)
+	}
+
+	// 4b. Verify 68000 boot stub asserts FM=1 (0x8003 -> 0x00A15100) before
+	// clearing COMM0..3 (0x00A15120).
+	bootStub := romBytes[S32XBootStubOffset:S32XMarsHeaderOffset]
+	setFMInsn := []byte{0x33, 0xFC, 0x80, 0x03, 0x00, 0xA1, 0x51, 0x00}
+	clrComm0Insn := []byte{0x42, 0xB9, 0x00, 0xA1, 0x51, 0x20}
+	fmIdx := bytes.Index(bootStub, setFMInsn)
+	clrIdx := bytes.Index(bootStub, clrComm0Insn)
+	if fmIdx < 0 || clrIdx < 0 || fmIdx >= clrIdx {
+		t.Fatalf("expected 68K boot stub to write FM=1 (0x8003) before clearing COMM0..3 (fmIdx=%d, clrIdx=%d)", fmIdx, clrIdx)
 	}
 
 	// 5. Verify Master/Slave SH-2 vector tables point to their boot stubs and disjoint stacks.

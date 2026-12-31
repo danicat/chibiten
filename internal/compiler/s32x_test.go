@@ -62,6 +62,21 @@ func main() {
 	if got := binary.BigEndian.Uint16(res.ROM[0x018E:0x0190]); got != rom.ComputeChecksum(res.ROM) {
 		t.Fatalf("ROM checksum mismatch")
 	}
+
+	// Passing S32XMainPackage with no positional patterns and default mode
+	// must also succeed (aligned with CLI -target 32x -32x-main <pkg>).
+	resMainFlag, err := compiler.Build(compiler.BuildConfig{
+		Target:          compiler.Target32X,
+		S32XMainPackage: ".",
+		Dir:             dir,
+		Title:           "SINGLE CPU 32X FLAG",
+	})
+	if err != nil {
+		t.Fatalf("Build(-target 32x -32x-main . without -32x-mode): %v", err)
+	}
+	if resMainFlag.Target != compiler.Target32X || resMainFlag.S32XMode != compiler.S32XModeSingleCPU {
+		t.Fatalf("unexpected result target=%q mode=%q", resMainFlag.Target, resMainFlag.S32XMode)
+	}
 }
 
 func TestBuild32XMultiCPUAndHeadlessVerify(t *testing.T) {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build chibiten_target_32x && !chibiten_target_32xcd
+//go:build chibiten_target_32x
 
 package target
 

@@ -289,16 +289,6 @@ func Is32XContent(contentPath string) bool {
 	return strings.EqualFold(filepath.Ext(strings.TrimSpace(contentPath)), ".32x")
 }
 
-// DefaultCorePathForContent auto-discovers the appropriate libretro core for
-// contentPath: picodrive_libretro for .32x ROMs and genesis_plus_gx_libretro
-// for Mega Drive and Sega CD content.
-func DefaultCorePathForContent(contentPath string) string {
-	if Is32XContent(contentPath) {
-		return Default32XCorePath()
-	}
-	return DefaultCorePath()
-}
-
 func findCoreInDefaultPaths(coreBaseName string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {

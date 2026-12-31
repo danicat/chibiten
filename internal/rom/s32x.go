@@ -210,13 +210,17 @@ func Build32XROMDetailed(cfg S32XConfig) (*S32XBuildResult, error) {
 		return nil, fmt.Errorf("rom: emit Slave SH-2 boot stub: %w", err)
 	}
 
+	// Launch Master/Slave SH-2 boot stubs from uncached Cart ROM (0x22xxxxxx)
+	// so writing CCR=0x11 (CP=1, CE=1) executes from cache-through space as
+	// required on real SH7604 hardware; JSR to img.EntryAddr then enters cached
+	// Cart ROM (0x02xxxxxx).
 	masterStubROMOff := alignUp32(sh2Linked.Slave.ImageEnd-sh2.CachedROMBase, 4)
-	masterPC := sh2.CachedROMBase + masterStubROMOff
-	masterRTEAddr := masterPC + masterRTEOff
+	masterPC := sh2.UncachedROMBase + masterStubROMOff
+	masterRTEAddr := sh2.CachedROMBase + masterStubROMOff + masterRTEOff
 
 	slaveStubROMOff := alignUp32(masterStubROMOff+uint32(len(masterStub)), 4)
-	slavePC := sh2.CachedROMBase + slaveStubROMOff
-	slaveRTEAddr := slavePC + slaveRTEOff
+	slavePC := sh2.UncachedROMBase + slaveStubROMOff
+	slaveRTEAddr := sh2.CachedROMBase + slaveStubROMOff + slaveRTEOff
 
 	masterVBRROMOff := alignUp32(slaveStubROMOff+uint32(len(slaveStub)), 4)
 	masterVBR := sh2.CachedROMBase + masterVBRROMOff
@@ -521,8 +525,8 @@ func emitS32X68kBootStub(hasData, hasBSS, hasHBlank bool) (*s32xBootStub, error)
 	emit(e.Move(m68k.SizeW, m68k.Imm(0x0100), m68k.AbsL(0x00A11200)))
 
 	// 7. Complete Master ("M_OK" in COMM0/1) and Slave ("S_OK" in COMM2/3)
-	// boot handshake, clear COMM0..3 to release both SH-2s, and hand permanent
-	// 32X VDP ownership to SH-2 (FM=1).
+	// boot handshake, hand permanent 32X VDP ownership to SH-2 (FM=1) before
+	// clearing COMM0..3 so neither SH-2 can touch 32X VDP before FM=1 latches.
 	waitMaster := e.NewLabel()
 	waitSlave := e.NewLabel()
 	emit(e.Bind(waitMaster))
@@ -535,9 +539,9 @@ func emitS32X68kBootStub(hasData, hasBSS, hasHBlank bool) (*s32xBootStub, error)
 	emit(e.CmpI(m68k.SizeL, S32XHandshakeSlaveOK, m68k.Dn(m68k.D0)))
 	emit(e.BccS(m68k.CondNE, waitSlave))
 
+	emit(e.Move(m68k.SizeW, m68k.Imm(0x8003), m68k.AbsL(S32XAdapterCtrlMain)))
 	emit(e.Clr(m68k.SizeL, m68k.AbsL(S32XCommBaseMain)))
 	emit(e.Clr(m68k.SizeL, m68k.AbsL(S32XCommBaseMain+4)))
-	emit(e.Move(m68k.SizeW, m68k.Imm(0x8003), m68k.AbsL(S32XAdapterCtrlMain)))
 
 	// 8. Clear vblank_count at 0x00FF0000 and initialize 68K WRAM .data/.bss.
 	emit(e.Clr(m68k.SizeL, m68k.AbsL(MDVBlankCountAddr)))
