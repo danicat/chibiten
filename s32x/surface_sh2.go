@@ -42,32 +42,9 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 // Init validates the 128 KB framebuffer budget, programs 32X VDP mode registers,
 // and initializes the linear Line Table for Packed 8-bit / Direct Color modes.
 func (s *FrameSurface) Init(cfg SurfaceConfig) error {
-	if cfg.Mode > ModeRLE {
-		return ErrInvalidMode
-	}
-	if cfg.Mode != ModeBlank {
-		if cfg.Width == 0 {
-			cfg.Width = MaxWidth
-		}
-		if cfg.Height == 0 {
-			if cfg.Mode == ModeDirect15 {
-				cfg.Height = DirectMaxHeight
-			} else {
-				cfg.Height = MaxHeight
-			}
-		}
-		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxWidth || cfg.Height > MaxHeight {
-			return ErrInvalidDimensions
-		}
-		if cfg.Mode == ModePacked8 {
-			if LineTableBytes+uint32(cfg.Width)*uint32(cfg.Height) > FramebufferSize {
-				return ErrFramebufferOverflow
-			}
-		} else if cfg.Mode == ModeDirect15 {
-			if LineTableBytes+uint32(cfg.Width)*uint32(cfg.Height)*2 > FramebufferSize {
-				return ErrDirectColorTooLarge
-			}
-		}
+	normalizeConfig(&cfg)
+	if err := m32x.ValidateFramebufferBudget(m32x.BitmapMode(cfg.Mode), cfg.Width, cfg.Height, false); err != nil {
+		return err
 	}
 	s.mode = cfg.Mode
 	s.width = cfg.Width
@@ -225,127 +202,13 @@ func (s *FrameSurface) LoadRLEFrame(rleBytes []byte, lineOffsets []uint16) error
 	return nil
 }
 
-// BlitOpaque copies pixels to the active draw framebuffer (0x24000000) using
-// 16-bit word writes wherever aligned.
-func (s *FrameSurface) BlitOpaque(dstX, dstY, srcW, srcH int, pixels []byte) {
-	if srcW <= 0 || srcH <= 0 {
-		return
-	}
-	switch s.mode {
-	case ModePacked8:
-		if len(pixels) < srcW*srcH {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			srcRow := sy * srcW
-			sx := 0
-			if dstX < 0 {
-				sx = -dstX
-			}
-			endX := srcW
-			if dstX+endX > s.width {
-				endX = s.width - dstX
-			}
-			for sx < endX {
-				dx := dstX + sx
-				off := s.pixelDataByteOffset(dx, dy)
-				if (off&1) == 0 && sx+1 < endX {
-					w := (uint16(pixels[srcRow+sx]) << 8) | uint16(pixels[srcRow+sx+1])
-					m32x.WriteFB16(off, w)
-					sx += 2
-				} else {
-					m32x.WriteFB8(off, pixels[srcRow+sx])
-					sx++
-				}
-			}
-		}
-	case ModeDirect15:
-		if len(pixels) < srcW*srcH*2 {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			for sx := 0; sx < srcW; sx++ {
-				dx := dstX + sx
-				if dx < 0 || dx >= s.width {
-					continue
-				}
-				si := (sy*srcW + sx) * 2
-				w := (uint16(pixels[si]) << 8) | uint16(pixels[si+1])
-				m32x.WriteFB16(s.pixelDataByteOffset(dx, dy), w)
-			}
-		}
-	}
-}
+func (s *FrameSurface) writeFB8(off uint32, v uint8)          { m32x.WriteFB8(off, v) }
+func (s *FrameSurface) writeFB16(off uint32, v uint16)        { m32x.WriteFB16(off, v) }
+func (s *FrameSurface) writeOverwrite8(off uint32, v uint8)   { m32x.WriteOverwrite8(off, v) }
+func (s *FrameSurface) writeOverwrite16(off uint32, v uint16) { m32x.WriteOverwrite16(off, v) }
 
-// BlitTransparent copies pixels through the Overwrite Image window (0x24020000)
-// so zero pixels leave existing framebuffer contents intact.
-func (s *FrameSurface) BlitTransparent(dstX, dstY, srcW, srcH int, pixels []byte) {
-	if srcW <= 0 || srcH <= 0 {
-		return
-	}
-	switch s.mode {
-	case ModePacked8:
-		if len(pixels) < srcW*srcH {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			srcRow := sy * srcW
-			sx := 0
-			if dstX < 0 {
-				sx = -dstX
-			}
-			endX := srcW
-			if dstX+endX > s.width {
-				endX = s.width - dstX
-			}
-			for sx < endX {
-				dx := dstX + sx
-				off := s.pixelDataByteOffset(dx, dy)
-				if (off&1) == 0 && sx+1 < endX {
-					w := (uint16(pixels[srcRow+sx]) << 8) | uint16(pixels[srcRow+sx+1])
-					m32x.WriteOverwrite16(off, w)
-					sx += 2
-				} else {
-					m32x.WriteOverwrite8(off, pixels[srcRow+sx])
-					sx++
-				}
-			}
-		}
-	case ModeDirect15:
-		if len(pixels) < srcW*srcH*2 {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			for sx := 0; sx < srcW; sx++ {
-				dx := dstX + sx
-				if dx < 0 || dx >= s.width {
-					continue
-				}
-				si := (sy*srcW + sx) * 2
-				w := (uint16(pixels[si]) << 8) | uint16(pixels[si+1])
-				if w == 0 {
-					continue
-				}
-				m32x.WriteFB16(s.pixelDataByteOffset(dx, dy), w)
-			}
-		}
-	}
+func (s *FrameSurface) writeDirectPixel(x, y int, color uint16) {
+	m32x.WriteFB16(s.pixelDataByteOffset(x, y), color)
 }
 
 // Flip flushes any buffered CRAM updates inside VBlank, toggles FS, and waits

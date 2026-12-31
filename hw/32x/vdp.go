@@ -124,7 +124,6 @@ var (
 	ErrDirectColorFBOverflow = m32x.ErrDirectColorFBOverflow
 	ErrFramebufferOverflow   = m32x.ErrFramebufferOverflow
 	ErrFlipOutsideVBlank     = m32x.ErrFlipOutsideVBlank
-	ErrCRAMOutsideVBlank     = m32x.ErrCRAMOutsideVBlank
 )
 
 // PackBGR555 packs 5-bit RGB channels (0..31) and the bit-15 Through flag into BGR555.

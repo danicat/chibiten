@@ -126,3 +126,88 @@ func (s *FrameSurface) pixelDataByteOffset(x, y int) uint32 {
 	}
 	return LineTableBytes + uint32(y)*strideBytes + uint32(x)
 }
+
+// BlitOpaque copies a rectangular pixel buffer onto the active draw framebuffer
+// using 16-bit word writes to the normal framebuffer window (writing zero
+// pixels verbatim). For ModePacked8, pixels holds srcW*srcH bytes; for
+// ModeDirect15, pixels holds srcW*srcH*2 big-endian bytes.
+func (s *FrameSurface) BlitOpaque(dstX, dstY, srcW, srcH int, pixels []byte) {
+	s.blit(dstX, dstY, srcW, srcH, pixels, false)
+}
+
+// BlitTransparent copies a rectangular pixel buffer onto the active draw
+// framebuffer through the Overwrite Image window so transparent zero pixels
+// (0x00 in ModePacked8, 0x0000 in ModeDirect15) leave existing pixels untouched.
+func (s *FrameSurface) BlitTransparent(dstX, dstY, srcW, srcH int, pixels []byte) {
+	s.blit(dstX, dstY, srcW, srcH, pixels, true)
+}
+
+func (s *FrameSurface) blit(dstX, dstY, srcW, srcH int, pixels []byte, transparent bool) {
+	if srcW <= 0 || srcH <= 0 {
+		return
+	}
+	switch s.mode {
+	case ModePacked8:
+		if len(pixels) < srcW*srcH {
+			return
+		}
+		for sy := 0; sy < srcH; sy++ {
+			dy := dstY + sy
+			if dy < 0 || dy >= s.height {
+				continue
+			}
+			srcRow := sy * srcW
+			sx := 0
+			if dstX < 0 {
+				sx = -dstX
+			}
+			endX := srcW
+			if dstX+endX > s.width {
+				endX = s.width - dstX
+			}
+			for sx < endX {
+				dx := dstX + sx
+				off := s.pixelDataByteOffset(dx, dy)
+				if (off&1) == 0 && sx+1 < endX {
+					w := (uint16(pixels[srcRow+sx]) << 8) | uint16(pixels[srcRow+sx+1])
+					if transparent {
+						s.writeOverwrite16(off, w)
+					} else {
+						s.writeFB16(off, w)
+					}
+					sx += 2
+				} else {
+					b := pixels[srcRow+sx]
+					if transparent {
+						s.writeOverwrite8(off, b)
+					} else {
+						s.writeFB8(off, b)
+					}
+					sx++
+				}
+			}
+		}
+	case ModeDirect15:
+		if len(pixels) < srcW*srcH*2 {
+			return
+		}
+		for sy := 0; sy < srcH; sy++ {
+			dy := dstY + sy
+			if dy < 0 || dy >= s.height {
+				continue
+			}
+			for sx := 0; sx < srcW; sx++ {
+				dx := dstX + sx
+				if dx < 0 || dx >= s.width {
+					continue
+				}
+				si := (sy*srcW + sx) * 2
+				w := (uint16(pixels[si]) << 8) | uint16(pixels[si+1])
+				if transparent && w == 0 {
+					continue
+				}
+				s.writeDirectPixel(dx, dy, w)
+			}
+		}
+	}
+}

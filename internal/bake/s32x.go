@@ -38,7 +38,6 @@ type S32XPackedSheetSpec struct {
 	Name         string `json:"name"`
 	Path         string `json:"path"`
 	Palette      string `json:"palette,omitempty"`
-	AutoPalette  bool   `json:"auto_palette,omitempty"`
 	ThroughZero  bool   `json:"through_zero,omitempty"`
 	FrameW       int    `json:"frame_w,omitempty"`
 	FrameH       int    `json:"frame_h,omitempty"`
@@ -60,7 +59,6 @@ type S32XRLEFrameSpec struct {
 	Name         string `json:"name"`
 	Path         string `json:"path"`
 	Palette      string `json:"palette,omitempty"`
-	AutoPalette  bool   `json:"auto_palette,omitempty"`
 	ThroughZero  bool   `json:"through_zero,omitempty"`
 	ChromaKey    string `json:"chroma_key,omitempty"`
 	ChromaKeyTol int    `json:"chroma_key_tolerance,omitempty"`
@@ -540,8 +538,11 @@ func bakeS32XRLEFrame(spec S32XRLEFrameSpec, pal *BakedS32XPalette, baseDir stri
 	}
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 || h > m32x.SH2LineTableEntries {
-		return nil, fmt.Errorf("bake: 32X RLE frame %q (%s) has invalid dimensions %dx%d", spec.Name, spec.Path, w, h)
+	if w != 320 {
+		return nil, fmt.Errorf("bake: 32X RLE frame %q (%s) width %d must be 320 pixels for 32X VDP Mode 3 scanout", spec.Name, spec.Path, w)
+	}
+	if h <= 0 || h > m32x.SH2LineTableEntries {
+		return nil, fmt.Errorf("bake: 32X RLE frame %q (%s) has invalid height %d (max %d)", spec.Name, spec.Path, h, m32x.SH2LineTableEntries)
 	}
 
 	indexed := make([]byte, w*h)
@@ -642,8 +643,7 @@ func emitGoS32XPayloadConstants(b *bytes.Buffer, proj *BakedProject) {
 	}
 	for _, fr := range proj.S32XRLEFrames {
 		fmt.Fprintf(b, "\trawS32XRLE%d = %s\n", fr.AssetID, formatByteStringConst(fr.Data))
-		var ltRaw []byte
-		ltRaw = make([]byte, len(fr.LineOffsets)*2)
+		ltRaw := make([]byte, len(fr.LineOffsets)*2)
 		for i, off := range fr.LineOffsets {
 			ltRaw[i*2] = byte(off >> 8)
 			ltRaw[i*2+1] = byte(off)
@@ -757,23 +757,32 @@ func S32XRLEFrameData(id AssetID) []byte {
 	return []byte(s)
 }
 
-// S32XRLELineOffsets returns the relative 16-bit word offsets for each scanline of RLE frame id.
-func S32XRLELineOffsets(id AssetID) []uint16 {
-	var raw string
+// S32XRLELineOffsetBytes returns the big-endian 16-bit relative word offsets for
+// each scanline of RLE frame id as a zero-alloc .rodata string.
+func S32XRLELineOffsetBytes(id AssetID) string {
 	switch id {
 `)
 	for _, fr := range proj.S32XRLEFrames {
-		fmt.Fprintf(b, "\tcase %s:\n\t\traw = rawS32XRLELines%d\n", fr.ConstName, fr.AssetID)
+		fmt.Fprintf(b, "\tcase %s:\n\t\treturn rawS32XRLELines%d\n", fr.ConstName, fr.AssetID)
 	}
 	b.WriteString(`	default:
-		return nil
+		return ""
 	}
-	n := len(raw) / 2
-	out := make([]uint16, n)
-	for i := 0; i < n; i++ {
-		out[i] = (uint16(raw[i*2]) << 8) | uint16(raw[i*2+1])
+}
+
+// S32XRLELineCount returns the number of scanlines encoded in RLE frame id.
+func S32XRLELineCount(id AssetID) uint16 {
+	return uint16(len(S32XRLELineOffsetBytes(id)) / 2)
+}
+
+// S32XRLELineOffset returns the relative 16-bit word offset for scanline y of RLE frame id.
+func S32XRLELineOffset(id AssetID, y uint16) uint16 {
+	raw := S32XRLELineOffsetBytes(id)
+	off := int(y) * 2
+	if off < 0 || off+1 >= len(raw) {
+		return 0
 	}
-	return out
+	return (uint16(raw[off]) << 8) | uint16(raw[off+1])
 }
 
 // S32XRLEFrameMetadata returns dimensions, palette, and encoded byte size for RLE frame id.

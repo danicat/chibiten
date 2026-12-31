@@ -171,6 +171,18 @@ func TestSuperVDPCompositorPRIAndThroughWithGenesisPlanes(t *testing.T) {
 	checkPx("PRI=1 PlaneA Through=1", 4, 0, yr, yg, yb)
 	checkPx("PRI=1 Backdrop Through=0", 8, 0, 255, 0, 0)
 	checkPx("PRI=1 Backdrop Through=1", 12, 0, 0, 255, 0)
+
+	// Case 3: Genesis DisplayEnabled=false (entire screen is backdrop /YS asserted).
+	// 32X must win unconditionally for both Through=0 and Through=1 regardless of PRI.
+	vdp.DisplayEnabled = false
+	vdp.SuperVDP.Priority = true
+	vdp.RenderFrame()
+	checkPx("DisplayOff PRI=1 Through=0", 0, 0, 255, 0, 0)
+	checkPx("DisplayOff PRI=1 Through=1", 4, 0, 0, 255, 0)
+	vdp.SuperVDP.Priority = false
+	vdp.RenderFrame()
+	checkPx("DisplayOff PRI=0 Through=0", 0, 0, 255, 0, 0)
+	checkPx("DisplayOff PRI=0 Through=1", 4, 0, 0, 255, 0)
 }
 
 func TestSuperVDPRLEAndOverwrite(t *testing.T) {

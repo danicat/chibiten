@@ -88,11 +88,11 @@ func (s *FrameSurface) LoadRLEFrame(rleBytes []byte, lineOffsets []uint16) error
 	return m32x.ErrNotImplemented
 }
 
-// BlitOpaque is a no-op on non-SH-2 console builds.
-func (s *FrameSurface) BlitOpaque(dstX, dstY, srcW, srcH int, pixels []byte) {}
-
-// BlitTransparent is a no-op on non-SH-2 console builds.
-func (s *FrameSurface) BlitTransparent(dstX, dstY, srcW, srcH int, pixels []byte) {}
+func (s *FrameSurface) writeFB8(off uint32, v uint8)                {}
+func (s *FrameSurface) writeFB16(off uint32, v uint16)              {}
+func (s *FrameSurface) writeOverwrite8(off uint32, v uint8)         {}
+func (s *FrameSurface) writeOverwrite16(off uint32, v uint16)       {}
+func (s *FrameSurface) writeDirectPixel(x, y int, color uint16)     {}
 
 // Flip returns m32x.ErrNotImplemented on non-SH-2 console builds.
 func (s *FrameSurface) Flip() error { return m32x.ErrNotImplemented }

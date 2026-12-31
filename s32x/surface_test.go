@@ -97,7 +97,7 @@ func TestFrameSurfacePacked8BlitOpaqueTransparentAndVBlankFlip(t *testing.T) {
 	surf.BlitTransparent(20, 10, 2, 1, []byte{0, 3})
 
 	// Flip outside VBlank returns ErrFlipOutsideVBlank and defers latch.
-	surf.SetVBlankForTest(false)
+	surf.setVBlankForTest(false)
 	if err := surf.Flip(); !errors.Is(err, ErrFlipOutsideVBlank) {
 		t.Fatalf("Flip outside VBlank = %v, want ErrFlipOutsideVBlank", err)
 	}

@@ -620,35 +620,9 @@ func emitS32XSH2BootStub(img *sh2.LinkedImage, isMaster bool) ([]byte, uint32, e
 	e.EmitPinned(sh2.EncMovImm(0x11, sh2.R0))
 	e.EmitPinned(sh2.EncMovBStore(sh2.R0, sh2.R1))
 
-	// 3. Copy initialized .data from Cart ROM into this core's SDRAM .data region.
-	if img.DataSize > 0 {
-		copyLoop := e.NewLabel()
-		e.EmitLoadConst32(sh2.R1, img.ROMDataBase)
-		e.EmitLoadConst32(sh2.R2, img.SDRAMDataBase)
-		e.EmitLoadConst32(sh2.R3, img.DataSize/4)
-		e.Bind(copyLoop)
-		e.EmitPinned(sh2.EncMovLLoadPostInc(sh2.R1, sh2.R0))
-		e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R2))
-		e.EmitPinned(sh2.EncAddImm(4, sh2.R2))
-		e.EmitPinned(sh2.EncDT(sh2.R3))
-		e.EmitBF(copyLoop)
-	}
-
-	// 4. Zero this core's SDRAM .bss region.
-	if img.BSSSize > 0 {
-		bssLoop := e.NewLabel()
-		e.EmitLoadConst32(sh2.R2, img.SDRAMBSSBase)
-		e.EmitLoadConst32(sh2.R3, img.BSSSize/4)
-		e.EmitPinned(sh2.EncMovImm(0, sh2.R0))
-		e.Bind(bssLoop)
-		e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R2))
-		e.EmitPinned(sh2.EncAddImm(4, sh2.R2))
-		e.EmitPinned(sh2.EncDT(sh2.R3))
-		e.EmitBF(bssLoop)
-	}
-
-	// 5. Perform the M_OK (COMM0/1) or S_OK (COMM2/3) handshake with Main-68K
-	// using 16-bit uncached MMIO accesses.
+	// 3. Perform the M_OK (COMM0/1) or S_OK (COMM2/3) handshake with Main-68K
+	// using 16-bit uncached MMIO accesses before copying large .data/.bss
+	// regions so the boot handshake completes immediately.
 	commAddr := sh2.CommRegBase
 	hiWord := int16(0x4D5F) // "M_"
 	if !isMaster {
@@ -673,6 +647,33 @@ func emitS32XSH2BootStub(img *sh2.LinkedImage, isMaster bool) ([]byte, uint32, e
 	e.EmitPinned(sh2.EncMovWLoad(sh2.R2, sh2.R0))
 	e.EmitPinned(sh2.EncTst(sh2.R0, sh2.R0))
 	e.EmitBF(waitAck)
+
+	// 4. Copy initialized .data from Cart ROM into this core's SDRAM .data region.
+	if img.DataSize > 0 {
+		copyLoop := e.NewLabel()
+		e.EmitLoadConst32(sh2.R1, img.ROMDataBase)
+		e.EmitLoadConst32(sh2.R2, img.SDRAMDataBase)
+		e.EmitLoadConst32(sh2.R3, img.DataSize/4)
+		e.Bind(copyLoop)
+		e.EmitPinned(sh2.EncMovLLoadPostInc(sh2.R1, sh2.R0))
+		e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R2))
+		e.EmitPinned(sh2.EncAddImm(4, sh2.R2))
+		e.EmitPinned(sh2.EncDT(sh2.R3))
+		e.EmitBF(copyLoop)
+	}
+
+	// 5. Zero this core's SDRAM .bss region.
+	if img.BSSSize > 0 {
+		bssLoop := e.NewLabel()
+		e.EmitLoadConst32(sh2.R2, img.SDRAMBSSBase)
+		e.EmitLoadConst32(sh2.R3, img.BSSSize/4)
+		e.EmitPinned(sh2.EncMovImm(0, sh2.R0))
+		e.Bind(bssLoop)
+		e.EmitPinned(sh2.EncMovLStore(sh2.R0, sh2.R2))
+		e.EmitPinned(sh2.EncAddImm(4, sh2.R2))
+		e.EmitPinned(sh2.EncDT(sh2.R3))
+		e.EmitBF(bssLoop)
+	}
 
 	// 6. On Master SH-2, assert FM=1 (0x20004000 bit 7) so SH-2 owns the 32X VDP.
 	if isMaster {

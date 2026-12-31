@@ -48,10 +48,6 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 // compositor. Rejects 320x224 Direct Color by default unless -unrestricted is set.
 func (s *FrameSurface) Init(cfg SurfaceConfig) error {
 	normalizeConfig(&cfg)
-	unrestricted := ebitenhost.UnrestrictedDesktop()
-	if err := m32x.ValidateFramebufferBudget(m32x.BitmapMode(cfg.Mode), cfg.Width, cfg.Height, unrestricted); err != nil {
-		return err
-	}
 	s.sv.Reset()
 	if err := s.sv.Configure(uint8(cfg.Mode), cfg.Width, cfg.Height, cfg.Priority, cfg.Shift); err != nil {
 		return err
@@ -211,139 +207,17 @@ func (s *FrameSurface) LoadRLEFrame(rleBytes []byte, lineOffsets []uint16) error
 	return nil
 }
 
-// BlitOpaque copies a rectangular pixel buffer onto the active draw framebuffer
-// using 16-bit word writes to the normal framebuffer window (writing zero
-// pixels verbatim). For ModePacked8, pixels holds srcW*srcH bytes; for
-// ModeDirect15, pixels holds srcW*srcH*2 big-endian bytes.
-func (s *FrameSurface) BlitOpaque(dstX, dstY, srcW, srcH int, pixels []byte) {
-	if srcW <= 0 || srcH <= 0 {
-		return
-	}
-	switch s.mode {
-	case ModePacked8:
-		if len(pixels) < srcW*srcH {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			srcRow := sy * srcW
-			sx := 0
-			// Clip left.
-			if dstX < 0 {
-				sx = -dstX
-			}
-			endX := srcW
-			if dstX+endX > s.width {
-				endX = s.width - dstX
-			}
-			for sx < endX {
-				dx := dstX + sx
-				off := s.pixelDataByteOffset(dx, dy)
-				if (off&1) == 0 && sx+1 < endX {
-					w := (uint16(pixels[srcRow+sx]) << 8) | uint16(pixels[srcRow+sx+1])
-					s.sv.WriteFB16(off, w)
-					sx += 2
-				} else {
-					s.sv.WriteFB8(off, pixels[srcRow+sx])
-					sx++
-				}
-			}
-		}
-	case ModeDirect15:
-		if len(pixels) < srcW*srcH*2 {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			for sx := 0; sx < srcW; sx++ {
-				dx := dstX + sx
-				if dx < 0 || dx >= s.width {
-					continue
-				}
-				si := (sy*srcW + sx) * 2
-				w := (uint16(pixels[si]) << 8) | uint16(pixels[si+1])
-				if s.unrestricted {
-					s.sv.WriteUnrestrictedDirectPixel(dx, dy, w)
-				} else {
-					s.sv.WriteFB16(s.pixelDataByteOffset(dx, dy), w)
-				}
-			}
-		}
-	}
-}
+func (s *FrameSurface) writeFB8(off uint32, v uint8)          { s.sv.WriteFB8(off, v) }
+func (s *FrameSurface) writeFB16(off uint32, v uint16)        { s.sv.WriteFB16(off, v) }
+func (s *FrameSurface) writeOverwrite8(off uint32, v uint8)   { s.sv.WriteOverwrite8(off, v) }
+func (s *FrameSurface) writeOverwrite16(off uint32, v uint16) { s.sv.WriteOverwrite16(off, v) }
 
-// BlitTransparent copies a rectangular pixel buffer onto the active draw
-// framebuffer through the Overwrite Image window so transparent zero pixels
-// (0x00 in ModePacked8, 0x0000 in ModeDirect15) leave existing pixels untouched.
-func (s *FrameSurface) BlitTransparent(dstX, dstY, srcW, srcH int, pixels []byte) {
-	if srcW <= 0 || srcH <= 0 {
+func (s *FrameSurface) writeDirectPixel(x, y int, color uint16) {
+	if s.unrestricted {
+		s.sv.WriteUnrestrictedDirectPixel(x, y, color)
 		return
 	}
-	switch s.mode {
-	case ModePacked8:
-		if len(pixels) < srcW*srcH {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			srcRow := sy * srcW
-			sx := 0
-			if dstX < 0 {
-				sx = -dstX
-			}
-			endX := srcW
-			if dstX+endX > s.width {
-				endX = s.width - dstX
-			}
-			for sx < endX {
-				dx := dstX + sx
-				off := s.pixelDataByteOffset(dx, dy)
-				if (off&1) == 0 && sx+1 < endX {
-					w := (uint16(pixels[srcRow+sx]) << 8) | uint16(pixels[srcRow+sx+1])
-					s.sv.WriteOverwrite16(off, w)
-					sx += 2
-				} else {
-					s.sv.WriteOverwrite8(off, pixels[srcRow+sx])
-					sx++
-				}
-			}
-		}
-	case ModeDirect15:
-		if len(pixels) < srcW*srcH*2 {
-			return
-		}
-		for sy := 0; sy < srcH; sy++ {
-			dy := dstY + sy
-			if dy < 0 || dy >= s.height {
-				continue
-			}
-			for sx := 0; sx < srcW; sx++ {
-				dx := dstX + sx
-				if dx < 0 || dx >= s.width {
-					continue
-				}
-				si := (sy*srcW + sx) * 2
-				w := (uint16(pixels[si]) << 8) | uint16(pixels[si+1])
-				if w == 0 {
-					continue
-				}
-				if s.unrestricted {
-					s.sv.WriteUnrestrictedDirectPixel(dx, dy, w)
-				} else {
-					s.sv.WriteFB16(s.pixelDataByteOffset(dx, dy), w)
-				}
-			}
-		}
-	}
+	s.sv.WriteFB16(s.pixelDataByteOffset(x, y), color)
 }
 
 // Flip flushes staged palette writes and swaps the active draw and display
@@ -357,8 +231,8 @@ func (s *FrameSurface) Flip() error {
 	return nil
 }
 
-// SetVBlankForTest toggles the desktop SuperVDP VBlank state for unit testing
+// setVBlankForTest toggles the desktop SuperVDP VBlank state for unit testing
 // VBlank-only flip and CRAM flush enforcement.
-func (s *FrameSurface) SetVBlankForTest(inVBlank bool) {
+func (s *FrameSurface) setVBlankForTest(inVBlank bool) {
 	s.sv.SetInVBlank(inVBlank)
 }

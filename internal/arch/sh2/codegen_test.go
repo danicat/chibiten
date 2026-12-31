@@ -609,3 +609,86 @@ func TestMultiReturnCallLargeFramePreservesR2(t *testing.T) {
 		t.Fatalf("SP unbalanced after 4-result call: got 0x%X, want 0x%X", sim.R[15], img.StackTop)
 	}
 }
+
+func TestLargeAndUnalignedAggregateStackCopy(t *testing.T) {
+	// Regression test:
+	// 1. >64-byte aggregate passed by value on stack must land at exact [SP+stackOff]
+	//    without shifting R2 after saving R3.
+	// 2. Unaligned (Align=1) aggregate passed by value must not emit unaligned MOV.L.
+	bigT := ir.ArrayType(ir.U8Type, 80) // 80 bytes (>64), Align=1
+	ir.LayoutType(ir.ArchSH2Master, bigT)
+
+	// readBig(a [80]byte) int32 -> int32(a[0]) + int32(a[79])*100
+	readBig := &ir.Func{
+		Name:    "main.readBig",
+		Params:  []ir.Param{{Name: "a", Type: bigT}},
+		Results: []*ir.Type{ir.I32Type},
+	}
+	rb := readBig.NewBlock("entry")
+	aPtr := rb.NewValue(ir.OpParam, ir.PtrType(bigT))
+	aPtr.AuxInt = 0
+	p0 := rb.NewValue(ir.OpFieldPtr, ir.PtrType(ir.U8Type), aPtr)
+	p0.AuxInt = 0
+	p79 := rb.NewValue(ir.OpFieldPtr, ir.PtrType(ir.U8Type), aPtr)
+	p79.AuxInt = 79
+	v0 := rb.NewValue(ir.OpConvert, ir.I32Type, rb.NewValue(ir.OpLoad, ir.U8Type, p0))
+	v79 := rb.NewValue(ir.OpConvert, ir.I32Type, rb.NewValue(ir.OpLoad, ir.U8Type, p79))
+	scaled := rb.NewValue(ir.OpMul, ir.I32Type, v79, rb.ConstInt(ir.I32Type, 100))
+	rb.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{rb.NewValue(ir.OpAdd, ir.I32Type, v0, scaled)}}
+
+	// fwdBig(a [80]byte) int32 -> readBig(a) (tests aggregate forwarding via OpParam)
+	fwdBig := &ir.Func{
+		Name:    "main.fwdBig",
+		Params:  []ir.Param{{Name: "a", Type: bigT}},
+		Results: []*ir.Type{ir.I32Type},
+	}
+	fb := fwdBig.NewBlock("entry")
+	fa := fb.NewValue(ir.OpParam, bigT)
+	fa.AuxInt = 0
+	fres := fb.NewValue(ir.OpCall, ir.I32Type, fa)
+	fres.AuxSymbol = "main.readBig"
+	fb.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{fres}}
+
+	// entry() int32: allocates [80]byte at an unaligned offset inside a wrapper struct,
+	// sets first=7, last=3, calls fwdBig(a).
+	wrapT := ir.StructType("Wrap", []ir.Field{
+		{Name: "pad", Type: ir.U8Type},
+		{Name: "buf", Type: bigT},
+	})
+	ir.LayoutType(ir.ArchSH2Master, wrapT)
+
+	entry := &ir.Func{
+		Name:    "main.entry",
+		Results: []*ir.Type{ir.I32Type},
+	}
+	slot := entry.AddLocal("w", wrapT)
+	eb := entry.NewBlock("entry")
+	wPtr := eb.NewValue(ir.OpAddrLocal, ir.PtrType(wrapT))
+	wPtr.AuxInt = int64(slot)
+	eb.NewValue(ir.OpMemZero, ir.VoidType, wPtr)
+	eb.Instrs[len(eb.Instrs)-1].AuxInt = int64(wrapT.Size)
+
+	bufPtr := eb.NewValue(ir.OpFieldPtr, ir.PtrType(bigT), wPtr)
+	bufPtr.AuxInt = 1 // intentionally unaligned (+1 byte)
+	b0 := eb.NewValue(ir.OpFieldPtr, ir.PtrType(ir.U8Type), bufPtr)
+	b0.AuxInt = 0
+	b79 := eb.NewValue(ir.OpFieldPtr, ir.PtrType(ir.U8Type), bufPtr)
+	b79.AuxInt = 79
+	eb.NewValue(ir.OpStore, ir.VoidType, b0, eb.ConstInt(ir.U8Type, 7))
+	eb.NewValue(ir.OpStore, ir.VoidType, b79, eb.ConstInt(ir.U8Type, 3))
+
+	call := eb.NewValue(ir.OpCall, ir.I32Type, bufPtr)
+	call.AuxSymbol = "main.fwdBig"
+	eb.Term = ir.Terminator{Kind: ir.TermRet, Results: []*ir.Value{call}}
+
+	unit := &ir.CPUUnit{Name: "bigagg", Arch: ir.ArchSH2Master, Entry: entry, Funcs: []*ir.Func{entry, fwdBig, readBig}}
+	_, img := compileAndLinkUnit(t, unit, CompileOptions{})
+
+	got, sim := runLinkedFunc(t, img, "main.entry")
+	if int32(got) != 307 {
+		t.Fatalf("entry(): got %d, want 307", int32(got))
+	}
+	if sim.R[15] != img.StackTop {
+		t.Fatalf("SP unbalanced after large aggregate call: got 0x%X, want 0x%X", sim.R[15], img.StackTop)
+	}
+}

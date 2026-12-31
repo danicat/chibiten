@@ -47,6 +47,9 @@ func (fc *funcCompiler) emitInstr(v *ir.Value) error {
 			} else if p.reg != dst {
 				fc.em.Emit(EncMov(p.reg, dst))
 			}
+		} else if p.aggregate {
+			callerOff := fc.frameSize + fc.savedBytes + p.stackOff
+			fc.addrFP(callerOff, dst)
 		} else {
 			callerOff := fc.frameSize + fc.savedBytes + p.stackOff
 			fc.loadFP32(callerOff, dst)
@@ -738,6 +741,7 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 		stackOff  uint32
 		aggregate bool
 		aggSize   uint32
+		aggAlign  uint32
 	}
 	planned := make([]callArg, len(args))
 	regIdx := 0
@@ -752,6 +756,7 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 				val:       a,
 				aggregate: true,
 				aggSize:   pt.Size,
+				aggAlign:  pt.Align,
 				stackOff:  stackArgBytes,
 			}
 			stackArgBytes += alignUp32(pt.Size, 4)
@@ -802,7 +807,7 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 				fc.em.EmitLoadConst32(R2, pa.stackOff)
 				fc.em.Emit(EncAdd(SP, R2))
 			}
-			if pa.aggSize <= 64 {
+			if pa.aggSize <= 64 && pa.aggAlign >= 4 && pa.stackOff%4 == 0 {
 				rem := pa.aggSize
 				for rem >= 4 {
 					fc.em.Emit(EncMovLLoadPostInc(R1, R0))
@@ -816,10 +821,17 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 					fc.em.Emit(EncAddImm(1, R2))
 					rem--
 				}
+			} else if pa.aggSize <= 16 {
+				for rem := pa.aggSize; rem > 0; rem-- {
+					fc.em.Emit(EncMovBLoadPostInc(R1, R0))
+					fc.em.Emit(EncMovBStore(R0, R2))
+					fc.em.Emit(EncAddImm(1, R2))
+				}
 			} else {
 				// Save R3 across loop counter use so R3..R7 remain intact.
+				// R2 already holds the absolute destination address (old SP + stackOff),
+				// so pushing R3 onto SP does not shift R2.
 				fc.em.Emit(EncMovLStorePreDec(R3, SP))
-				fc.em.Emit(EncAddImm(4, R2)) // account for temporary R3 push on stack
 				fc.em.EmitLoadConst32(R3, pa.aggSize)
 				copyLoop := fc.em.NewLabel()
 				fc.em.Bind(copyLoop)
@@ -841,10 +853,23 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 		}
 	}
 
-	// Populate register arguments R4..R7.
+	// Populate register arguments R4..R7 (cycle-safe so loading R4 cannot
+	// clobber a later argument allocated in R4..R7 by linear scan).
+	var regArgs []callArg
 	for _, pa := range planned {
 		if pa.inReg {
-			fc.loadVal(pa.val, pa.reg)
+			regArgs = append(regArgs, pa)
+		}
+	}
+	if len(regArgs) == 1 {
+		fc.loadVal(regArgs[0].val, regArgs[0].reg)
+	} else if len(regArgs) > 1 {
+		for _, pa := range regArgs {
+			fc.loadVal(pa.val, R1)
+			fc.em.Emit(EncMovLStorePreDec(R1, SP))
+		}
+		for i := len(regArgs) - 1; i >= 0; i-- {
+			fc.em.Emit(EncMovLLoadPostInc(SP, regArgs[i].reg))
 		}
 	}
 

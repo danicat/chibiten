@@ -15,10 +15,11 @@
 package ebiten
 
 import (
-	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
+
+	"github.com/danicat/chibiten/internal/hal/m32x"
 )
 
 // unrestrictedOverride stores tri-state desktop limit mode:
@@ -187,8 +188,7 @@ type VDPRenderer struct {
 
 	// SuperVDP holds the Sega 32X SuperVDP framebuffer, CRAM, and mixing state.
 	// Disabled (SuperVDPModeBlank) by default so Mega Drive / Sega CD rendering is unchanged.
-	SuperVDP       SuperVDP
-	activeSuperVDP *SuperVDP
+	SuperVDP SuperVDP
 }
 
 // NewVDPRenderer creates and resets a Mega Drive H40 VDP software renderer.
@@ -235,7 +235,6 @@ func (r *VDPRenderer) Reset() {
 	r.FrameRGBA = [ScreenWidth * ScreenHeight * 4]byte{}
 	r.FrameRGBAInterlaced = nil
 	r.SuperVDP.Reset()
-	r.activeSuperVDP = nil
 }
 
 // ClearHBlank removes all registered scanline HBlank splits, callbacks, and per-line scroll overrides.
@@ -1599,10 +1598,10 @@ const (
 
 // SuperVDP validation errors enforced on Desktop unless UnrestrictedDesktop() is active.
 var (
-	ErrSuperVDPInvalidMode         = errors.New("supervdp: invalid 32X bitmap mode")
-	ErrSuperVDPInvalidDimensions   = errors.New("supervdp: invalid framebuffer dimensions")
-	ErrSuperVDPDirectColorOverflow = errors.New("supervdp: Direct Color 15-bit framebuffer exceeds 128 KB 32X DRAM limit (max 320x200 or 256x224; use -unrestricted to lift cap)")
-	ErrSuperVDPFramebufferOverflow = errors.New("supervdp: framebuffer exceeds 128 KB 32X DRAM limit")
+	ErrSuperVDPInvalidMode         = m32x.ErrInvalidBitmapMode
+	ErrSuperVDPInvalidDimensions   = m32x.ErrInvalidDimensions
+	ErrSuperVDPDirectColorOverflow = m32x.ErrDirectColorFBOverflow
+	ErrSuperVDPFramebufferOverflow = m32x.ErrFramebufferOverflow
 )
 
 // SuperVDP simulates the Sega 32X VDP framebuffer, 256-entry BGR555 CRAM,
@@ -1632,30 +1631,18 @@ type SuperVDP struct {
 // BGR555ToRGBA expands a 16-bit Sega 32X BGR555 word (T BBBBB GGGGG RRRRR)
 // into 8-bit RGBA channels using hardware-accurate 5-to-8 bit replication.
 func BGR555ToRGBA(c uint16) (r, g, b, a uint8) {
-	r5 := uint8(c & 0x1F)
-	g5 := uint8((c >> 5) & 0x1F)
-	b5 := uint8((c >> 10) & 0x1F)
-	return (r5 << 3) | (r5 >> 2), (g5 << 3) | (g5 >> 2), (b5 << 3) | (b5 >> 2), 255
+	return m32x.BGR555ToRGBA(c)
 }
 
-// ActiveSuperVDP returns the SuperVDP instance bound to r (checking per-renderer
-// attachment, shared desktop registration, and finally r's embedded SuperVDP).
+// ActiveSuperVDP returns the SuperVDP instance bound to r (checking shared
+// desktop registration when r's embedded SuperVDP is blank).
 func (r *VDPRenderer) ActiveSuperVDP() *SuperVDP {
-	if r.activeSuperVDP != nil {
-		return r.activeSuperVDP
-	}
 	if r.SuperVDP.Mode == SuperVDPModeBlank {
 		if sv := snapshotDesktopSuperVDP(); sv != nil {
 			return sv
 		}
 	}
 	return &r.SuperVDP
-}
-
-// AttachSuperVDP binds an external SuperVDP instance to r for compositing
-// during RenderFrame (passing nil restores r's embedded SuperVDP).
-func (r *VDPRenderer) AttachSuperVDP(sv *SuperVDP) {
-	r.activeSuperVDP = sv
 }
 
 // Reset clears both 128 KB framebuffers, CRAM, mode flags, and pending latches.
@@ -1679,8 +1666,9 @@ func (s *SuperVDP) Reset() {
 // Enforces the 128 KB framebuffer DRAM capacity (rejecting 320x224 Direct Color)
 // unless UnrestrictedDesktop() is enabled.
 func (s *SuperVDP) Configure(mode uint8, width, height int, priority, shift bool) error {
-	if mode > SuperVDPModeRLE {
-		return ErrSuperVDPInvalidMode
+	unrestricted := UnrestrictedDesktop()
+	if err := m32x.ValidateFramebufferBudget(m32x.BitmapMode(mode), width, height, unrestricted); err != nil {
+		return err
 	}
 	if mode == SuperVDPModeBlank {
 		s.Mode = SuperVDPModeBlank
@@ -1689,30 +1677,9 @@ func (s *SuperVDP) Configure(mode uint8, width, height int, priority, shift bool
 		s.UnrestrictedDirectFB = [2][]uint16{}
 		return nil
 	}
-	if width <= 0 || height <= 0 || width > ScreenWidth || height > ScreenHeight {
-		return ErrSuperVDPInvalidDimensions
-	}
 
-	unrestricted := UnrestrictedDesktop()
-	useUnrestrictedDirect := false
-
-	switch mode {
-	case SuperVDPModePacked8:
-		if !unrestricted && SuperVDPLineTableBytes+width*height > SuperVDPFBSize {
-			return ErrSuperVDPFramebufferOverflow
-		}
-	case SuperVDPModeDirect15:
-		if SuperVDPLineTableBytes+width*height*2 > SuperVDPFBSize {
-			if !unrestricted {
-				return ErrSuperVDPDirectColorOverflow
-			}
-			useUnrestrictedDirect = true
-		}
-	case SuperVDPModeRLE:
-		if height > SuperVDPLineTableEntries {
-			return ErrSuperVDPInvalidDimensions
-		}
-	}
+	useUnrestrictedDirect := mode == SuperVDPModeDirect15 &&
+		uint32(SuperVDPLineTableBytes)+uint32(width*height*2) > SuperVDPFBSize
 
 	s.Mode = mode
 	s.Width = width
@@ -1990,22 +1957,19 @@ func (s *SuperVDP) decodeScanline(y, width int, out *[ScreenWidth]uint16) {
 }
 
 func (s *SuperVDP) compositeOverBackdrop(frameRGBA []byte, activeW, height int) {
+	// When Genesis display is disabled, the entire screen is backdrop (/YS asserted),
+	// so the active 32X SuperVDP layer always wins regardless of PRI or Through.
 	var line [ScreenWidth]uint16
 	for y := 0; y < height; y++ {
 		s.decodeScanline(y, activeW, &line)
 		rowOut := y * ScreenWidth * 4
 		for x := 0; x < activeW; x++ {
-			c := line[x]
-			through := (c & 0x8000) != 0
-			use32X := !s.Priority || !through
-			if use32X {
-				r, g, b, a := BGR555ToRGBA(c)
-				p := rowOut + x*4
-				frameRGBA[p] = r
-				frameRGBA[p+1] = g
-				frameRGBA[p+2] = b
-				frameRGBA[p+3] = a
-			}
+			r, g, b, a := BGR555ToRGBA(line[x])
+			p := rowOut + x*4
+			frameRGBA[p] = r
+			frameRGBA[p+1] = g
+			frameRGBA[p+2] = b
+			frameRGBA[p+3] = a
 		}
 	}
 }

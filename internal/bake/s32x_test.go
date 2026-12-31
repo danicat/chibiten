@@ -158,10 +158,35 @@ func TestBakeS32XFormats(t *testing.T) {
 		t.Fatalf("RLE row 1 = %v, want [99 2 219 3]", fr.Data[4:8])
 	}
 
-	// Verify emitted Go source parses cleanly.
+	// Verify emitted Go source parses cleanly and uses zero-alloc .rodata RLE line offset accessors.
 	fset := token.NewFileSet()
 	if _, err := parser.ParseFile(fset, "assets_gen.go", res.GoSource, 0); err != nil {
 		t.Fatalf("generated Go source failed to parse: %v", err)
+	}
+	src := string(res.GoSource)
+	if strings.Contains(src, "make([]uint16") {
+		t.Fatalf("generated Go source must not heap-allocate RLE line offsets with make([]uint16)")
+	}
+	for _, wantFn := range []string{"func S32XRLELineOffsetBytes(", "func S32XRLELineCount(", "func S32XRLELineOffset("} {
+		if !strings.Contains(src, wantFn) {
+			t.Fatalf("generated Go source missing %s", wantFn)
+		}
+	}
+}
+
+func TestBakeS32XRLEFrameRejectsNon320Width(t *testing.T) {
+	dir := t.TempDir()
+	narrowImg := image.NewNRGBA(image.Rect(0, 0, 160, 4))
+	writeS32XTestPNG(t, filepath.Join(dir, "narrow.png"), narrowImg)
+
+	m := &Manifest{
+		Package: "s32xassets",
+		S32XRLEFrames: []S32XRLEFrameSpec{
+			{Name: "narrow", Path: "narrow.png"},
+		},
+	}
+	if _, err := Bake(m, dir, Options{}); err == nil || !strings.Contains(err.Error(), "320") {
+		t.Fatalf("expected error rejecting non-320 RLE frame width, got: %v", err)
 	}
 }
 

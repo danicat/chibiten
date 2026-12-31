@@ -30,7 +30,6 @@ var (
 	ErrDirectColorFBOverflow error = StaticError("m32x: Direct Color 15-bit framebuffer exceeds 128 KB 32X DRAM limit (max 320x200 or 256x224; use -unrestricted to lift cap)")
 	ErrFramebufferOverflow   error = StaticError("m32x: framebuffer payload exceeds 128 KB 32X DRAM limit")
 	ErrFlipOutsideVBlank     error = StaticError("m32x: framebuffer Flip requires VBlank unless -unrestricted is enabled")
-	ErrCRAMOutsideVBlank     error = StaticError("m32x: CRAM flush requires VBlank unless -unrestricted is enabled")
 )
 
 // 68000-side 32X adapter, communication, PWM, and VDP registers (0xA15100-0xA153FF).

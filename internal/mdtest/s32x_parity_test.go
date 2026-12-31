@@ -454,6 +454,100 @@ func main() {
 				vdp.RenderFrame()
 			},
 		},
+		{
+			name: "FrameSurface_SH2_Packed8_Blit_WithGenesisPlanes",
+			masterSH2Src: `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_sh2 && chibiten_cpu_sh2_master
+
+package main
+
+import "github.com/danicat/chibiten/s32x"
+
+var opaquePatch [16]byte
+var transPatch [16]byte
+
+func main() {
+	surf, err := s32x.NewFrameSurface(s32x.SurfaceConfig{
+		Mode:     s32x.ModePacked8,
+		Width:    320,
+		Height:   224,
+		Priority: true,
+	})
+	if err != nil {
+		for {
+		}
+	}
+	surf.SetPaletteColor(0, s32x.PackColor(0, 0, 0, true))
+	surf.SetPaletteColor(1, s32x.PackColor(31, 0, 0, false))
+	surf.SetPaletteColor(2, s32x.PackColor(0, 31, 0, false))
+	surf.SetPaletteColor(3, s32x.PackColor(0, 0, 31, false))
+
+	for i := 0; i < 16; i++ {
+		if (i & 1) == 0 {
+			opaquePatch[i] = 0
+			transPatch[i] = 0
+		} else {
+			opaquePatch[i] = 2
+			transPatch[i] = 3
+		}
+	}
+
+	for buf := 0; buf < 2; buf++ {
+		surf.Clear(0x0000)
+		for y := 64; y < 128; y++ {
+			for x := 80; x < 160; x++ {
+				surf.SetPixel8(x, y, 1)
+			}
+		}
+		surf.BlitOpaque(90, 70, 4, 4, opaquePatch[:])
+		surf.BlitTransparent(110, 70, 4, 4, transPatch[:])
+		_ = surf.Flip()
+	}
+	for {
+	}
+}
+`,
+			renderDesk: func(t *testing.T, vdp *ebitenhost.VDPRenderer) {
+				surf, err := s32x.NewFrameSurface(s32x.SurfaceConfig{
+					Mode:     s32x.ModePacked8,
+					Width:    320,
+					Height:   224,
+					Priority: true,
+				})
+				if err != nil {
+					t.Fatalf("NewFrameSurface(Packed8 SH2): %v", err)
+				}
+				defer surf.Detach()
+				surf.SetPaletteColor(0, s32x.PackColor(0, 0, 0, true))
+				surf.SetPaletteColor(1, s32x.PackColor(31, 0, 0, false))
+				surf.SetPaletteColor(2, s32x.PackColor(0, 31, 0, false))
+				surf.SetPaletteColor(3, s32x.PackColor(0, 0, 31, false))
+
+				var opaquePatch [16]byte
+				var transPatch [16]byte
+				for i := 0; i < 16; i++ {
+					if (i & 1) == 0 {
+						opaquePatch[i] = 0
+						transPatch[i] = 0
+					} else {
+						opaquePatch[i] = 2
+						transPatch[i] = 3
+					}
+				}
+
+				surf.Clear(0x0000)
+				for y := 64; y < 128; y++ {
+					for x := 80; x < 160; x++ {
+						surf.SetPixel8(x, y, 1)
+					}
+				}
+				surf.BlitOpaque(90, 70, 4, 4, opaquePatch[:])
+				surf.BlitTransparent(110, 70, 4, 4, transPatch[:])
+				if err := surf.Flip(); err != nil {
+					t.Fatalf("Flip(Packed8 SH2): %v", err)
+				}
+				vdp.RenderFrame()
+			},
+		},
 	}
 
 	for _, tc := range cases {

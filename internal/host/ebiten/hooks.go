@@ -34,8 +34,8 @@ var (
 )
 
 // SetDesktopSuperVDP registers or clears (when sv == nil) a shared SuperVDP
-// instance composited by VDPRenderer.RenderFrame when no per-renderer SuperVDP
-// is explicitly attached.
+// instance composited by VDPRenderer.RenderFrame when the renderer's embedded
+// SuperVDP is blank.
 func SetDesktopSuperVDP(sv *SuperVDP) {
 	desktopHooksMu.Lock()
 	desktopSuperVDP = sv
