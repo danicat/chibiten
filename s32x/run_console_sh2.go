@@ -113,7 +113,7 @@ func RunMaster[F any](cfg Config, app MasterApp[F]) error {
 // completion on COMM3.
 func RunSlave[F any](cfg Config, app SlaveApp[F]) error {
 	var frame F
-	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 {
+	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 || cfg.Plan.DMARingBytes > 0 {
 		return ErrNotSupported
 	}
 	plan, err := cfg.Plan.Resolve(0)

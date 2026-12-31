@@ -426,7 +426,6 @@ func DREQStream68kWords(words []uint16, maxSpins uint32) (uint16, error) {
 		reg.Write16(RegDREQFIFO, w)
 		checksum += w
 	}
-	DREQStop68k()
 	return checksum, nil
 }
 
@@ -465,7 +464,6 @@ func DREQStream68kBytes(src []byte, maxSpins uint32) (uint16, error) {
 		reg.Write16(RegDREQFIFO, w)
 		checksum += w
 	}
-	DREQStop68k()
 	return checksum, nil
 }
 

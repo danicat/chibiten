@@ -97,12 +97,40 @@ func checkTemp32XPackage(t *testing.T, src string) *Result {
 
 func TestCheck32XCacheCoherencyDiagnostics(t *testing.T) {
 	t.Run("rejects RV=1 on RegDREQCtrl", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			stmt string
+		}{
+			{"Write16 bit 0 at 0xA15106", "reg.Write16(0xA15106, 0x0001)"},
+			{"Write8 bit 0 at 0xA15107", "reg.Write8(0xA15107, 0x01)"},
+			{"Write32 bit 16 at 0xA15106", "reg.Write32(0xA15106, 0x00010000)"},
+			{"Write32 bit 0 at 0xA15104", "reg.Write32(0xA15104, 0x00000001)"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := checkTemp32XPackage(t, `package main
+import "github.com/danicat/chibiten/internal/hal/reg"
+func main() { `+tc.stmt+` }
+`)
+				if !hasDiagCode(res, CHB060, "RV=1") {
+					t.Fatalf("expected CHB060 RV=1 diagnostic for %s, got %+v", tc.stmt, res.Diagnostics)
+				}
+			})
+		}
+	})
+
+	t.Run("accepts non-RV writes near RegDREQCtrl", func(t *testing.T) {
 		res := checkTemp32XPackage(t, `package main
 import "github.com/danicat/chibiten/internal/hal/reg"
-func main() { reg.Write16(0xA15106, 0x0001) }
+func main() {
+	reg.Write8(0xA15106, 0x01)
+	reg.Write8(0xA15107, 0x04)
+	reg.Write16(0xA15106, 0x0004)
+	reg.Write32(0xA15106, 0x00040001)
+	reg.Write32(0xA15104, 0x00010004)
+}
 `)
-		if !hasDiagCode(res, CHB060, "RV=1") {
-			t.Fatalf("expected CHB060 RV=1 diagnostic, got %+v", res.Diagnostics)
+		if hasDiagCode(res, CHB060, "RV=1") {
+			t.Fatalf("unexpected CHB060 RV=1 diagnostic: %+v", res.Diagnostics)
 		}
 	})
 

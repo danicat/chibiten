@@ -169,6 +169,22 @@ func (c *checkerState) checkS32XRunCall(pkg *packages.Package, caller *types.Fun
 	}
 }
 
+// sets32XRVBit reports whether a big-endian 68000 MMIO write sets RV (bit 0 of
+// the 16-bit RegDREQCtrl register at 0xA15106, i.e., low byte 0xA15107 bit 0).
+func sets32XRVBit(writeName string, addr, val uint64) bool {
+	switch writeName {
+	case "Write16":
+		return addr == s32xRegDREQCtrl && (val&1) != 0
+	case "Write8":
+		return addr == s32xRegDREQCtrl+1 && (val&1) != 0
+	case "Write32":
+		return (addr == s32xRegDREQCtrl && (val&(1<<16)) != 0) ||
+			(addr == s32xRegDREQCtrl-2 && (val&1) != 0)
+	default:
+		return false
+	}
+}
+
 // checkS32XCoherencyCall statically catches Sega 32X cache-coherency and RV=1 hazards:
 //  1. Writing RV=1 (bit 0) to RegDREQCtrl (0xA15106), which stalls both SH-2 CPUs.
 //  2. Passing a cached SDRAM address (0x06xxxxxx) or non-16-byte-aligned address
@@ -185,11 +201,9 @@ func (c *checkerState) checkS32XCoherencyCall(pkg *packages.Package, call *ast.C
 		case "Write8", "Write16", "Write32":
 			if len(call.Args) >= 2 {
 				if addr, ok := evalConstUint64(pkg, call.Args[0]); ok {
-					if addr == s32xRegDREQCtrl {
-						if val, okVal := evalConstUint64(pkg, call.Args[1]); okVal && (val&1) != 0 {
-							c.addDiag(pkg.Fset, call.Pos(), CHB060,
-								"setting RV=1 on RegDREQCtrl (0xA15106) stalls both SH-2 CPUs during gameplay; keep RV=0 and stream via DREQ FIFO")
-						}
+					if val, okVal := evalConstUint64(pkg, call.Args[1]); okVal && sets32XRVBit(callee.Name(), addr, val) {
+						c.addDiag(pkg.Fset, call.Pos(), CHB060,
+							"setting RV=1 on RegDREQCtrl (0xA15106) stalls both SH-2 CPUs during gameplay; keep RV=0 and stream via DREQ FIFO")
 					}
 					if addr >= s32xSDRAMCachedStart && addr < s32xSDRAMCachedEnd {
 						c.addDiag(pkg.Fset, call.Pos(), CHB060,

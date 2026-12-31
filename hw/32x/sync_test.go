@@ -151,6 +151,9 @@ func (b *mockSyncBus) Write16(addr uint32, v uint16) {
 		if (v & DREQCtrlRV) != 0 {
 			b.rvEverSet = true
 		}
+		if (v & DREQCtrl68S) == 0 {
+			b.fifo = nil
+		}
 		b.dreqCtrl = v
 		return
 	case RegDREQLen:
@@ -378,14 +381,19 @@ func TestDREQStreamingKeepsRVZeroAndInvalidatesCachedSDRAM(t *testing.T) {
 		t.Fatal("RV must remain 0 throughout all DREQ operations")
 	}
 
-	// Timeout when FIFO stays full on 68K side.
+	// Timeout when FIFO stays full on 68K side (1st word fills capacity 1, 2nd stalls).
 	fullBus := newMockSyncBus(1)
-	fullBus.fifo = []uint16{0xFFFF}
 	reg.SetTestBus(fullBus)
-	if _, err := DREQStream68kWords([]uint16{0x1234}, 3); !errors.Is(err, ErrDREQTimeout) {
+	if _, err := DREQStream68kWords([]uint16{0x1234, 0x5678}, 3); !errors.Is(err, ErrDREQTimeout) {
 		t.Fatalf("full FIFO err = %v, want ErrDREQTimeout", err)
 	}
 	if fullBus.rvEverSet {
 		t.Fatal("RV must stay 0 even on timeout")
+	}
+	if (fullBus.dreqCtrl & DREQCtrl68S) != 0 {
+		t.Fatal("68S must be cleared on timeout")
+	}
+	if len(fullBus.fifo) != 0 {
+		t.Fatalf("expected FIFO to be flushed on 68S=0 timeout abort, got %d words", len(fullBus.fifo))
 	}
 }
