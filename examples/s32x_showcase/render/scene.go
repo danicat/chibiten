@@ -26,11 +26,12 @@ const (
 	ActDirect15  = 2 // Direct Color 15-bit Spectrum (320x200, >1,000 colors, Dual SH-2)
 	ActRLE       = 3 // Scanline RLE Prism with PRI=0 / Through=1 Override
 
-	// Per-act frame budgets tuned for ~3 seconds per act (~12s full cycle at 60 FPS).
+	// Per-act tick budgets balanced for ~5.0-5.8 seconds per act at 60 FPS on SH-2
+	// hardware (~21.5s full 4-act cycle).
 	Act0Frames = 24
-	Act1Frames = 24
-	Act2Frames = 24
-	Act3Frames = 48
+	Act1Frames = 80
+	Act2Frames = 64
+	Act3Frames = 96
 
 	// ActFrames is the default per-act frame step used by tests.
 	ActFrames = Act0Frames

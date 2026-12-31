@@ -468,9 +468,10 @@ func DREQStream68kBytes(src []byte, maxSpins uint32) (uint16, error) {
 }
 
 // DREQRecvSH2Words receives wordCount 16-bit words from the SH-2 DREQ FIFO
-// (0x20004012) into dstAddr (SDRAM). If dstAddr is in cached SDRAM (0x06xxxxxx),
-// InvalidateCache is invoked after reception so cached reads observe fresh data.
-// Returns the 16-bit additive word checksum.
+// (0x20004012) into dstAddr (SDRAM), polling the SH-2 FIFO empty flag
+// (0x20004006 bit 14) with maxSpins timeout before each word. If dstAddr is in
+// cached SDRAM (0x06xxxxxx), InvalidateCache is invoked after reception so
+// cached reads observe fresh data. Returns the 16-bit additive word checksum.
 func DREQRecvSH2Words(dstAddr uint32, wordCount uint16, maxSpins uint32) (uint16, error) {
 	if wordCount == 0 {
 		return 0, ErrDREQInvalidLength
@@ -478,7 +479,38 @@ func DREQRecvSH2Words(dstAddr uint32, wordCount uint16, maxSpins uint32) (uint16
 	var checksum uint16
 	cur := dstAddr
 	for i := uint16(0); i < wordCount; i++ {
-		_ = maxSpins
+		var spins uint32
+		for DREQIsEmptySH2() {
+			if maxSpins > 0 {
+				spins++
+				if spins >= maxSpins {
+					return checksum, ErrDREQTimeout
+				}
+			}
+		}
+		w := reg.Read16(SH2DREQFIFO)
+		reg.Write16(cur, w)
+		checksum += w
+		cur += 2
+	}
+	if IsCachedSDRAM(dstAddr) {
+		InvalidateCache(dstAddr, uint32(wordCount)*2)
+	}
+	return checksum, nil
+}
+
+// DREQDrainSH2Words drains wordCount 16-bit words already pushed to the SH-2
+// DREQ FIFO (0x20004012) into dstAddr without polling SH2DREQCtrl bit 14
+// (EMPTY). Use only after a COMM handshake guarantees Main-68K already filled
+// the burst (for emulators such as PicoDrive that leave bit 14 set in CPU-write
+// FIFO mode). Invalidates cached SDRAM when dstAddr is in 0x06xxxxxx.
+func DREQDrainSH2Words(dstAddr uint32, wordCount uint16) (uint16, error) {
+	if wordCount == 0 {
+		return 0, ErrDREQInvalidLength
+	}
+	var checksum uint16
+	cur := dstAddr
+	for i := uint16(0); i < wordCount; i++ {
 		w := reg.Read16(SH2DREQFIFO)
 		reg.Write16(cur, w)
 		checksum += w

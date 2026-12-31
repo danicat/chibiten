@@ -44,9 +44,24 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 	return s, nil
 }
 
-// AttachSlaveSurface returns a FrameSurface handle matching cfg on Desktop.
+// AttachSlaveSurface returns a FrameSurface handle matching cfg on Desktop
+// without replacing Master's active SuperVDP compositor registration.
 func AttachSlaveSurface(cfg SurfaceConfig) (*FrameSurface, error) {
-	return NewFrameSurface(cfg)
+	normalizeConfig(&cfg)
+	s := &FrameSurface{}
+	if err := s.sv.Configure(uint8(cfg.Mode), cfg.Width, cfg.Height, cfg.Priority, cfg.Shift); err != nil {
+		return nil, err
+	}
+	s.mode = cfg.Mode
+	s.width = cfg.Width
+	s.height = cfg.Height
+	s.priority = cfg.Priority
+	s.shift = cfg.Shift
+	s.unrestricted = len(s.sv.UnrestrictedDirectFB[0]) > 0
+	if s.mode == ModePacked8 || s.mode == ModeDirect15 {
+		s.ResetLineTable()
+	}
+	return s, nil
 }
 
 // Init configures the FrameSurface and registers it with the Desktop SuperVDP

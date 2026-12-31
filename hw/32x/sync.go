@@ -135,3 +135,6 @@ func DREQStream68kBytes(src []byte, maxSpins uint32) (uint16, error) {
 func DREQRecvSH2Words(dstAddr uint32, wordCount uint16, maxSpins uint32) (uint16, error) {
 	return m32x.DREQRecvSH2Words(dstAddr, wordCount, maxSpins)
 }
+func DREQDrainSH2Words(dstAddr uint32, wordCount uint16) (uint16, error) {
+	return m32x.DREQDrainSH2Words(dstAddr, wordCount)
+}

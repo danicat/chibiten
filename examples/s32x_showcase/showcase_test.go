@@ -100,11 +100,11 @@ func TestS32XShowcaseBuildAndVerify(t *testing.T) {
 		t.Fatalf("write ROM: %v", err)
 	}
 
-	const verifyFrames = 780
+	const verifyFrames = 1400
 	rep, err := libretro.Run(libretro.Config{
 		ContentPath:   romPath,
 		Frames:        verifyFrames,
-		CaptureFrames: []int{60, 260, 460, 680},
+		CaptureFrames: []int{60, 500, 820, 1120, 1360},
 	})
 	if err != nil {
 		t.Fatalf("libretro.Run: %v", err)
@@ -120,26 +120,27 @@ func TestS32XShowcaseBuildAndVerify(t *testing.T) {
 		t.Fatalf("expected smooth animation (>=100 unique frames), got %d", rep.UniqueFrames)
 	}
 
-	// Verify Act 0 Dual SH-2 Split-Band + DREQ OK badge on captured frame 60:
-	// - Master upper band (y=65) is warm (R > B)
-	// - Slave lower band (y=155) is cool (B > R)
-	// - DREQ OK status badge background at (223, 190) is bright green (G > 200, R < 80)
-	img := rep.CapturedFrames[60]
-	if img == nil {
-		t.Fatal("missing captured frame 60")
-	}
-	up := img.RGBAAt(80, 65)
-	lo := img.RGBAAt(80, 155)
-	badge := img.RGBAAt(223, 190)
-	t.Logf("frame 60: upper=(%d,%d,%d) lower=(%d,%d,%d) dreqBadge=(%d,%d,%d)",
-		up.R, up.G, up.B, lo.R, lo.G, lo.B, badge.R, badge.G, badge.B)
-	if up.R <= up.B {
-		t.Fatalf("expected warm Master SH-2 upper band (R > B), got RGBA(%d,%d,%d)", up.R, up.G, up.B)
-	}
-	if lo.B <= lo.R {
-		t.Fatalf("expected cool Slave SH-2 lower band (B > R), got RGBA(%d,%d,%d)", lo.R, lo.G, lo.B)
-	}
-	if badge.G < 200 || badge.R > 80 {
-		t.Fatalf("expected bright green DREQ OK badge at (223,190), got RGBA(%d,%d,%d)", badge.R, badge.G, badge.B)
+	// Verify Act 0 Dual SH-2 Split-Band + DREQ OK badge on both initial boot
+	// (frame 60) and after wrapping from Act 3 ModeRLE back to Act 0 ModePacked8
+	// (frame 1360), proving zero VDP mode-transition corruption.
+	for _, cf := range []int{60, 1360} {
+		img := rep.CapturedFrames[cf]
+		if img == nil {
+			t.Fatalf("missing captured frame %d", cf)
+		}
+		up := img.RGBAAt(80, 65)
+		lo := img.RGBAAt(80, 155)
+		badge := img.RGBAAt(223, 190)
+		t.Logf("frame %d: upper=(%d,%d,%d) lower=(%d,%d,%d) dreqBadge=(%d,%d,%d)",
+			cf, up.R, up.G, up.B, lo.R, lo.G, lo.B, badge.R, badge.G, badge.B)
+		if up.R <= up.B {
+			t.Fatalf("frame %d: expected warm Master SH-2 upper band (R > B), got RGBA(%d,%d,%d)", cf, up.R, up.G, up.B)
+		}
+		if lo.B <= lo.R {
+			t.Fatalf("frame %d: expected cool Slave SH-2 lower band (B > R), got RGBA(%d,%d,%d)", cf, lo.R, lo.G, lo.B)
+		}
+		if badge.G < 200 || badge.R > 80 {
+			t.Fatalf("frame %d: expected bright green DREQ OK badge at (223,190), got RGBA(%d,%d,%d)", cf, badge.R, badge.G, badge.B)
+		}
 	}
 }

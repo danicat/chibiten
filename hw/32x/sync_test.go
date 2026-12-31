@@ -396,4 +396,14 @@ func TestDREQStreamingKeepsRVZeroAndInvalidatesCachedSDRAM(t *testing.T) {
 	if len(fullBus.fifo) != 0 {
 		t.Fatalf("expected FIFO to be flushed on 68S=0 timeout abort, got %d words", len(fullBus.fifo))
 	}
+
+	// Timeout when FIFO stays empty on SH-2 side.
+	emptyBus := newMockSyncBus(16)
+	reg.SetTestBus(emptyBus)
+	if _, err := DREQRecvSH2Words(0x26002000, 4, 5); !errors.Is(err, ErrDREQTimeout) {
+		t.Fatalf("empty FIFO err = %v, want ErrDREQTimeout", err)
+	}
+	if emptyBus.emptyReads != 5 {
+		t.Fatalf("empty FIFO polls = %d, want 5", emptyBus.emptyReads)
+	}
 }

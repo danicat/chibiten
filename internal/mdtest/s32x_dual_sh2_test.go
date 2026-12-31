@@ -408,7 +408,10 @@ func main() {
 	cmd, _ := hw32x.WaitMasterCommand(0, 0)
 	wantSum := hw32x.ReadCOMMSH2(hw32x.COMMPayload0)
 	err68k := hw32x.ReadCOMMSH2(hw32x.COMMPayload1)
-	gotSum, recvErr := hw32x.DREQRecvSH2Words(0x2603F000, 4, 8192)
+	gotSum, recvErr := hw32x.DREQRecvSH2Words(0x2603F000, 4, 64)
+	if recvErr == hw32x.ErrDREQTimeout {
+		gotSum, recvErr = hw32x.DREQDrainSH2Words(0x2603F000, 4)
+	}
 	var col uint16
 	if err68k != 0 {
 		col = s32x.PackColor(31, 0, 31, false)

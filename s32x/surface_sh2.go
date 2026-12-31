@@ -25,6 +25,7 @@ type FrameSurface struct {
 	height     int
 	priority   bool
 	shift      bool
+	modeDirty  bool
 	cramDirty  bool
 	cramShadow [PaletteColors]uint16
 }
@@ -75,10 +76,9 @@ func (s *FrameSurface) Init(cfg SurfaceConfig) error {
 	s.height = cfg.Height
 	s.priority = cfg.Priority
 	s.shift = cfg.Shift
+	s.modeDirty = true
 	s.cramDirty = false
 
-	m32x.SetVDPMode(m32x.BitmapMode(cfg.Mode), cfg.Priority)
-	m32x.SetScreenShift(cfg.Shift)
 	if s.mode == ModePacked8 || s.mode == ModeDirect15 {
 		s.ResetLineTable()
 	}
@@ -235,11 +235,28 @@ func (s *FrameSurface) writeDirectPixel(x, y int, color uint16) {
 	m32x.WriteFB16(s.pixelDataByteOffset(x, y), color)
 }
 
-// Flip flushes any buffered CRAM updates inside VBlank, toggles FS, and waits
-// for the 32X VDP to latch the swapped framebuffer.
+// Flip toggles FS, waits for the 32X VDP to latch the swapped framebuffer at
+// VBlank, and then commits any deferred VDP mode/shift and CRAM updates while
+// still inside VBlank so mode transitions never corrupt the outgoing front buffer.
 func (s *FrameSurface) Flip() error {
-	if s.cramDirty {
-		s.FlushPalette()
+	if err := m32x.FlipFramebuffer(); err != nil {
+		return err
 	}
-	return m32x.FlipFramebuffer()
+	if s.modeDirty || s.cramDirty {
+		if !m32x.InVBlank() {
+			m32x.WaitVBlank()
+		}
+		if s.modeDirty {
+			m32x.SetVDPMode(m32x.BitmapMode(s.mode), s.priority)
+			m32x.SetScreenShift(s.shift)
+			s.modeDirty = false
+		}
+		if s.cramDirty {
+			for i := 0; i < PaletteColors; i++ {
+				m32x.SetCRAMEntry(uint8(i), s.cramShadow[i])
+			}
+			s.cramDirty = false
+		}
+	}
+	return nil
 }

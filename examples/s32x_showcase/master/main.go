@@ -62,7 +62,12 @@ func main() {
 
 		// Drain the 4-word DREQ FIFO packet into uncached SDRAM (0x26xxxxxx)
 		// and verify the 16-bit additive word checksum against COMM6.
-		gotSum, dreqErr := hw32x.DREQRecvSH2Words(plan.ExtraMailboxAddr+16, 4, 8192)
+		gotSum, dreqErr := hw32x.DREQRecvSH2Words(plan.ExtraMailboxAddr+16, 4, 64)
+		if dreqErr == hw32x.ErrDREQTimeout {
+			// PicoDrive leaves SH2DREQCtrl bit 14 (EMPTY) set in CPU-write FIFO
+			// mode even when the 4-word burst is buffered; drain and verify CRC.
+			gotSum, dreqErr = hw32x.DREQDrainSH2Words(plan.ExtraMailboxAddr+16, 4)
+		}
 		var dreqOK uint16
 		if dreqErr == nil && gotSum == wantSum {
 			dreqOK = 1
