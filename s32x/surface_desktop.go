@@ -44,6 +44,11 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 	return s, nil
 }
 
+// AttachSlaveSurface returns a FrameSurface handle matching cfg on Desktop.
+func AttachSlaveSurface(cfg SurfaceConfig) (*FrameSurface, error) {
+	return NewFrameSurface(cfg)
+}
+
 // Init configures the FrameSurface and registers it with the Desktop SuperVDP
 // compositor. Rejects 320x224 Direct Color by default unless -unrestricted is set.
 func (s *FrameSurface) Init(cfg SurfaceConfig) error {

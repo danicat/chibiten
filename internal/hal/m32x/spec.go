@@ -46,8 +46,10 @@ const (
 	RegDREQCtrl    uint32 = 0xA15106
 	RegDREQSrcH    uint32 = 0xA15108
 	RegDREQSrcL    uint32 = 0xA1510A
-	RegDREQLen     uint32 = 0xA1510C
-	RegDREQFIFO    uint32 = 0xA1510E
+	RegDREQDstH    uint32 = 0xA1510C
+	RegDREQDstL    uint32 = 0xA1510E
+	RegDREQLen     uint32 = 0xA15110
+	RegDREQFIFO    uint32 = 0xA15112
 
 	RegCOMM0 uint32 = 0xA15120
 	RegCOMM1 uint32 = 0xA15122
@@ -80,7 +82,9 @@ const (
 	SH2DREQCtrl    uint32 = 0x20004006 // SH-2 DREQ Control (68S, FULL, EMPTY)
 	SH2DREQSrcH    uint32 = 0x20004008
 	SH2DREQSrcL    uint32 = 0x2000400A
-	SH2DREQLen     uint32 = 0x2000400C
+	SH2DREQDstH    uint32 = 0x2000400C
+	SH2DREQDstL    uint32 = 0x2000400E
+	SH2DREQLen     uint32 = 0x20004010
 	SH2DREQFIFO    uint32 = 0x20004012 // SH-2 16-bit DREQ FIFO read port
 	SH2VRESClear   uint32 = 0x20004014
 	SH2VIntClear   uint32 = 0x20004016

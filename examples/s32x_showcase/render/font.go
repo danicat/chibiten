@@ -1,0 +1,99 @@
+// Copyright 2026 Daniela Petruzalek
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package render
+
+import "github.com/danicat/chibiten/s32x"
+
+// Compact 5x7 bitmap font LUT (7 bytes per glyph, 17 glyphs = 119 bytes).
+// Covers all characters needed by the 32X dual-SH-2 showcase labels:
+// "0-9", "-", "A", "B", "D", "E", "H", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "U", "W".
+const glyphOrder = "256-ABDEHKLMNOPQRSUW"
+
+var glyphRows = [20 * 7]byte{
+	// '2'
+	0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F,
+	// '5'
+	0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E,
+	// '6'
+	0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E,
+	// '-'
+	0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00,
+	// 'A'
+	0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11,
+	// 'B'
+	0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E,
+	// 'D'
+	0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C,
+	// 'E'
+	0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F,
+	// 'H'
+	0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11,
+	// 'K'
+	0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11,
+	// 'L'
+	0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F,
+	// 'M'
+	0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11,
+	// 'N'
+	0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11,
+	// 'O'
+	0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E,
+	// 'P'
+	0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10,
+	// 'Q'
+	0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D,
+	// 'R'
+	0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11,
+	// 'S'
+	0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E,
+	// 'U'
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E,
+	// 'W'
+	0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11,
+}
+
+func glyphOffset(ch byte) int {
+	for i := 0; i < len(glyphOrder); i++ {
+		if glyphOrder[i] == ch {
+			return i * 7
+		}
+	}
+	return -1
+}
+
+// DrawText5x7 draws an ASCII string at (x, y) in ModePacked8 using fg/shadow indices.
+func DrawText5x7(surf *s32x.FrameSurface, x, y int, s string, fg, shadow uint8) {
+	cx := x
+	for i := 0; i < len(s); i++ {
+		off := glyphOffset(s[i])
+		if off >= 0 {
+			for row := 0; row < 7; row++ {
+				bits := glyphRows[off+row]
+				if bits == 0 {
+					continue
+				}
+				for col := 0; col < 5; col++ {
+					if (bits & (1 << (4 - col))) != 0 {
+						if shadow != 0 {
+							surf.SetPixel8(cx+col+1, y+row+1, shadow)
+						}
+						surf.SetPixel8(cx+col, y+row, fg)
+					}
+				}
+			}
+		}
+		cx += 6
+	}
+}

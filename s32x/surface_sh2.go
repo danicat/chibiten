@@ -39,6 +39,13 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 	return &defaultSurface, nil
 }
 
+// AttachSlaveSurface binds the singleton FrameSurface for Slave SH-2 without
+// reprogramming 32X VDP mode registers or resetting the Line Table (which are
+// owned by Master SH-2).
+func AttachSlaveSurface(cfg SurfaceConfig) (*FrameSurface, error) {
+	return attachSlaveFrameSurface(cfg)
+}
+
 // attachSlaveFrameSurface binds the singleton FrameSurface for Slave SH-2
 // without reprogramming 32X VDP mode registers or resetting the Line Table
 // (which are owned by Master SH-2).

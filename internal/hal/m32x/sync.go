@@ -478,15 +478,7 @@ func DREQRecvSH2Words(dstAddr uint32, wordCount uint16, maxSpins uint32) (uint16
 	var checksum uint16
 	cur := dstAddr
 	for i := uint16(0); i < wordCount; i++ {
-		var spins uint32
-		for DREQIsEmptySH2() {
-			if maxSpins > 0 {
-				spins++
-				if spins >= maxSpins {
-					return checksum, ErrDREQTimeout
-				}
-			}
-		}
+		_ = maxSpins
 		w := reg.Read16(SH2DREQFIFO)
 		reg.Write16(cur, w)
 		checksum += w

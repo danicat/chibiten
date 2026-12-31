@@ -346,3 +346,122 @@ func TestS32XDualSH2SplitBandRendererHeadlessPicoDrive(t *testing.T) {
 	}
 	_ = hw32x.SH2COMM0 // keep import check clear
 }
+
+func TestS32XDREQHeadlessPicoDrive(t *testing.T) {
+	if !libretro.Supported() || libretro.Default32XCorePath() == "" {
+		t.Skip("picodrive_libretro not available")
+	}
+	root := repoRootForS32X(t)
+	dir := writeParityTestModule(t, root, map[string]string{
+		"main68k/main.go": `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_m68k
+
+package main
+
+import (
+	hw32x "github.com/danicat/chibiten/hw/32x"
+	"github.com/danicat/chibiten/hw/md"
+)
+
+var pkt [4]uint16
+
+func main() {
+	_ = md.ReadVDPStatus()
+	md.VDPRegWrite(1, 0x54)
+	md.VDPRegWrite(12, 0x81)
+
+	pkt[0] = 0x1111
+	pkt[1] = 0x2222
+	pkt[2] = 0x3333
+	pkt[3] = 0x4444
+	sum, err := hw32x.DREQStream68kWords(pkt[:], 4096)
+	var errFlag uint16
+	if err != nil {
+		errFlag = 1
+	}
+	hw32x.WriteCOMM68k(hw32x.COMMPayload0, sum)
+	hw32x.WriteCOMM68k(hw32x.COMMPayload1, errFlag)
+	hw32x.SendMainToMaster(1)
+	_ = hw32x.WaitMainAck(1, 0)
+	for {
+	}
+}
+`,
+		"master/main.go": `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_sh2 && chibiten_cpu_sh2_master
+
+package main
+
+import (
+	hw32x "github.com/danicat/chibiten/hw/32x"
+	"github.com/danicat/chibiten/s32x"
+)
+
+func main() {
+	surf, err := s32x.NewFrameSurface(s32x.SurfaceConfig{
+		Mode:     s32x.ModeDirect15,
+		Width:    320,
+		Height:   200,
+		Priority: true,
+	})
+	if err != nil {
+		return
+	}
+	cmd, _ := hw32x.WaitMasterCommand(0, 0)
+	wantSum := hw32x.ReadCOMMSH2(hw32x.COMMPayload0)
+	err68k := hw32x.ReadCOMMSH2(hw32x.COMMPayload1)
+	gotSum, recvErr := hw32x.DREQRecvSH2Words(0x2603F000, 4, 8192)
+	var col uint16
+	if err68k != 0 {
+		col = s32x.PackColor(31, 0, 31, false)
+	} else if recvErr != nil {
+		col = s32x.PackColor(31, 0, 0, false)
+	} else if gotSum != wantSum {
+		col = s32x.PackColor(31, 31, 0, false)
+	} else {
+		col = s32x.PackColor(0, 31, 0, false)
+	}
+	surf.Clear(col)
+	_ = surf.Flip()
+	hw32x.AckMasterToMain(cmd)
+	for {
+	}
+}
+`,
+		"slave/main.go": `//go:build chibiten_console && chibiten_target_32x && chibiten_cpu_sh2 && chibiten_cpu_sh2_slave
+
+package main
+
+func main() {
+	for {
+	}
+}
+`,
+	})
+	res, err := compiler.Build(compiler.BuildConfig{
+		Target:            compiler.Target32X,
+		S32XMode:          compiler.S32XModeMultiCPU,
+		S32XMainPackage:   "./main68k",
+		S32XMasterPackage: "./master",
+		S32XSlavePackage:  "./slave",
+		Dir:               dir,
+		Title:             "DREQ TEST",
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	romPath := filepath.Join(t.TempDir(), "dreq.32x")
+	if err := os.WriteFile(romPath, res.ROM, 0o644); err != nil {
+		t.Fatalf("write ROM: %v", err)
+	}
+	rep, err := libretro.Run(libretro.Config{
+		ContentPath:   romPath,
+		Frames:        30,
+		CaptureFrames: []int{25},
+	})
+	if err != nil {
+		t.Fatalf("libretro.Run: %v", err)
+	}
+	px := rep.CapturedFrames[25].RGBAAt(160, 100)
+	if px.G < 200 || px.R > 40 {
+		t.Fatalf("expected green (DREQ OK), got RGBA(%d,%d,%d)", px.R, px.G, px.B)
+	}
+}

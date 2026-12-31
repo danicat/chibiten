@@ -16,12 +16,17 @@
 
 package main
 
-import "github.com/danicat/chibiten/hw/md"
+import (
+	"github.com/danicat/chibiten/examples/s32x_showcase/render"
+	hw32x "github.com/danicat/chibiten/hw/32x"
+	"github.com/danicat/chibiten/hw/md"
+)
 
 var (
-	tileStar [32]byte
-	tileHUD  [32]byte
-	tileGrid [32]byte
+	tileStar  [32]byte
+	tileHUD   [32]byte
+	tileGrid  [32]byte
+	dreqWords [4]uint16
 )
 
 func waitVBlankEdge() {
@@ -32,6 +37,12 @@ func waitVBlankEdge() {
 }
 
 func main() {
+	// Validate the 256 KB SDRAM MemoryPlan at boot before starting 3-CPU sync.
+	if _, err := render.ShowcasePlan.Resolve(0); err != nil {
+		for {
+		}
+	}
+
 	_ = md.ReadVDPStatus()
 	md.VDPRegWrite(0, 0x04)
 	md.VDPRegWrite(1, 0x14) // Display OFF during initial VRAM load
@@ -139,9 +150,32 @@ func main() {
 	md.VDPRegWrite(1, 0x54)
 
 	var scrollB int16
+	var tick uint32
+	var token uint16
 	for {
 		waitVBlankEdge()
+
+		act, localT := render.ActForTick(tick)
+		render.FillDREQWords(tick, &dreqWords)
+		// Stream 4 words over the hardware 68K->SH2 DREQ FIFO (keeping RV=0).
+		dreqSum, _ := hw32x.DREQStream68kWords(dreqWords[:], 4096)
+
+		// Publish frame metadata and expected DREQ checksum over COMM4..COMM6.
+		hw32x.WriteCOMM68k(hw32x.COMMPayload0, uint16(tick))
+		hw32x.WriteCOMM68k(hw32x.COMMPayload1, uint16((act<<8)|(localT&0xFF)))
+		hw32x.WriteCOMM68k(hw32x.COMMPayload2, dreqSum)
+
+		token++
+		if token == 0 {
+			token = 1
+		}
+		hw32x.SendMainToMaster(token)
+
+		// Drive Genesis Plane B parallax while Master & Slave SH-2 render in parallel.
 		scrollB++
 		md.SetHScrollFull(0, scrollB)
+
+		_ = hw32x.WaitMainAck(token, 0)
+		tick++
 	}
 }

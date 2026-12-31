@@ -38,6 +38,12 @@ func NewFrameSurface(cfg SurfaceConfig) (*FrameSurface, error) {
 	return &defaultSurface, nil
 }
 
+// AttachSlaveSurface returns m32x.ErrNotImplemented on non-SH-2 console builds.
+func AttachSlaveSurface(cfg SurfaceConfig) (*FrameSurface, error) {
+	_ = cfg
+	return nil, m32x.ErrNotImplemented
+}
+
 // Init returns m32x.ErrNotImplemented on non-SH-2 console builds.
 func (s *FrameSurface) Init(cfg SurfaceConfig) error {
 	_ = cfg
