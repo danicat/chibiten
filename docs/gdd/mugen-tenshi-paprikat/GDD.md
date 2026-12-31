@@ -55,8 +55,8 @@ Players choose their own route through the five realms. Collecting Soul Fragment
 | Ending | Unlock Condition | Outcome |
 | :--- | :--- | :--- |
 | **Eclipse Unbroken** *(Early / Hard Path)* | Challenge Mugen Thanatos after claiming only 3 Soul Fragments | Sophie forces the eclipse back long enough to escape, but the Astral Vessel remains fractured; bittersweet twilight epilogue. |
-| **Dawn of Quiet Memory** *(Standard)* | Claim all 5 Realm Soul Fragments and defeat Mugen Thanatos | The four humours and Aether return to harmony; Sophie returns to Tokyo at sunrise, carrying Paprika's silver crescent charm. |
-| **Infinite Angel — Paprika's Promise** *(True Ending)* | Claim all 5 Soul Fragments, defeat at least 4 of the 6 Hidden Bosses—including **Neuro-Astral** in Level 5 to obtain the *Crescent Starlight Bell*—then rest with Paprika at **Aion's Whisper** (Level 5 Threshold Shrine) before entering the throne room to awaken the *Paprikat* bond | Unlocks the extended 24 FPS anime Ending sequence: Sophie and Paprika's final transformation shatters the pale veil, closing on a quiet sunlit window where Paprika's warmth lingers forever. |
+| **Dawn of Quiet Memory** *(Standard)* | Claim all 5 Realm Soul Fragments and defeat Mugen Thanatos | The four humours and Aether return to harmony; Sophie returns to Tokyo at sunrise, carrying Paprika's red ribbon collar. |
+| **Infinite Angel — Paprika's Promise** *(True Ending)* | Claim all 5 Soul Fragments, defeat at least 4 of the 6 Hidden Bosses—including **Neuro-Astral** in Level 5 to obtain the *Starlight Bell*—then rest with Paprika at **Aion's Whisper** (Level 5 Threshold Shrine) before entering the throne room to awaken the *Paprikat* bond | Unlocks the extended 24 FPS anime Ending sequence: Sophie and Paprika's final transformation shatters the pale veil, closing on a quiet sunlit window where Paprika's warmth lingers forever. |
 
 ---
 
@@ -99,7 +99,7 @@ Inspired by *Hiryu no Ken* and *Magic Knight Rayearth*, Sophie's sword and bikin
 
 ### 3.3 Paprika (Black Cat Familiar)
 
-- **Profile:** A sleek, charismatic black cat with bright golden-amber eyes, a crimson ribbon collar carrying a silver crescent charm, and subtle starlight wisps trailing their tail.
+- **Profile:** A sleek, charismatic black cat with bright golden-amber eyes, a red collar with a neat red bow (which she mildly protests at home, though she looks unmistakably cute in it), and subtle starlight wisps trailing her tail.
 - **Role in Gameplay:**
   - **Passive Guidance (Zero Hand-Holding):** Paprika runs ahead toward unexplored corridors, sits and paws at breakable walls, hisses softly when a Hidden Boss chamber is nearby, and curls up on velvet cushions beside Save Shrines.
   - **Active Assists (`X`):**
@@ -288,7 +288,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
   1. **Astronomer Hipparchus** *(Star-Chart Vendor)* — Sells end-game accessories and reveals remaining map percentage. *"The fifth element binds the other four. Without starlight, clay is only clay."*
   2. **Seraphina the Echo** *(Fragment of Aion-Somatis)* — Explains the true nature of the Pale Eclipse and blesses Sophie's sword before the final ascent.
   3. **Lyris the Prism-Weaver** *(Master Tailor)* — Crafts ultimate ribbons and Paprika's *Starlight Crown* from boss trophies.
-  4. **Aion's Whisper** *(Threshold Shrine)* — Final rest point where Paprika curls up beside Sophie before the throne doors open. If Sophie carries all 5 Soul Fragments, has defeated at least 4 Hidden Bosses, and holds the *Crescent Starlight Bell* from Neuro-Astral, resting here awakens the **Paprikat** bond for the True Ending.
+  4. **Aion's Whisper** *(Threshold Shrine)* — Final rest point where Paprika curls up beside Sophie before the throne doors open. If Sophie carries all 5 Soul Fragments, has defeated at least 4 Hidden Bosses, and holds the *Starlight Bell* from Neuro-Astral, resting here awakens the **Paprikat** bond for the True Ending.
 - **Regular Enemies (5):**
   1. *Aether Prism-Seraph:* Floating geometric crystal angel wielding a starlight spear (145 XP; drops *Prism Shard* / *Seraph Ring*).
   2. *Astrolabe Drone:* Orbiting golden ring that fires rotating laser arcs (130 XP; drops *Gold Filament* / *Orbit Charm*).
@@ -298,7 +298,7 @@ Each level combines a distinct classical **Humour** (or **Greek Aether**) with i
 - **Bosses (Cancer Metaphors):**
   - **Sub-Boss — *Thyrion, the Butterfly of Brass*** *(Thyroid Carcinoma):* A radiant twin-winged clockwork seraph that alternates between frenetic hyper-speed bursts and sluggish heavy-armor phases.
   - **Boss — *Glioma, the Crown of Static*** *(Glioblastoma):* A terrifying, luminous multi-winged neural star-angel that warps gravity and weaves psychic constellation webs across the spire. Drops the **Aether Soul Fragment**.
-  - **Hidden Boss — *Neuro-Astral, the Fallen Child-Star*** *(Neuroblastoma):* A dazzling, melancholic astral chimera hidden in an inverted zero-gravity prism gallery; drops the *Crescent Starlight Bell* required (alongside 3+ other defeated Hidden Bosses and all 5 Soul Fragments) to awaken the *Paprikat* bond at Aion's Whisper.
+  - **Hidden Boss — *Neuro-Astral, the Fallen Child-Star*** *(Neuroblastoma):* A dazzling, melancholic astral chimera hidden in an inverted zero-gravity prism gallery; drops the *Starlight Bell* required (alongside 3+ other defeated Hidden Bosses and all 5 Soul Fragments) to awaken the *Paprikat* bond at Aion's Whisper.
 
 ---
 
@@ -372,7 +372,7 @@ Traditional 1993 Mega CD FMV was trapped at 15 colors, postage-stamp resolution,
 
 | Track | Scene | Style & Tempo |
 | :--- | :--- | :--- |
-| **02** | Title Screen — *Crescent Promise* | 90s anime celesta, warm citypop Rhodes, soft strings (104 BPM) |
+| **02** | Title Screen — *Starlight Promise* | 90s anime celesta, warm citypop Rhodes, soft strings (104 BPM) |
 | **03** | Hub World — *Sanctuary of the Quiet Hearth* | Cozy twilight citypop ballad, fretless bass, acoustic guitar, flute (96 BPM) |
 | **04** | Hub Under-Crypt — *Shadowed Cloister* | Baroque harpsichord + nocturnal synth pulse (126 BPM) |
 | **05** | Level 1 — *Sanguine Citadel* | Upbeat 90s anime J-pop rock, twin synth-brass, driving slap bass (146 BPM) |
@@ -451,7 +451,7 @@ Sā, yoake no tobira e — Mugen Tenshi Paprikat!
 
 **Title:** *「忘れないよ、夜明けのぬくもり」 (Wasurenai yo, Yoake no Nukumori — "I Won't Forget the Warmth of Dawn")*
 **Style:** Tender 1990s anime twilight ballad with warm citypop electric piano, soft brushed drums, acoustic guitar, and gentle string swell (88 BPM, ~1:34).
-**24 FPS Storyboard Highlights:** Slow pan across the restored Sanctuary Hearth -> drifting starlight petals over the five peaceful realms -> Sophie waking by a sunlit Tokyo window, hand resting on a silver crescent charm -> a warm black-cat silhouette curled peacefully in the sunbeam as credits roll.
+**24 FPS Storyboard Highlights:** Slow pan across the restored Sanctuary Hearth -> drifting starlight petals over the five peaceful realms -> Sophie waking by a sunlit Tokyo window, hand resting on Paprika's red ribbon collar -> a warm black-cat silhouette curled peacefully in the sunbeam as credits roll.
 
 ```text
 [Verse 1 — 0:00–0:28]
