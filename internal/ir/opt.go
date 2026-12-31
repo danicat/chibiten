@@ -340,7 +340,8 @@ func eliminateDeadGlobals(unit *CPUUnit) bool {
 	if unit == nil || unit.Entry == nil {
 		return false
 	}
-	pruneRodata := unit.Arch == ArchZ80 || unit.Arch == ArchM68k || unit.Arch == ArchSub68k
+	pruneRodata := unit.Arch == ArchZ80 || unit.Arch == ArchM68k || unit.Arch == ArchSub68k ||
+		unit.Arch == ArchSH2Master || unit.Arch == ArchSH2Slave
 	if len(unit.Globals) == 0 && (!pruneRodata || len(unit.Rodata) == 0) {
 		return false
 	}

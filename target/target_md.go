@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build chibiten_md && !chibiten_scd && !chibiten_scd_sub
+//go:build chibiten_md && !chibiten_scd && !chibiten_scd_sub && !chibiten_target_32x
 
 package target
 
@@ -25,10 +25,15 @@ const (
 	HasPCM       = false
 	HasASIC      = false
 	HasBackupRAM = false
+	Has32X       = false
+	HasSuperVDP  = false
+	HasPWM       = false
 
 	IsConsole   = true
 	IsMegaDrive = true
 	IsSegaCD    = false
+	Is32X       = false
+	Is32XCD     = false
 
 	Unrestricted = false
 )

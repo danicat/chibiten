@@ -274,6 +274,32 @@ type GoldenDiff struct {
 // DefaultCorePath auto-discovers an installed Genesis Plus GX libretro core.
 // Returns an empty string if no core is found.
 func DefaultCorePath() string {
+	return findCoreInDefaultPaths("genesis_plus_gx_libretro")
+}
+
+// Default32XCorePath auto-discovers an installed PicoDrive libretro core for
+// Sega 32X and 32X CD headless verification (Genesis Plus GX does not emulate
+// Sega 32X). Returns an empty string if no core is found.
+func Default32XCorePath() string {
+	return findCoreInDefaultPaths("picodrive_libretro")
+}
+
+// Is32XContent reports whether contentPath refers to a Sega 32X cartridge ROM (.32x).
+func Is32XContent(contentPath string) bool {
+	return strings.EqualFold(filepath.Ext(strings.TrimSpace(contentPath)), ".32x")
+}
+
+// DefaultCorePathForContent auto-discovers the appropriate libretro core for
+// contentPath: picodrive_libretro for .32x ROMs and genesis_plus_gx_libretro
+// for Mega Drive and Sega CD content.
+func DefaultCorePathForContent(contentPath string) string {
+	if Is32XContent(contentPath) {
+		return Default32XCorePath()
+	}
+	return DefaultCorePath()
+}
+
+func findCoreInDefaultPaths(coreBaseName string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""
@@ -283,19 +309,19 @@ func DefaultCorePath() string {
 	case "darwin":
 		if home != "" {
 			candidates = append(candidates,
-				filepath.Join(home, "Library", "Application Support", "RetroArch", "cores", "genesis_plus_gx_libretro.dylib"),
+				filepath.Join(home, "Library", "Application Support", "RetroArch", "cores", coreBaseName+".dylib"),
 			)
 		}
 	case "linux":
 		if home != "" {
 			candidates = append(candidates,
-				filepath.Join(home, ".config", "retroarch", "cores", "genesis_plus_gx_libretro.so"),
+				filepath.Join(home, ".config", "retroarch", "cores", coreBaseName+".so"),
 			)
 		}
 		candidates = append(candidates,
-			"/usr/lib/libretro/genesis_plus_gx_libretro.so",
-			"/usr/lib/x86_64-linux-gnu/libretro/genesis_plus_gx_libretro.so",
-			"/usr/lib/aarch64-linux-gnu/libretro/genesis_plus_gx_libretro.so",
+			"/usr/lib/libretro/"+coreBaseName+".so",
+			"/usr/lib/x86_64-linux-gnu/libretro/"+coreBaseName+".so",
+			"/usr/lib/aarch64-linux-gnu/libretro/"+coreBaseName+".so",
 		)
 	}
 	for _, p := range candidates {
@@ -632,9 +658,16 @@ func Run(cfg Config) (*Report, error) {
 	cfg.ContentPath = absContent
 
 	if strings.TrimSpace(cfg.CorePath) == "" {
-		cfg.CorePath = DefaultCorePath()
-		if cfg.CorePath == "" {
-			return nil, fmt.Errorf("libretro: no core specified and genesis_plus_gx_libretro was not found in default RetroArch paths (pass -core <path>)")
+		if Is32XContent(cfg.ContentPath) {
+			cfg.CorePath = Default32XCorePath()
+			if cfg.CorePath == "" {
+				return nil, fmt.Errorf("libretro: 32X content %q requires picodrive_libretro (Genesis Plus GX does not emulate Sega 32X), which was not found in default RetroArch paths (install PicoDrive core in RetroArch or pass -core <path>)", cfg.ContentPath)
+			}
+		} else {
+			cfg.CorePath = DefaultCorePath()
+			if cfg.CorePath == "" {
+				return nil, fmt.Errorf("libretro: no core specified and genesis_plus_gx_libretro was not found in default RetroArch paths (pass -core <path>)")
+			}
 		}
 	}
 	absCore, err := filepath.Abs(cfg.CorePath)

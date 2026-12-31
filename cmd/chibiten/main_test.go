@@ -97,16 +97,26 @@ func main() { _ = chibiten.Run(&g) }
 		t.Fatalf("unexpected reset PC in CLI built ROM")
 	}
 
-	// Build unimplemented expansion targets must fail fast with roadmap error.
-	for _, target := range []string{"32x"} {
-		out.Reset()
-		errBuf.Reset()
-		if code := run([]string{"build", "-target=" + target, "."}, &out, &errBuf); code == 0 {
-			t.Fatalf("expected build -target=%s to fail fast", target)
-		}
-		if !strings.Contains(errBuf.String(), "Milestone 2") {
-			t.Fatalf("expected Milestone 2 error for -target=%s, got: %s", target, errBuf.String())
-		}
+	// Build -target=32x must succeed and emit a valid SEGA 32X ROM.
+	out32X := filepath.Join(tmp, "game.32x")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"build", "-target=32x", "-o", out32X, "."}, &out, &errBuf); code != 0 {
+		t.Fatalf("build 32x failed (%d): %s", code, errBuf.String())
+	}
+	rom32X, err := os.ReadFile(out32X)
+	if err != nil {
+		t.Fatalf("read built 32X ROM: %v", err)
+	}
+	if string(rom32X[0x100:0x110]) != "SEGA 32X        " {
+		t.Fatalf("missing SEGA 32X header in CLI built ROM, got %q", string(rom32X[0x100:0x110]))
+	}
+
+	// Build unsupported target must fail fast.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"build", "-target=saturn", "."}, &out, &errBuf); code == 0 {
+		t.Fatalf("expected build -target=saturn to fail fast")
 	}
 
 	// Bad Strict Hardware Go source must fail check with CHB code.

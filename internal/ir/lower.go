@@ -131,12 +131,18 @@ func LowerPackages(cfg LowerConfig, roots []*packages.Package) (*Program, error)
 	var arch Arch
 	var unitName string
 	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "", "md", "megadrive", "genesis", "segacd", "mcd", "megacd":
+	case "", "md", "megadrive", "genesis", "segacd", "mcd", "megacd", "32x", "m32x", "mega32x":
 		arch = ArchM68k
 		unitName = "main68k"
 	case "sub68k", "scd_sub":
 		arch = ArchSub68k
 		unitName = "sub68k"
+	case "sh2_master", "32x_master":
+		arch = ArchSH2Master
+		unitName = "sh2_master"
+	case "sh2_slave", "32x_slave":
+		arch = ArchSH2Slave
+		unitName = "sh2_slave"
 	case "z80", "md-z80":
 		arch = ArchZ80
 		unitName = "z80"

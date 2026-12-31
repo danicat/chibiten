@@ -37,10 +37,18 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		writeln(stdout, "  Sega CD      : ready (pure-Go ISO-9660/CUE builder; install blastem or ares for emulator boot)")
 	}
 
+	writef(stdout, "  Sega 32X     : %s\n", format32XStatus(detect32XEmulator()))
+
 	writef(stdout, "  Verify core  : %s\n", formatVerifyCoreStatus(
 		libretro.Supported(),
 		libretro.DefaultCorePath(),
 		libretro.DefaultSystemDir(),
+		runtime.GOOS,
+		runtime.GOARCH,
+	))
+	writef(stdout, "  Verify 32X   : %s\n", formatVerify32XCoreStatus(
+		libretro.Supported(),
+		libretro.Default32XCorePath(),
 		runtime.GOOS,
 		runtime.GOARCH,
 	))
@@ -77,4 +85,24 @@ func formatVerifyCoreStatus(supported bool, corePath, systemDir, goos, goarch st
 		return fmt.Sprintf("ready for Mega Drive (%s; system dir not found — pass -system-dir <dir> with bios_CD_{U,E,J}.bin for Sega CD)", corePath)
 	}
 	return fmt.Sprintf("ready (%s; system dir %s)", corePath, systemDir)
+}
+
+func format32XStatus(emuBin, corePath string) string {
+	if emuBin == "" {
+		return "emulator not found (pure-Go .32x ROM builder ready; install ares or RetroArch + picodrive_libretro to launch .32x ROMs)"
+	}
+	if corePath != "" {
+		return fmt.Sprintf("ready (pure-Go .32x ROM builder; emulator %s with core %s)", emuBin, corePath)
+	}
+	return fmt.Sprintf("ready (pure-Go .32x ROM builder; emulator %s detected)", emuBin)
+}
+
+func formatVerify32XCoreStatus(supported bool, corePath, goos, goarch string) string {
+	if !supported {
+		return fmt.Sprintf("unavailable (chibiten verify requires cgo on macOS/Linux; current %s/%s — rebuild with CGO_ENABLED=1 on darwin/linux)", goos, goarch)
+	}
+	if corePath == "" {
+		return "not found (32X verification requires picodrive_libretro — Genesis Plus GX does not emulate 32X; install PicoDrive core in RetroArch or pass -core <path>)"
+	}
+	return fmt.Sprintf("ready (%s)", corePath)
 }

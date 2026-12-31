@@ -79,10 +79,10 @@ func printUsage(w io.Writer) {
 	writeln(w, "")
 	writeln(w, "Usage:")
 	writeln(w, "  chibiten init [-dir DIR] [-chibiten-path PATH] <name>")
-	writeln(w, "  chibiten run [-target megadrive|segacd] [-emu auto|PATH] [-o out.md|out.iso] <pkg>")
+	writeln(w, "  chibiten run [-target megadrive|segacd|32x] [-emu auto|PATH] [-o out.md|out.iso|out.32x] <pkg>")
 	writeln(w, "  chibiten doctor [pkg]")
-	writeln(w, "  chibiten check [-target megadrive|z80|segacd] [-profile] [-top N] [segacd dual-cpu flags] <pkg...>")
-	writeln(w, "  chibiten build [-target megadrive|z80|segacd] [-o out.md|out.iso] [-title TITLE] [-sram] [segacd flags] <pkg...>")
+	writeln(w, "  chibiten check [-target megadrive|z80|segacd|32x] [-profile] [-top N] [segacd/32x flags] <pkg...>")
+	writeln(w, "  chibiten build [-target megadrive|z80|segacd|32x] [-o out.md|out.iso|out.32x] [-title TITLE] [-sram] [segacd/32x flags] <pkg...>")
 	writeln(w, "  chibiten bake [-o FILE] [-pkg PKG] <manifest.json>")
 	writeln(w, "  chibiten bake discpack -o DIR [-vblank-budget BYTES] <authoring-dir-or-manifest.json>")
 	writeln(w, "  chibiten audio <live|check|bake|wav|presets> [args...]")
@@ -93,13 +93,17 @@ func printUsage(w io.Writer) {
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd)")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd, 32x)")
 	profile := fs.Bool("profile", false, "print detailed WRAM/PRG-RAM breakdown and top symbols")
 	topN := fs.Int("top", 0, "with -profile, print top N .text functions (with 68000 hotspot metrics) and .rodata symbols")
 	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode ('single-cpu' or 'dual-cpu')")
 	cdWordRAM := fs.String("cd-word-ram", "", "Dual-CPU Sega CD Word RAM mode ('1m' or '2m')")
 	cdMain := fs.String("cd-main", "", "Dual-CPU Sega CD Main-68K Go package (overrides [segacd].main_package)")
 	cdSub := fs.String("cd-sub", "", "Dual-CPU Sega CD Sub-68K Go package (overrides [segacd].sub_package)")
+	s32xMode := fs.String("32x-mode", "", "Sega 32X execution mode ('single-cpu' or 'multi-cpu')")
+	s32xMain := fs.String("32x-main", "", "Multi-CPU Sega 32X Main-68K Go package")
+	s32xMaster := fs.String("32x-master", "", "Multi-CPU Sega 32X Master SH-2 Go package")
+	s32xSlave := fs.String("32x-slave", "", "Multi-CPU Sega 32X Slave SH-2 Go package")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -112,12 +116,17 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		setFlags[f.Name] = true
 	})
 	pkgs := fs.Args()
-	if len(pkgs) == 0 {
-		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-target megadrive|z80|segacd] [-profile] <pkg...>)")
+	has32XMultiPkgs := strings.TrimSpace(*s32xMain) != "" || strings.TrimSpace(*s32xMaster) != "" || strings.TrimSpace(*s32xSlave) != ""
+	if len(pkgs) == 0 && !has32XMultiPkgs {
+		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-target megadrive|z80|segacd|32x] [-profile] <pkg...>)")
 		return 1
 	}
 
-	manifest, err := loadProjectManifest(pkgs[0])
+	manifestAnchor := "."
+	if len(pkgs) > 0 {
+		manifestAnchor = pkgs[0]
+	}
+	manifest, err := loadProjectManifest(manifestAnchor)
 	if err != nil {
 		writeln(stderr, err)
 		return 1
@@ -131,6 +140,17 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		writeln(stderr, err)
 		return 1
+	}
+
+	if normTarget == compiler.Target32X {
+		normS32XMode, merr := compiler.NormalizeS32XMode(*s32xMode)
+		if merr != nil {
+			writeln(stderr, merr)
+			return 1
+		}
+		if normS32XMode == compiler.S32XModeMultiCPU || has32XMultiPkgs {
+			return runCheck32XMulti(*s32xMain, *s32xMaster, *s32xSlave, pkgs, stdout, stderr)
+		}
 	}
 
 	modeStr := *cdMode
@@ -420,10 +440,56 @@ func printWRAMSymbolsAndStack(w io.Writer, label string, p checker.WRAMProfile) 
 	}
 }
 
+func runCheck32XMulti(s32xMain, s32xMaster, s32xSlave string, pkgs []string, stdout, stderr io.Writer) int {
+	mainPkg := strings.TrimSpace(s32xMain)
+	if mainPkg == "" && len(pkgs) > 0 {
+		mainPkg = pkgs[0]
+	}
+	res, err := compiler.Check32XMulti(compiler.S32XMultiCheckConfig{
+		MainPackage:   mainPkg,
+		MasterPackage: strings.TrimSpace(s32xMaster),
+		SlavePackage:  strings.TrimSpace(s32xSlave),
+	})
+	hasCheckErr := false
+	if res != nil {
+		for _, chk := range []*checker.Result{res.MainCheck, res.MasterCheck, res.SlaveCheck} {
+			if chk == nil {
+				continue
+			}
+			printSpillWarnings(stderr, chk)
+			if chk.HasErrors() {
+				for _, d := range chk.Diagnostics {
+					writeln(stderr, d.Error())
+				}
+				hasCheckErr = true
+			}
+		}
+	}
+	if hasCheckErr {
+		return 1
+	}
+	if err != nil {
+		writeln(stderr, err)
+		return 1
+	}
+	var parts []string
+	if res.MainCheck != nil {
+		parts = append(parts, fmt.Sprintf("main=%s (%d pkgs, WRAM+stack %d B)", res.MainPackage, len(res.MainCheck.Packages), res.MainCheck.EstWRAMBytes))
+	}
+	if res.MasterCheck != nil {
+		parts = append(parts, fmt.Sprintf("master=%s (%d pkgs, SDRAM+stack %d B)", res.MasterPackage, len(res.MasterCheck.Packages), res.MasterCheck.EstWRAMBytes))
+	}
+	if res.SlaveCheck != nil {
+		parts = append(parts, fmt.Sprintf("slave=%s (%d pkgs, SDRAM+stack %d B)", res.SlavePackage, len(res.SlaveCheck.Packages), res.SlaveCheck.EstWRAMBytes))
+	}
+	writef(stdout, "OK (32x/multi-cpu): %s\n", strings.Join(parts, ", "))
+	return 0
+}
+
 func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd; planned: 32x)")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, z80, segacd, 32x)")
 	outPath := fs.String("o", "", "output ROM/ISO file path")
 	title := fs.String("title", "", "ROM/disc header title")
 	sram := fs.Bool("sram", false, "enable battery-backed cartridge SRAM in header")
@@ -438,6 +504,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode: 'single-cpu' (default) or 'dual-cpu'")
 	cdWordRAM := fs.String("cd-word-ram", "", "Dual-CPU Sega CD Word RAM mode: '1m' (default) or '2m'")
 	cdMain := fs.String("cd-main", "", "Dual-CPU Sega CD Main-68K Go package (overrides [segacd].main_package)")
+	s32xMode := fs.String("32x-mode", "", "Sega 32X execution mode: 'single-cpu' (default) or 'multi-cpu'")
+	s32xMain := fs.String("32x-main", "", "Multi-CPU Sega 32X Main-68K Go package")
+	s32xMaster := fs.String("32x-master", "", "Multi-CPU Sega 32X Master SH-2 Go package")
+	s32xSlave := fs.String("32x-slave", "", "Multi-CPU Sega 32X Slave SH-2 Go package")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -448,12 +518,17 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	titleExplicit := setFlags["title"]
 	sramExplicit := setFlags["sram"]
 	pkgs := fs.Args()
-	if len(pkgs) == 0 {
-		writeln(stderr, "chibiten build: missing package pattern (usage: chibiten build -target=megadrive|z80|segacd [-o out.md|out.iso] <pkg>)")
+	has32XMultiPkgs := strings.TrimSpace(*s32xMain) != "" || strings.TrimSpace(*s32xMaster) != "" || strings.TrimSpace(*s32xSlave) != ""
+	if len(pkgs) == 0 && !has32XMultiPkgs {
+		writeln(stderr, "chibiten build: missing package pattern (usage: chibiten build -target=megadrive|z80|segacd|32x [-o out.md|out.iso|out.32x] <pkg>)")
 		return 1
 	}
 
-	manifest, err := loadProjectManifest(pkgs[0])
+	manifestAnchor := "."
+	if len(pkgs) > 0 {
+		manifestAnchor = pkgs[0]
+	}
+	manifest, err := loadProjectManifest(manifestAnchor)
 	if err != nil {
 		writeln(stderr, err)
 		return 1
@@ -471,7 +546,11 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 
 	resolvedOut := strings.TrimSpace(*outPath)
 	if resolvedOut == "" {
-		resolvedOut = defaultOutputPathForTarget(pkgs[0], normTarget)
+		outAnchor := manifestAnchor
+		if len(pkgs) == 0 {
+			outAnchor = firstNonEmptyStr(*s32xMain, *s32xMaster, *s32xSlave, ".")
+		}
+		resolvedOut = defaultOutputPathForTarget(outAnchor, normTarget)
 	}
 
 	cfg := compiler.BuildConfig{
@@ -492,6 +571,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		SegaCDSubPackage:        *cdSub,
 		SegaCDSubRaw:            *cdSubRaw,
 		SegaCDLayout:            *cdLayout,
+		S32XMode:                *s32xMode,
+		S32XMainPackage:         *s32xMain,
+		S32XMasterPackage:       *s32xMaster,
+		S32XSlavePackage:        *s32xSlave,
 	}
 	applyManifestToBuildConfig(&cfg, manifest, setFlags)
 
@@ -499,6 +582,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		writeln(stderr, err)
 		return 1
+	}
+
+	if res.Target == compiler.Target32X {
+		var mainCode int
+		if res.CompiledUnit != nil {
+			mainCode = len(res.CompiledUnit.Code)
+		}
+		var masterCode, slaveCode int
+		var totalSDRAM uint32
+		if res.SH2Linked != nil {
+			masterCode = len(res.SH2Linked.Master.Code)
+			slaveCode = len(res.SH2Linked.Slave.Code)
+			totalSDRAM = res.SH2Linked.TotalSDRAM
+		}
+		writef(stdout, "Built %s (%s/%s): %d bytes (m68k_code=%d sh2_master=%d sh2_slave=%d sdram=%d B)\n",
+			resolvedOut, res.Target, res.S32XMode, len(res.ROM), mainCode, masterCode, slaveCode, totalSDRAM)
+		return 0
 	}
 
 	if res.Target == compiler.TargetZ80 && res.Z80Image != nil {
@@ -554,11 +654,22 @@ func defaultOutputPathForTarget(pkgPattern, target string) string {
 	switch target {
 	case compiler.TargetSegaCD:
 		return base + ".iso"
+	case compiler.Target32X:
+		return base + ".32x"
 	case compiler.TargetZ80:
 		return base + ".z80"
 	default:
 		return base + ".md"
 	}
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func splitCSVFlag(raw string) []string {

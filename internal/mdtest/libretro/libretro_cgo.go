@@ -24,6 +24,7 @@ package libretro
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -158,6 +159,7 @@ typedef struct {
 
 	uint8_t *rgba_buf;
 	size_t   rgba_cap;
+	char     last_log[512];
 	unsigned width;
 	unsigned height;
 
@@ -188,8 +190,13 @@ typedef struct {
 static chibiten_core_state g_state;
 
 static void chibiten_log_cb(enum retro_log_level level, const char *fmt, ...) {
-	(void)level;
-	(void)fmt;
+	if (level < RETRO_LOG_WARN || fmt == NULL) {
+		return;
+	}
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(g_state.last_log, sizeof(g_state.last_log), fmt, ap);
+	va_end(ap);
 }
 
 static bool chibiten_env_cb(unsigned cmd, void *data) {
@@ -782,7 +789,12 @@ func runCore(cfg Config, shotSet, captureSet map[int]struct{}) (*Report, error) 
 	}
 
 	if !bool(C.chibiten_core_load_game(&core, cContentPath, dataPtr, dataSize)) {
+		st := C.chibiten_state_ptr()
+		logMsg := C.GoString(&st.last_log[0])
 		C.chibiten_core_deinit_only(&core)
+		if logMsg != "" {
+			return nil, fmt.Errorf("libretro: core %q failed to load %q: %s", cfg.CorePath, cfg.ContentPath, logMsg)
+		}
 		return nil, fmt.Errorf("libretro: core %q failed to load %q (verify BIOS files in %q if booting Sega CD)", cfg.CorePath, cfg.ContentPath, cfg.SystemDir)
 	}
 	defer C.chibiten_core_unload_and_deinit(&core)

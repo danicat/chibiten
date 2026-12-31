@@ -27,6 +27,7 @@ import (
 	"golang.org/x/tools/go/packages"
 
 	"github.com/danicat/chibiten/internal/arch/m68k"
+	"github.com/danicat/chibiten/internal/arch/sh2"
 	"github.com/danicat/chibiten/internal/arch/z80"
 	"github.com/danicat/chibiten/internal/checker"
 	"github.com/danicat/chibiten/internal/ir"
@@ -51,7 +52,23 @@ const (
 	// Sega CD Word RAM modes for Dual-CPU builds (BuildConfig.SegaCDWordRAM / [segacd].word_ram).
 	SegaCDWordRAM1M = "1m" // Default for dual-cpu: 1M/1M pipelined double-buffered Word RAM
 	SegaCDWordRAM2M = "2m" // Opt-in for dual-cpu: contiguous 256 KB 2M Word RAM (heavy Graphics ASIC)
+
+	// Sega 32X execution modes for BuildConfig.S32XMode / -32x-mode.
+	S32XModeSingleCPU = "single-cpu" // Single main68k Go package + Chibiten SH-2 service/handshake stub
+	S32XModeMultiCPU  = "multi-cpu"  // Multi-CPU 32X build (Main-68K, Master SH-2, and/or Slave SH-2 Go packages)
 )
+
+// NormalizeS32XMode normalizes and validates a Sega 32X execution mode.
+func NormalizeS32XMode(mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "single", S32XModeSingleCPU:
+		return S32XModeSingleCPU, nil
+	case "multi", S32XModeMultiCPU:
+		return S32XModeMultiCPU, nil
+	default:
+		return "", fmt.Errorf("compiler: unsupported 32X mode %q (want %q or %q)", mode, S32XModeSingleCPU, S32XModeMultiCPU)
+	}
+}
 
 // NormalizeSegaCDMode normalizes and validates a Sega CD architecture mode.
 func NormalizeSegaCDMode(mode string) (string, error) {
@@ -116,7 +133,7 @@ func Targets() []TargetInfo {
 		},
 		{
 			Name:   Target32X,
-			Status: "planned (Milestone 2)",
+			Status: "ready",
 			Notes:  "Sega 32X expansion (Master/Slave Hitachi SH-2, dual overlay framebuffers, PWM, .32x ROM)",
 		},
 	}
@@ -138,7 +155,7 @@ func NormalizeTarget(target string) (string, error) {
 	case Target32X, "m32x", "mega32x":
 		return Target32X, nil
 	default:
-		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s, %s; planned for Milestone 2: %s)",
+		return "", fmt.Errorf("compiler: unsupported target %q (ready: %s, %s, %s, %s)",
 			target, TargetMegaDrive, TargetZ80, TargetSegaCD, Target32X)
 	}
 }
@@ -180,6 +197,12 @@ type BuildConfig struct {
 	SegaCDSubPackage        string   // Sub-68K Go package ("./sim" in dual-cpu, or optional custom SP in single-cpu)
 	SegaCDSubRaw            bool     // When true, single-CPU -cd-sub replaces the entire $006000 SP; when false, extends built-in SP dispatcher
 	SegaCDLayout            string   // Single-CPU Main layout: "2m" (default) or "wram" (WRAM-resident 1M/1M mode)
+
+	// Sega 32X (Target32X) options.
+	S32XMode          string // "" / "single-cpu" (default) or "multi-cpu"
+	S32XMainPackage   string // Optional Main-68K Go package in multi-cpu mode
+	S32XMasterPackage string // Optional Master SH-2 Go package in multi-cpu mode
+	S32XSlavePackage  string // Optional Slave SH-2 Go package in multi-cpu mode
 }
 
 // SegaCDCPUProfile holds exact linked memory metrics for a RAM-resident Sega CD
@@ -201,29 +224,35 @@ type SegaCDCPUProfile struct {
 
 // BuildResult holds the compiled console ROM/ISO image and intermediate artifacts.
 type BuildResult struct {
-	Target           string
-	SegaCDMode       string
-	SegaCDWordRAM    string
-	SegaCDLayout     string
-	ROM              []byte
-	CUEPath          string
-	WordRAMUsed      int
-	MainBinSize      int
-	SubBinSize       int
-	MainWRAMProfile  *SegaCDCPUProfile
-	SubPRGRAMProfile *SegaCDCPUProfile
-	CodeProfile      *CodeProfile
-	SubCodeProfile   *CodeProfile
-	FrameStateName   string
-	FrameStateBytes  uint32
-	CheckResult      *checker.Result
-	SubCheckResult   *checker.Result
-	Program          *ir.Program
-	SubProgram       *ir.Program
-	CompiledUnit     *m68k.CompiledUnit
-	SubCompiledUnit  *m68k.CompiledUnit
-	Z80Image         *z80.LinkedImage
-	Z80Images        []*z80.LinkedImage
+	Target            string
+	SegaCDMode        string
+	SegaCDWordRAM     string
+	SegaCDLayout      string
+	S32XMode          string
+	ROM               []byte
+	CUEPath           string
+	WordRAMUsed       int
+	MainBinSize       int
+	SubBinSize        int
+	MainWRAMProfile   *SegaCDCPUProfile
+	SubPRGRAMProfile  *SegaCDCPUProfile
+	CodeProfile       *CodeProfile
+	SubCodeProfile    *CodeProfile
+	FrameStateName    string
+	FrameStateBytes   uint32
+	CheckResult       *checker.Result
+	SubCheckResult    *checker.Result
+	MasterCheckResult *checker.Result
+	SlaveCheckResult  *checker.Result
+	Program           *ir.Program
+	SubProgram        *ir.Program
+	CompiledUnit      *m68k.CompiledUnit
+	SubCompiledUnit   *m68k.CompiledUnit
+	SH2MasterUnit     *sh2.CompiledUnit
+	SH2SlaveUnit      *sh2.CompiledUnit
+	SH2Linked         *sh2.DualLinkedImage
+	Z80Image          *z80.LinkedImage
+	Z80Images         []*z80.LinkedImage
 }
 
 // Check loads Go packages for the configured target and runs Strict Hardware Go v1 validation.
@@ -252,6 +281,10 @@ func Check(cfg CheckConfig, patterns ...string) (*checker.Result, error) {
 		if wramBudget == 0 {
 			wramBudget = uint32(z80.InitialSP)
 		}
+	case Target32X:
+		if len(flags) == 0 {
+			flags = s32xMainBuildFlags
+		}
 	default:
 		flags = defaultBuildFlags(flags)
 	}
@@ -275,8 +308,13 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	}
 
 	if len(patterns) == 0 {
-		mode, modeErr := NormalizeSegaCDMode(cfg.SegaCDMode)
-		if !(target == TargetSegaCD && modeErr == nil && mode == SegaCDModeDualCPU && strings.TrimSpace(cfg.SegaCDMainPackage) != "") {
+		cdMode, cdModeErr := NormalizeSegaCDMode(cfg.SegaCDMode)
+		s32xMode, s32xModeErr := NormalizeS32XMode(cfg.S32XMode)
+		hasDualCDMain := target == TargetSegaCD && cdModeErr == nil && cdMode == SegaCDModeDualCPU && strings.TrimSpace(cfg.SegaCDMainPackage) != ""
+		hasMulti32XPkg := target == Target32X && s32xModeErr == nil && (s32xMode == S32XModeMultiCPU ||
+			strings.TrimSpace(cfg.S32XMasterPackage) != "" || strings.TrimSpace(cfg.S32XSlavePackage) != "") &&
+			(strings.TrimSpace(cfg.S32XMainPackage) != "" || strings.TrimSpace(cfg.S32XMasterPackage) != "" || strings.TrimSpace(cfg.S32XSlavePackage) != "")
+		if !hasDualCDMain && !hasMulti32XPkg {
 			return nil, fmt.Errorf("compiler: at least one package pattern is required")
 		}
 	}
@@ -289,9 +327,7 @@ func Build(cfg BuildConfig, patterns ...string) (*BuildResult, error) {
 	case TargetSegaCD:
 		return buildSegaCD(cfg, patterns...)
 	case Target32X:
-		_, stubErr := rom.Build32XROM(rom.S32XConfig{Title: cfg.Title})
-		return nil, fmt.Errorf("compiler: target %q is not implemented yet (planned for Milestone 2: Master/Slave Hitachi SH-2 codegen and MARS .32x ROM): %w",
-			Target32X, stubErr)
+		return build32X(cfg, patterns...)
 	default:
 		return nil, fmt.Errorf("compiler: unsupported target %q", target)
 	}

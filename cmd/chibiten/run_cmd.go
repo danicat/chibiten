@@ -25,13 +25,14 @@ import (
 	"strings"
 
 	"github.com/danicat/chibiten/internal/compiler"
+	"github.com/danicat/chibiten/internal/mdtest/libretro"
 	"github.com/danicat/chibiten/internal/rom"
 )
 
 func runExec(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, segacd)")
+	target := fs.String("target", compiler.TargetMegaDrive, "target console (megadrive, segacd, 32x)")
 	emu := fs.String("emu", "", "build console image and launch emulator ('auto' or path to blastem/ares/retroarch)")
 	outPath := fs.String("o", "", "output ROM/ISO path when launching in emulator")
 	region := fs.String("region", "", "Sega CD region (us, eu, jp)")
@@ -45,6 +46,10 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	cdMode := fs.String("cd-mode", "", "Sega CD architecture mode ('single-cpu' or 'dual-cpu')")
 	cdWordRAM := fs.String("cd-word-ram", "", "Dual-CPU Sega CD Word RAM mode ('1m' or '2m')")
 	cdMain := fs.String("cd-main", "", "Dual-CPU Sega CD Main-68K Go package (overrides [segacd].main_package)")
+	s32xMode := fs.String("32x-mode", "", "Sega 32X execution mode ('single-cpu' or 'multi-cpu')")
+	s32xMain := fs.String("32x-main", "", "Multi-CPU Sega 32X Main-68K Go package")
+	s32xMaster := fs.String("32x-master", "", "Multi-CPU Sega 32X Master SH-2 Go package")
+	s32xSlave := fs.String("32x-slave", "", "Multi-CPU Sega 32X Slave SH-2 Go package")
 	unrestricted := fs.Bool("unrestricted", false, "disable desktop hardware limit parity (sets CHIBITEN_UNRESTRICTED=1)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -57,12 +62,17 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		setFlags[f.Name] = true
 	})
 	pkgs := fs.Args()
-	if len(pkgs) != 1 {
-		writeln(stderr, "chibiten run: expected single package pattern (usage: chibiten run [-target megadrive|segacd] [-emu auto|PATH] [-o out.md|out.iso] <pkg>)")
+	has32XMultiPkgs := strings.TrimSpace(*s32xMain) != "" || strings.TrimSpace(*s32xMaster) != "" || strings.TrimSpace(*s32xSlave) != ""
+	if len(pkgs) != 1 && !(len(pkgs) == 0 && has32XMultiPkgs) {
+		writeln(stderr, "chibiten run: expected single package pattern (usage: chibiten run [-target megadrive|segacd|32x] [-emu auto|PATH] [-o out.md|out.iso|out.32x] <pkg>)")
 		return 1
 	}
 
-	manifest, err := loadProjectManifest(pkgs[0])
+	manifestAnchor := "."
+	if len(pkgs) == 1 {
+		manifestAnchor = pkgs[0]
+	}
+	manifest, err := loadProjectManifest(manifestAnchor)
 	if err != nil {
 		writeln(stderr, err)
 		return 1
@@ -77,8 +87,8 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		writeln(stderr, err)
 		return 1
 	}
-	if normTarget != compiler.TargetMegaDrive && normTarget != compiler.TargetSegaCD {
-		writef(stderr, "chibiten run: unsupported target %q (supported: megadrive, segacd)\n", normTarget)
+	if normTarget != compiler.TargetMegaDrive && normTarget != compiler.TargetSegaCD && normTarget != compiler.Target32X {
+		writef(stderr, "chibiten run: unsupported target %q (supported: megadrive, segacd, 32x)\n", normTarget)
 		return 1
 	}
 
@@ -87,15 +97,23 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		setFlags["cd-security"] || setFlags["cd-dir"] || setFlags["cd-audio"] ||
 		setFlags["cd-mode"] || setFlags["cd-word-ram"] || setFlags["cd-main"] ||
 		setFlags["cd-sub"] || setFlags["cd-sub-raw"] || setFlags["cd-layout"] ||
+		setFlags["32x-mode"] || setFlags["32x-main"] || setFlags["32x-master"] || setFlags["32x-slave"] ||
 		(manifest != nil && strings.TrimSpace(manifest.SegaCD.BIOS) != "")
 	if emuChoice == "" && !hasConsoleFlags {
 		cmd := exec.Command("go", "run", pkgs[0])
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		cmd.Stdin = os.Stdin
-		if *unrestricted {
-			cmd.Env = append(os.Environ(), "CHIBITEN_UNRESTRICTED=1")
+		env := os.Environ()
+		if normTarget == compiler.Target32X {
+			env = append(env, "CHIBITEN_TARGET=32x")
+		} else if normTarget == compiler.TargetSegaCD {
+			env = append(env, "CHIBITEN_TARGET=segacd")
 		}
+		if *unrestricted {
+			env = append(env, "CHIBITEN_UNRESTRICTED=1")
+		}
+		cmd.Env = env
 		if err := cmd.Run(); err != nil {
 			writef(stderr, "chibiten run: %v\n", err)
 			return 1
@@ -107,13 +125,24 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	}
 
 	emuBin := emuChoice
+	var retroCore string
 	if emuBin == "auto" {
-		detected := detectEmulator()
-		if detected == "" {
-			writeln(stderr, "chibiten run: no Mega Drive / Sega CD emulator found (install blastem, ares, or mednafen, or pass -emu /path/to/emu)")
-			return 1
+		if normTarget == compiler.Target32X {
+			detected, core := detect32XEmulator()
+			if detected == "" {
+				writeln(stderr, "chibiten run: no Sega 32X emulator found (install ares, or install RetroArch with the picodrive_libretro core, or pass -emu /path/to/emu)")
+				return 1
+			}
+			emuBin = detected
+			retroCore = core
+		} else {
+			detected := detectEmulator()
+			if detected == "" {
+				writeln(stderr, "chibiten run: no Mega Drive / Sega CD emulator found (install blastem, ares, or mednafen, or pass -emu /path/to/emu)")
+				return 1
+			}
+			emuBin = detected
 		}
-		emuBin = detected
 	}
 
 	resolvedOut := strings.TrimSpace(*outPath)
@@ -124,7 +153,11 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		defer func() { _ = os.RemoveAll(tmpOutDir) }()
-		resolvedOut = filepath.Join(tmpOutDir, defaultOutputPathForTarget(pkgs[0], normTarget))
+		outAnchor := manifestAnchor
+		if len(pkgs) == 0 {
+			outAnchor = firstNonEmptyStr(*s32xMain, *s32xMaster, *s32xSlave, ".")
+		}
+		resolvedOut = filepath.Join(tmpOutDir, defaultOutputPathForTarget(outAnchor, normTarget))
 	}
 
 	cfg := compiler.BuildConfig{
@@ -141,6 +174,10 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		SegaCDSubPackage:        *cdSub,
 		SegaCDSubRaw:            *cdSubRaw,
 		SegaCDLayout:            *cdLayout,
+		S32XMode:                *s32xMode,
+		S32XMainPackage:         *s32xMain,
+		S32XMasterPackage:       *s32xMaster,
+		S32XSlavePackage:        *s32xSlave,
 	}
 	applyManifestToBuildConfig(&cfg, manifest, setFlags)
 
@@ -148,14 +185,27 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	if useUniversalBIOS {
 		cfg.SegaCDBIOSPath = ""
 	}
-	res, err := compiler.BuildToFile(cfg, resolvedOut, pkgs[0])
+	res, err := compiler.BuildToFile(cfg, resolvedOut, pkgs...)
 	if err != nil {
 		writeln(stderr, err)
 		return 1
 	}
 	cu := res.CompiledUnit
 	launchPath := resolvedOut
-	if res.Target == compiler.TargetSegaCD {
+	if res.Target == compiler.Target32X {
+		var mainCode, masterCode, slaveCode int
+		var totalSDRAM uint32
+		if cu != nil {
+			mainCode = len(cu.Code)
+		}
+		if res.SH2Linked != nil {
+			masterCode = len(res.SH2Linked.Master.Code)
+			slaveCode = len(res.SH2Linked.Slave.Code)
+			totalSDRAM = res.SH2Linked.TotalSDRAM
+		}
+		writef(stdout, "Built %s (%s/%s, %d bytes; m68k_code=%d sh2_master=%d sh2_slave=%d sdram=%d B)\n",
+			resolvedOut, res.Target, res.S32XMode, len(res.ROM), mainCode, masterCode, slaveCode, totalSDRAM)
+	} else if res.Target == compiler.TargetSegaCD {
 		launchPath = res.CUEPath
 		if res.SegaCDMode == compiler.SegaCDModeDualCPU && res.MainWRAMProfile != nil && res.SubPRGRAMProfile != nil {
 			mp := res.MainWRAMProfile
@@ -171,9 +221,15 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		writef(stdout, "Built %s (%d bytes; code=%d rodata=%d data=%d bss=%d stack~=%d)\n",
 			resolvedOut, len(res.ROM), len(cu.Code), len(cu.Rodata), len(cu.Data), cu.BSSSize, cu.StackBytes)
 	}
-	writef(stdout, "Launching %s %s\n", emuBin, launchPath)
 
-	cmd := exec.Command(emuBin, launchPath)
+	var cmd *exec.Cmd
+	if retroCore != "" {
+		writef(stdout, "Launching %s -L %s %s\n", emuBin, retroCore, launchPath)
+		cmd = exec.Command(emuBin, "-L", retroCore, launchPath)
+	} else {
+		writef(stdout, "Launching %s %s\n", emuBin, launchPath)
+		cmd = exec.Command(emuBin, launchPath)
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if useUniversalBIOS && res.Target == compiler.TargetSegaCD {
@@ -228,6 +284,7 @@ func detectEmulator() string {
 		"retroarch",
 		"/Applications/blastem/blastem",
 		"/Applications/ares.app/Contents/MacOS/ares",
+		"/Applications/RetroArch.app/Contents/MacOS/RetroArch",
 	}
 	for _, c := range candidates {
 		if strings.HasPrefix(c, "/") {
@@ -241,4 +298,45 @@ func detectEmulator() string {
 		}
 	}
 	return ""
+}
+
+// detect32XEmulator detects a Sega 32X-capable emulator: prefers ares, then
+// RetroArch paired with an installed picodrive_libretro core.
+func detect32XEmulator() (emuBin, corePath string) {
+	aresCandidates := []string{
+		"ares",
+		"/Applications/ares.app/Contents/MacOS/ares",
+	}
+	for _, c := range aresCandidates {
+		if strings.HasPrefix(c, "/") {
+			if st, err := os.Stat(c); err == nil && !st.IsDir() {
+				return c, ""
+			}
+			continue
+		}
+		if p, err := exec.LookPath(c); err == nil {
+			return p, ""
+		}
+	}
+
+	picoCore := libretro.Default32XCorePath()
+	if picoCore == "" {
+		return "", ""
+	}
+	retroCandidates := []string{
+		"retroarch",
+		"/Applications/RetroArch.app/Contents/MacOS/RetroArch",
+	}
+	for _, c := range retroCandidates {
+		if strings.HasPrefix(c, "/") {
+			if st, err := os.Stat(c); err == nil && !st.IsDir() {
+				return c, picoCore
+			}
+			continue
+		}
+		if p, err := exec.LookPath(c); err == nil {
+			return p, picoCore
+		}
+	}
+	return "", ""
 }

@@ -14,8 +14,14 @@
 
 package target
 
-// Name returns the canonical target profile name ("segacd" or "megadrive").
+// Name returns the canonical target profile name ("32xcd", "32x", "segacd", or "megadrive").
 func Name() string {
+	if Is32XCD {
+		return "32xcd"
+	}
+	if Is32X {
+		return "32x"
+	}
 	if IsSegaCD {
 		return "segacd"
 	}

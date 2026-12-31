@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !chibiten_md && !chibiten_scd_sub
+//go:build !chibiten_md && !chibiten_scd_sub && !chibiten_target_32x && !chibiten_cpu_sh2
 
 package target
 
@@ -28,9 +28,9 @@ func TestDesktopTargetSwitching(t *testing.T) {
 	if err := SetDesktopTarget("md"); err != nil {
 		t.Fatalf("SetDesktopTarget(md): %v", err)
 	}
-	if IsConsole || !IsMegaDrive || IsSegaCD || HasCDDA || HasDisc || HasPCM || HasASIC || HasBackupRAM {
-		t.Fatalf("unexpected md flags: console=%v md=%v scd=%v cdda=%v disc=%v pcm=%v asic=%v bram=%v",
-			IsConsole, IsMegaDrive, IsSegaCD, HasCDDA, HasDisc, HasPCM, HasASIC, HasBackupRAM)
+	if IsConsole || !IsMegaDrive || IsSegaCD || Is32X || Is32XCD || HasCDDA || HasDisc || HasPCM || HasASIC || HasBackupRAM || Has32X || HasSuperVDP || HasPWM {
+		t.Fatalf("unexpected md flags: console=%v md=%v scd=%v 32x=%v 32xcd=%v has32x=%v svdp=%v pwm=%v",
+			IsConsole, IsMegaDrive, IsSegaCD, Is32X, Is32XCD, Has32X, HasSuperVDP, HasPWM)
 	}
 	if Name() != "megadrive" {
 		t.Fatalf("Name() = %q, want megadrive", Name())
@@ -40,13 +40,37 @@ func TestDesktopTargetSwitching(t *testing.T) {
 		if err := SetDesktopTarget(alias); err != nil {
 			t.Fatalf("SetDesktopTarget(%q): %v", alias, err)
 		}
-		if IsConsole || IsMegaDrive || !IsSegaCD || !HasCDDA || !HasDisc || !HasPCM || !HasASIC || !HasBackupRAM {
-			t.Fatalf("unexpected %s flags: console=%v md=%v scd=%v cdda=%v disc=%v pcm=%v asic=%v bram=%v",
-				alias, IsConsole, IsMegaDrive, IsSegaCD, HasCDDA, HasDisc, HasPCM, HasASIC, HasBackupRAM)
+		if IsConsole || IsMegaDrive || !IsSegaCD || Is32X || Is32XCD || !HasCDDA || !HasDisc || !HasPCM || !HasASIC || !HasBackupRAM || Has32X || HasSuperVDP || HasPWM {
+			t.Fatalf("unexpected %s flags: console=%v md=%v scd=%v 32x=%v has32x=%v",
+				alias, IsConsole, IsMegaDrive, IsSegaCD, Is32X, Has32X)
 		}
 		if Name() != "segacd" {
 			t.Fatalf("Name() = %q, want segacd", Name())
 		}
+	}
+
+	for _, alias := range []string{"32x", "m32x", "Mega32X"} {
+		if err := SetDesktopTarget(alias); err != nil {
+			t.Fatalf("SetDesktopTarget(%q): %v", alias, err)
+		}
+		if IsConsole || IsMegaDrive || IsSegaCD || !Is32X || Is32XCD || HasCDDA || HasDisc || HasPCM || HasASIC || HasBackupRAM || !Has32X || !HasSuperVDP || !HasPWM {
+			t.Fatalf("unexpected %s flags: console=%v md=%v scd=%v 32x=%v 32xcd=%v has32x=%v svdp=%v pwm=%v",
+				alias, IsConsole, IsMegaDrive, IsSegaCD, Is32X, Is32XCD, Has32X, HasSuperVDP, HasPWM)
+		}
+		if Name() != "32x" {
+			t.Fatalf("Name() = %q, want 32x", Name())
+		}
+	}
+
+	if err := SetDesktopTarget("32xcd"); err != nil {
+		t.Fatalf("SetDesktopTarget(32xcd): %v", err)
+	}
+	if IsConsole || IsMegaDrive || !IsSegaCD || !Is32X || !Is32XCD || !HasCDDA || !HasDisc || !HasPCM || !HasASIC || !HasBackupRAM || !Has32X || !HasSuperVDP || !HasPWM {
+		t.Fatalf("unexpected 32xcd flags: console=%v md=%v scd=%v 32x=%v 32xcd=%v has32x=%v",
+			IsConsole, IsMegaDrive, IsSegaCD, Is32X, Is32XCD, Has32X)
+	}
+	if Name() != "32xcd" {
+		t.Fatalf("Name() = %q, want 32xcd", Name())
 	}
 
 	if err := SetDesktopTarget("bogus"); err == nil {
