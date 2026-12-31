@@ -78,7 +78,7 @@ const (
 const (
 	SH2IOBase      uint32 = 0x20004000
 	SH2IntMask     uint32 = 0x20004000 // Bits 15=FM, 7=ADEN, 3=VEN, 2=HEN, 1=CEN, 0=PEN
-	SH2IntCtrl     uint32 = 0x20004002 // Doorbell / Standby control (INTM/INTS)
+	SH2IntCtrl     uint32 = 0x20004002 // Boot-ROM-only Standby Change Register (application writes prohibited)
 	SH2DREQCtrl    uint32 = 0x20004006 // SH-2 DREQ Control (68S, FULL, EMPTY)
 	SH2DREQSrcH    uint32 = 0x20004008
 	SH2DREQSrcL    uint32 = 0x2000400A
@@ -146,7 +146,8 @@ const (
 	CtrlRES  uint16 = 1 << 1
 	CtrlFM   uint16 = 1 << 15
 
-	// Doorbell interrupt bits in RegIntCtrl (0xA15102) and SH2IntCtrl (0x20004002).
+	// Doorbell interrupt bits in Main-68K RegIntCtrl (0xA15102).
+	// SH-2 0x20004002 is the Boot-ROM-only Standby Change Register and must not be written by apps.
 	IntCtrlINTM uint16 = 1 << 0 // Trigger Master SH-2 CMD interrupt
 	IntCtrlINTS uint16 = 1 << 1 // Trigger Slave SH-2 CMD interrupt
 

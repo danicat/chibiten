@@ -132,13 +132,8 @@ func (c *checkerState) checkS32XRunCall(pkg *packages.Package, caller *types.Fun
 	if instIdent != nil {
 		if inst, ok := pkg.TypesInfo.Instances[instIdent]; ok && inst.TypeArgs != nil && inst.TypeArgs.Len() >= 1 {
 			ft := inst.TypeArgs.At(0)
-			layout, err := Check32XFrameStateType(ft, 0)
-			if err != nil {
+			if _, err := Check32XFrameStateType(ft, 0); err != nil {
 				c.addDiag(pkg.Fset, call.Pos(), CHB060, err.Error())
-			} else if layout.Size > 0 {
-				c.addDiag(pkg.Fset, call.Pos(), CHB060,
-					fmt.Sprintf("console s32x.%s does not yet transport non-empty FrameState %s (%d bytes) across 68K/SH-2; use struct{} with COMM4..7 payloads and uncached 0x26xxxxxx mailboxes",
-						callee.Name(), ft.String(), layout.Size))
 			}
 		}
 	}

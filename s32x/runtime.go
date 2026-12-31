@@ -186,6 +186,16 @@ func (c *MasterContext) DREQChecksum() uint16 {
 	return c.platformDREQChecksum()
 }
 
+// DispatchSlave wakes Slave SH-2 via COMM2 to begin its parallel Render pass.
+// Call DispatchSlave after any framebuffer Auto-Fill clear or VDP mode setup
+// so Master and Slave render split bands in parallel without racing on the
+// framebuffer. Calling DispatchSlave more than once per frame is a no-op; if
+// MasterApp.Render does not call it, RunMaster dispatches Slave automatically
+// after Render returns.
+func (c *MasterContext) DispatchSlave() {
+	c.platformDispatchSlave()
+}
+
 // SlaveContext provides Slave SH-2 access to the resolved SDRAM MemoryPlan,
 // the 32X FrameSurface, the COMM2 job token, and COMM4..7 payloads.
 type SlaveContext struct {

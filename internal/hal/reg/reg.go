@@ -125,3 +125,14 @@ func MakeString(addr, length uint32) string {
 	_ = addr
 	panic("internal/hal/reg: MakeString called without chibiten_md target")
 }
+
+// MakeBytes constructs a []byte slice header {ptr: addr, len: length, cap: length}
+// on console targets (e.g. uncached 32X SDRAM 0x26xxxxxx). On desktop/host builds,
+// non-empty calls fail fast because raw 32-bit hardware addresses are not valid Go pointers.
+func MakeBytes(addr, length uint32) []byte {
+	if length == 0 {
+		return nil
+	}
+	_ = addr
+	panic("internal/hal/reg: MakeBytes called without console target")
+}

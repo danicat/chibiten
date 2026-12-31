@@ -260,8 +260,11 @@ func TestCOMMHandshakeAndDoorbells(t *testing.T) {
 	}
 
 	DispatchMasterToSlave(0x0042)
-	if bus.intsSH2 != 1 {
-		t.Fatalf("expected 1 INTS doorbell from Master SH-2, got %d", bus.intsSH2)
+	if bus.intmSH2 != 0 || bus.intsSH2 != 0 {
+		t.Fatalf("DispatchMasterToSlave must never write Boot-ROM-only SH-2 0x20004002, got intmSH2=%d intsSH2=%d", bus.intmSH2, bus.intsSH2)
+	}
+	if ReadCOMMSH2(COMMMasterToSlave) != 0x0042 {
+		t.Fatalf("COMM2 = 0x%04X, want 0x0042", ReadCOMMSH2(COMMMasterToSlave))
 	}
 
 	job, err := WaitSlaveJob(0, 10)

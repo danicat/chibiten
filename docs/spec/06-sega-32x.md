@@ -153,7 +153,7 @@ The 32X VDP provides two 128 KB DRAM framebuffers (`FB0`/`FB1`) swapped on VBlan
    - `COMM2` (`0x20004024`): Master SH-2 -> Slave SH-2 job dispatch / frame barrier.
    - `COMM3` (`0x20004026`): Slave SH-2 -> Master SH-2 completion ack (`"S_OK"` at boot).
    - `COMM4-COMM7`: Inline payload arguments or 32X CD DREQ transfer length/checksum handshakes.
-3. **Doorbell Interrupts**: Writers flip `INTM`/`INTS` (`0xA15102` / `0x20004002`) after updating `COMM` registers to wake a sleeping SH-2 (`SLEEP` instruction) without busy-polling SDRAM.
+3. **Doorbell Interrupts**: Main-68K flips `INTM`/`INTS` (`0xA15102`) after updating `COMM0` to wake a sleeping SH-2 (`SLEEP` instruction) without busy-polling SDRAM. On real 32X silicon, SH-2 `0x20004002` is the Boot-ROM-only Standby Change Register (application writes prohibited), so Master-to-Slave dispatch writes `COMM2` (`0x20004024`) without touching `0x20004002`.
 4. **Shared SDRAM Coherency**: Every cross-CPU struct (`FrameState`, mailboxes, job descriptors) lives in **uncached SDRAM (`0x26000000+`)** aligned to 16-byte cache lines. Bulk read-only buffers read through cached space (`0x06000000+`) must call `dma.Invalidate` before reading newly produced data.
 
 ### 2.6 Known Real-Hardware Traps

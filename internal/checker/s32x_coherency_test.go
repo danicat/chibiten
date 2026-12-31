@@ -177,17 +177,31 @@ func main() {
 		}
 	})
 
-	t.Run("rejects non-empty FrameState on console RunMaster", func(t *testing.T) {
+	t.Run("accepts flat non-empty FrameState on console RunMaster", func(t *testing.T) {
 		res := checkTemp32XPackage(t, `package main
 import "github.com/danicat/chibiten/s32x"
-type Frame struct { Tick uint32 }
+type Frame struct { Tick uint32; Act uint16; LocalT uint16 }
 type app struct{}
 func (*app) Init(*s32x.MasterContext) error { return nil }
 func (*app) Render(*s32x.MasterContext, *Frame) error { return nil }
 func main() { _ = s32x.RunMaster(s32x.Config{}, &app{}) }
 `)
-		if !hasDiagCode(res, CHB060, "does not yet transport non-empty FrameState") {
-			t.Fatalf("expected CHB060 non-empty FrameState diagnostic, got %+v", res.Diagnostics)
+		if hasDiagCode(res, CHB060, "") {
+			t.Fatalf("unexpected CHB060 diagnostic for flat FrameState: %+v", res.Diagnostics)
+		}
+	})
+
+	t.Run("rejects non-flat FrameState on console RunMaster", func(t *testing.T) {
+		res := checkTemp32XPackage(t, `package main
+import "github.com/danicat/chibiten/s32x"
+type Frame struct { Ptr *uint32 }
+type app struct{}
+func (*app) Init(*s32x.MasterContext) error { return nil }
+func (*app) Render(*s32x.MasterContext, *Frame) error { return nil }
+func main() { _ = s32x.RunMaster(s32x.Config{}, &app{}) }
+`)
+		if !hasDiagCode(res, CHB060, "") {
+			t.Fatalf("expected CHB060 diagnostic for non-flat FrameState, got %+v", res.Diagnostics)
 		}
 	})
 

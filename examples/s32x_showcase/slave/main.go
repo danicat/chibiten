@@ -18,11 +18,8 @@ package main
 
 import (
 	"github.com/danicat/chibiten/examples/s32x_showcase/render"
-	hw32x "github.com/danicat/chibiten/hw/32x"
 	"github.com/danicat/chibiten/s32x"
 )
-
-var showcase render.Showcase
 
 func surfaceCfgForAct(act uint16) s32x.SurfaceConfig {
 	switch int(act) {
@@ -50,55 +47,44 @@ func surfaceCfgForAct(act uint16) s32x.SurfaceConfig {
 	}
 }
 
+type slaveSH2App struct {
+	showcase  render.Showcase
+	activeAct uint16
+}
+
+func (a *slaveSH2App) Init(ctx *s32x.SlaveContext) error {
+	_ = ctx
+	a.activeAct = 0xFFFF
+	return nil
+}
+
+func (a *slaveSH2App) Render(ctx *s32x.SlaveContext, frame *render.FrameState) error {
+	surf := ctx.Surface()
+	if surf == nil || frame.Act != a.activeAct {
+		if s, err := s32x.AttachSlaveSurface(surfaceCfgForAct(frame.Act)); err == nil {
+			surf = s
+			a.activeAct = frame.Act
+		}
+	}
+	if surf != nil {
+		a.showcase.RenderSlave(surf, frame)
+	}
+	return nil
+}
+
+var app slaveSH2App
+
 func main() {
-	plan, err := render.ShowcasePlan.Resolve(0)
-	if err != nil {
+	if err := s32x.RunSlave[render.FrameState](s32x.Config{
+		Plan: render.ShowcasePlan,
+		Surface: s32x.SurfaceConfig{
+			Mode:     s32x.ModePacked8,
+			Width:    320,
+			Height:   224,
+			Priority: true,
+		},
+	}, &app); err != nil {
 		for {
 		}
-	}
-
-	mb, err := hw32x.NewSharedMailbox(plan.ExtraMailboxAddr, 64)
-	if err != nil {
-		for {
-		}
-	}
-
-	cachedMirror := uint32(0x06000000) | (plan.ExtraMailboxAddr & 0x0003FFFF)
-	activeAct := uint16(0xFFFF)
-	var surf *s32x.FrameSurface
-
-	var lastJob uint16
-	for {
-		job, err := hw32x.WaitSlaveJob(lastJob, 0)
-		if err != nil {
-			continue
-		}
-		lastJob = job
-
-		// Purge associative cache lines on the cached SDRAM mirror and read
-		// Master's published FrameState from the uncached 0x26xxxxxx mailbox.
-		hw32x.InvalidateCache(cachedMirror, 64)
-		frame := render.FrameState{
-			Act:     mb.Read16(2),
-			LocalT:  mb.Read16(4),
-			DREQSum: mb.Read16(6),
-			DREQOK:  mb.Read16(8),
-		}
-		for i := 0; i < 4; i++ {
-			frame.DREQWord[i] = mb.Read16(uint32(16 + i*2))
-		}
-
-		if surf == nil || frame.Act != activeAct {
-			if s, err := s32x.AttachSlaveSurface(surfaceCfgForAct(frame.Act)); err == nil {
-				surf = s
-				activeAct = frame.Act
-			}
-		}
-
-		if surf != nil {
-			showcase.RenderSlave(surf, &frame)
-		}
-
-		hw32x.AckSlaveToMaster(job)
 	}
 }

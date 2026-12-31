@@ -109,3 +109,12 @@ func BytesDataAddr(b []byte) uint32 {
 func MakeString(addr, length uint32) string {
 	panic("internal/hal/reg.MakeString must be lowered by chibitenc")
 }
+
+// MakeBytes constructs a zero-allocation 12-byte []byte slice header
+// {ptr: addr, len: length, cap: length} pointing directly to memory at addr
+// (e.g. uncached 32X SDRAM 0x26xxxxxx). Lowered directly by chibitenc.
+//
+//go:noinline
+func MakeBytes(addr, length uint32) []byte {
+	panic("internal/hal/reg.MakeBytes must be lowered by chibitenc")
+}

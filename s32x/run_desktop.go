@@ -39,7 +39,8 @@ type mainContextHost struct {
 }
 
 type masterContextHost struct {
-	bus *desktopCommBus
+	bus             *desktopCommBus
+	slaveDispatched bool
 }
 
 type slaveContextHost struct {
@@ -110,6 +111,10 @@ func (c *MasterContext) platformDREQChecksum() uint16 {
 		return 0
 	}
 	return c.host.bus.dreqChecksum
+}
+
+func (c *MasterContext) platformDispatchSlave() {
+	c.host.slaveDispatched = true
 }
 
 func (c *SlaveContext) platformReadPayload(slot uint8) uint16 {
@@ -308,6 +313,7 @@ func (r *HeadlessRunner[F]) Step(pad0, pad1 Button) error {
 	r.bus.comm[0] = cmdToken
 	r.bus.intmCount++
 
+	r.masterCtx.host.slaveDispatched = false
 	if err := r.master.Render(&r.masterCtx, &masterCopy); err != nil {
 		return fmt.Errorf("%w: %v", ErrMasterRenderFailed, err)
 	}
@@ -342,7 +348,6 @@ func (g *desktopGame[F]) Update() error {
 func (g *desktopGame[F]) Draw(screen *chibiten.Screen) {
 	_ = screen
 	if g.runner.surf != nil {
-		g.runner.surf.FlushPalette()
 		_ = g.runner.surf.Flip()
 	}
 }

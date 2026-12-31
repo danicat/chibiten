@@ -117,16 +117,6 @@ func RingSlaveDoorbell68k() {
 	reg.Write16(RegIntCtrl, IntCtrlINTS)
 }
 
-// RingMasterDoorbellSH2 asserts INTM (0x20004002 bit 0) from SH-2 to wake Master SH-2.
-func RingMasterDoorbellSH2() {
-	reg.Write16(SH2IntCtrl, IntCtrlINTM)
-}
-
-// RingSlaveDoorbellSH2 asserts INTS (0x20004002 bit 1) from Master SH-2 to wake Slave SH-2.
-func RingSlaveDoorbellSH2() {
-	reg.Write16(SH2IntCtrl, IntCtrlINTS)
-}
-
 // EnableSH2CMDIRQ enables CMD doorbell interrupts (CEN, bit 1) on the executing
 // SH-2 while preserving FM=1 and existing mask bits.
 func EnableSH2CMDIRQ() {
@@ -155,10 +145,12 @@ func AckMasterToMain(ack uint16) {
 	WriteCOMMSH2(COMMMasterToMain, ack)
 }
 
-// DispatchMasterToSlave writes a job/frame token to COMM2 and rings Slave SH-2's INTS doorbell.
+// DispatchMasterToSlave writes a job/frame token to COMM2 so Slave SH-2 wakes
+// from WaitSlaveJob. On Sega 32X hardware, SH-2 0x20004002 is the Boot-ROM-only
+// Standby Change Register (application writes prohibited); only Main-68K
+// 0xA15102 asserts INTM/INTS doorbells.
 func DispatchMasterToSlave(job uint16) {
 	WriteCOMMSH2(COMMMasterToSlave, job)
-	RingSlaveDoorbellSH2()
 }
 
 // AckSlaveToMaster writes a completion token to COMM3 from Slave SH-2.
@@ -396,8 +388,30 @@ func DREQStop68k() {
 	reg.Write16(RegDREQCtrl, 0)
 }
 
+func dreqBegin68k(wordCount uint16) {
+	// Program DREQ length and assert 68S with RV explicitly cleared (RV=0).
+	reg.Write16(RegDREQCtrl, 0)
+	reg.Write16(RegDREQLen, wordCount)
+	reg.Write16(RegDREQCtrl, DREQCtrl68S&^DREQCtrlRV)
+}
+
+func dreqPushWord68k(w uint16, maxSpins uint32) error {
+	var spins uint32
+	for DREQIsFull68k() {
+		if maxSpins > 0 {
+			spins++
+			if spins >= maxSpins {
+				DREQStop68k()
+				return ErrDREQTimeout
+			}
+		}
+	}
+	reg.Write16(RegDREQFIFO, w)
+	return nil
+}
+
 // DREQStream68kWords streams 16-bit words from Main-68K to SH-2 over the hardware
-// DREQ FIFO (0xA15106..0xA1510E), strictly keeping RV=0 so neither SH-2 stalls.
+// DREQ FIFO (0xA15106..0xA15112), strictly keeping RV=0 so neither SH-2 stalls.
 // On hardware, 32X DREQ transfers are padded to 4-word bursts when needed.
 // Returns a 16-bit additive word checksum of the streamed words.
 func DREQStream68kWords(words []uint16, maxSpins uint32) (uint16, error) {
@@ -405,25 +419,14 @@ func DREQStream68kWords(words []uint16, maxSpins uint32) (uint16, error) {
 	if n == 0 || n > 0xFFFF {
 		return 0, ErrDREQInvalidLength
 	}
-	// Program DREQ length and assert 68S with RV explicitly cleared (RV=0).
-	reg.Write16(RegDREQCtrl, 0)
-	reg.Write16(RegDREQLen, uint16(n))
-	reg.Write16(RegDREQCtrl, DREQCtrl68S&^DREQCtrlRV)
+	dreqBegin68k(uint16(n))
 
 	var checksum uint16
 	for i := 0; i < n; i++ {
-		var spins uint32
-		for DREQIsFull68k() {
-			if maxSpins > 0 {
-				spins++
-				if spins >= maxSpins {
-					DREQStop68k()
-					return checksum, ErrDREQTimeout
-				}
-			}
-		}
 		w := words[i]
-		reg.Write16(RegDREQFIFO, w)
+		if err := dreqPushWord68k(w, maxSpins); err != nil {
+			return checksum, err
+		}
 		checksum += w
 	}
 	return checksum, nil
@@ -439,29 +442,19 @@ func DREQStream68kBytes(src []byte, maxSpins uint32) (uint16, error) {
 	if wordCount > 0xFFFF {
 		return 0, ErrDREQInvalidLength
 	}
-	reg.Write16(RegDREQCtrl, 0)
-	reg.Write16(RegDREQLen, uint16(wordCount))
-	reg.Write16(RegDREQCtrl, DREQCtrl68S&^DREQCtrlRV)
+	dreqBegin68k(uint16(wordCount))
 
 	var checksum uint16
 	for i := 0; i < len(src); i += 2 {
-		var spins uint32
-		for DREQIsFull68k() {
-			if maxSpins > 0 {
-				spins++
-				if spins >= maxSpins {
-					DREQStop68k()
-					return checksum, ErrDREQTimeout
-				}
-			}
-		}
 		hi := uint16(src[i]) << 8
 		var lo uint16
 		if i+1 < len(src) {
 			lo = uint16(src[i+1])
 		}
 		w := hi | lo
-		reg.Write16(RegDREQFIFO, w)
+		if err := dreqPushWord68k(w, maxSpins); err != nil {
+			return checksum, err
+		}
 		checksum += w
 	}
 	return checksum, nil
@@ -520,4 +513,28 @@ func DREQDrainSH2Words(dstAddr uint32, wordCount uint16) (uint16, error) {
 		InvalidateCache(dstAddr, uint32(wordCount)*2)
 	}
 	return checksum, nil
+}
+
+// DREQRecvSH2Burst drains count (1..4) words from the SH-2 DREQ FIFO into dst,
+// polling SH2DREQCtrl EMPTY (bit 14) up to maxSpins before falling back to
+// direct FIFO reads when a COMM handshake guarantees Main-68K already filled
+// the burst (for emulators such as PicoDrive that leave EMPTY set in CPU-write
+// FIFO mode).
+func DREQRecvSH2Burst(dst *[4]uint16, count uint16, maxSpins uint32) {
+	pollEmpty := true
+	for i := uint16(0); i < count && i < 4; i++ {
+		if pollEmpty {
+			var spins uint32
+			for DREQIsEmptySH2() {
+				if maxSpins > 0 {
+					spins++
+					if spins >= maxSpins {
+						pollEmpty = false
+						break
+					}
+				}
+			}
+		}
+		dst[i] = reg.Read16(SH2DREQFIFO)
+	}
 }

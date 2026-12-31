@@ -1650,6 +1650,25 @@ func (fb *funcBuilder) tryLowerRegIntrinsic(call *ast.CallExpr) (*Value, bool, e
 		fb.storeStructField(strAddr, strT, 1, fb.convertIfNeeded(lenVal, strT.Fields[1].Type))
 		return strAddr, true, nil
 
+	case "MakeBytes":
+		if len(call.Args) != 2 {
+			return nil, true, fmt.Errorf("ir: reg.MakeBytes expects 2 arguments, got %d", len(call.Args))
+		}
+		ptrVal, err := fb.lowerExpr(call.Args[0])
+		if err != nil {
+			return nil, true, err
+		}
+		lenVal, err := fb.lowerExpr(call.Args[1])
+		if err != nil {
+			return nil, true, err
+		}
+		sliceT := fb.l.goTypeToIR(types.NewSlice(types.Typ[types.Byte]))
+		_, sliceAddr := fb.allocTemp("__mkbytes", sliceT)
+		fb.storeStructField(sliceAddr, sliceT, 0, fb.convertIfNeeded(ptrVal, sliceT.Fields[0].Type))
+		fb.storeStructField(sliceAddr, sliceT, 1, fb.convertIfNeeded(lenVal, sliceT.Fields[1].Type))
+		fb.storeStructField(sliceAddr, sliceT, 2, fb.convertIfNeeded(lenVal, sliceT.Fields[2].Type))
+		return sliceAddr, true, nil
+
 	case "EmitM68k":
 		if call.Ellipsis.IsValid() {
 			return nil, true, fmt.Errorf("ir: reg.EmitM68k does not support variadic slice expansion")
@@ -2092,11 +2111,408 @@ func (fb *funcBuilder) tryLowerSegaCDRun(call *ast.CallExpr) ([]*Value, []types.
 	return []*Value{callVal}, []types.Type{fb.l.errorType}, true, nil
 }
 
+// checkS32XCrossCPULayout verifies that t is a flat cross-CPU value type with
+// identical binary size and field offsets on both 68000 (2-byte aligned 32-bit)
+// and SH-2 (4-byte aligned 32-bit) so FrameState streamed over DREQ has zero
+// layout skew between Main-68K, Master SH-2, and Slave SH-2.
+func checkS32XCrossCPULayout(t types.Type, path string) (size68k, align68k, sizeSH2, alignSH2 uint32, err error) {
+	if t == nil {
+		return 0, 1, 0, 1, fmt.Errorf("ir: s32x FrameState type must not be nil")
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch u.Kind() {
+		case types.Bool, types.Int8, types.Uint8:
+			return 1, 1, 1, 1, nil
+		case types.Int16, types.Uint16:
+			return 2, 2, 2, 2, nil
+		case types.Int, types.Uint, types.Int32, types.Uint32:
+			return 4, 2, 4, 4, nil
+		default:
+			return 0, 0, 0, 0, fmt.Errorf("ir: s32x FrameState %s uses unsupported basic type %s", path, t.String())
+		}
+	case *types.Array:
+		es68, ea68, esSH, eaSH, err := checkS32XCrossCPULayout(u.Elem(), path+"[]")
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		st68 := AlignUp(es68, ea68)
+		stSH := AlignUp(esSH, eaSH)
+		if st68 != stSH {
+			return 0, 0, 0, 0, fmt.Errorf("ir: s32x FrameState %s array element stride differs between 68K (%d B) and SH-2 (%d B); pad struct to 4-byte multiple", path, st68, stSH)
+		}
+		n := uint32(u.Len())
+		return n * st68, ea68, n * stSH, eaSH, nil
+	case *types.Struct:
+		var off68, offSH uint32
+		maxA68, maxASH := uint32(1), uint32(1)
+		for i := 0; i < u.NumFields(); i++ {
+			f := u.Field(i)
+			fp := f.Name()
+			if path != "" {
+				fp = path + "." + fp
+			}
+			fs68, fa68, fsSH, faSH, err := checkS32XCrossCPULayout(f.Type(), fp)
+			if err != nil {
+				return 0, 0, 0, 0, err
+			}
+			if fs68 >= 2 && fa68 < 2 {
+				fa68 = 2
+			}
+			off68 = AlignUp(off68, fa68)
+			offSH = AlignUp(offSH, faSH)
+			if off68 != offSH {
+				return 0, 0, 0, 0, fmt.Errorf("ir: s32x FrameState field %s has offset %d on 68K vs %d on SH-2; reorder or pad preceding fields so 32-bit fields start on 4-byte boundaries", fp, off68, offSH)
+			}
+			off68 += fs68
+			offSH += fsSH
+			if fa68 > maxA68 {
+				maxA68 = fa68
+			}
+			if faSH > maxASH {
+				maxASH = faSH
+			}
+		}
+		sz68 := AlignUp(off68, maxA68)
+		szSH := AlignUp(offSH, maxASH)
+		if sz68 != szSH {
+			return 0, 0, 0, 0, fmt.Errorf("ir: s32x FrameState %s total size differs between 68K (%d B) and SH-2 (%d B); add trailing padding to a 4-byte multiple", t.String(), sz68, szSH)
+		}
+		return sz68, maxA68, szSH, maxASH, nil
+	default:
+		return 0, 0, 0, 0, fmt.Errorf("ir: s32x FrameState %s contains non-flat type %s", path, t.String())
+	}
+}
+
+func (fb *funcBuilder) tryLowerS32XRun(call *ast.CallExpr) ([]*Value, []types.Type, bool, error) {
+	fun := unwrapASTParen(call.Fun)
+	switch ex := fun.(type) {
+	case *ast.IndexExpr:
+		fun = unwrapASTParen(ex.X)
+	case *ast.IndexListExpr:
+		fun = unwrapASTParen(ex.X)
+	}
+	var instIdent *ast.Ident
+	switch ex := fun.(type) {
+	case *ast.Ident:
+		instIdent = ex
+	case *ast.SelectorExpr:
+		if fb.pkg.TypesInfo.Selections[ex] == nil {
+			instIdent = ex.Sel
+		}
+	}
+	if instIdent == nil {
+		return nil, nil, false, nil
+	}
+	runFn, ok := fb.pkg.TypesInfo.Uses[instIdent].(*types.Func)
+	if !ok || runFn == nil || runFn.Pkg() == nil || !isPkgSuffix(runFn.Pkg().Path(), "/s32x") {
+		return nil, nil, false, nil
+	}
+
+	var hwName string
+	var role string
+	switch runFn.Name() {
+	case "Run":
+		return nil, nil, true, fmt.Errorf("ir: s32x.Run is for desktop/headless runs only; console targets must use s32x.RunMain (Main-68K), s32x.RunMaster (Master SH-2), and s32x.RunSlave (Slave SH-2)")
+	case "RunMain":
+		if fb.l.arch != ArchM68k {
+			return nil, nil, true, fmt.Errorf("ir: s32x.RunMain is only valid on Main-68K target (got %s)", fb.l.arch.String())
+		}
+		hwName = "runMainHW"
+		role = "main"
+	case "RunMaster":
+		if fb.l.arch != ArchSH2Master {
+			return nil, nil, true, fmt.Errorf("ir: s32x.RunMaster is only valid on Master SH-2 target (got %s)", fb.l.arch.String())
+		}
+		hwName = "runMasterHW"
+		role = "master"
+	case "RunSlave":
+		if fb.l.arch != ArchSH2Slave {
+			return nil, nil, true, fmt.Errorf("ir: s32x.RunSlave is only valid on Slave SH-2 target (got %s)", fb.l.arch.String())
+		}
+		hwName = "runSlaveHW"
+		role = "slave"
+	default:
+		return nil, nil, false, nil
+	}
+
+	if len(call.Args) != 2 || call.Ellipsis.IsValid() {
+		return nil, nil, true, fmt.Errorf("ir: s32x.%s expects 2 arguments (cfg, app)", runFn.Name())
+	}
+	inst, ok := fb.pkg.TypesInfo.Instances[instIdent]
+	if !ok || inst.TypeArgs == nil || inst.TypeArgs.Len() < 1 {
+		return nil, nil, true, fmt.Errorf("ir: s32x.%s missing concrete FrameState type argument", runFn.Name())
+	}
+	frameGoT := inst.TypeArgs.At(0)
+	if _, isParam := frameGoT.(*types.TypeParam); isParam {
+		return nil, nil, true, fmt.Errorf("ir: s32x.%s requires a concrete FrameState type argument, got generic type parameter %s", runFn.Name(), frameGoT.String())
+	}
+	if _, _, _, _, err := checkS32XCrossCPULayout(frameGoT, frameGoT.String()); err != nil {
+		return nil, nil, true, err
+	}
+	frameIR := fb.l.goTypeToIR(frameGoT)
+	LayoutType(fb.l.arch, frameIR)
+
+	hwObj := runFn.Pkg().Scope().Lookup(hwName)
+	hwFn, ok := hwObj.(*types.Func)
+	if !ok {
+		return nil, nil, true, fmt.Errorf("ir: s32x package missing internal %s runtime helper", hwName)
+	}
+	hwIR, err := fb.l.ensureFuncLowered(hwFn)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	wantParams := 5
+	if role == "main" {
+		wantParams = 6
+	}
+	if len(hwIR.Params) < wantParams {
+		return nil, nil, true, fmt.Errorf("ir: unexpected %s parameter count %d", hwName, len(hwIR.Params))
+	}
+
+	appArg := call.Args[1]
+	appGoT := fb.pkg.TypesInfo.TypeOf(appArg)
+	if appGoT == nil {
+		return nil, nil, true, fmt.Errorf("ir: s32x.%s app argument missing type", runFn.Name())
+	}
+	if _, isIface := appGoT.Underlying().(*types.Interface); isIface {
+		return nil, nil, true, fmt.Errorf("ir: s32x.%s requires a concrete app type, got interface %s", runFn.Name(), appGoT.String())
+	}
+
+	var appPtr *Value
+	var appElemIR *Type
+	if ptrT, isPtr := appGoT.Underlying().(*types.Pointer); isPtr {
+		v, err := fb.lowerExpr(appArg)
+		if err != nil {
+			return nil, nil, true, err
+		}
+		appPtr = fb.convertIfNeeded(v, PtrType(U8Type))
+		appElemIR = fb.l.goTypeToIR(ptrT.Elem())
+	} else {
+		addr, elemT, err := fb.lowerAggregatePtrOrScalarAddr(appArg)
+		if err != nil {
+			return nil, nil, true, err
+		}
+		appPtr = fb.convertIfNeeded(addr, PtrType(U8Type))
+		appElemIR = elemT
+	}
+
+	buildRecv := func(b *BasicBlock, rawAppPtr *Value, method *types.Func, idxPath []int) *Value {
+		curPtr := b.NewValue(OpConvert, PtrType(appElemIR), rawAppPtr)
+		curType := appElemIR
+		for i := 0; i < len(idxPath)-1; i++ {
+			f := curType.Fields[idxPath[i]]
+			fp := b.NewValue(OpFieldPtr, PtrType(f.Type), curPtr)
+			fp.AuxInt = int64(f.Offset)
+			curPtr = fp
+			curType = f.Type
+			if curType.Kind == TypePtr {
+				curPtr = b.NewValue(OpLoad, curType, curPtr)
+				curType = curType.Elem
+			}
+		}
+		recvIR := fb.l.goTypeToIR(method.Type().(*types.Signature).Recv().Type())
+		if recvIR.Kind == TypePtr {
+			return b.NewValue(OpConvert, recvIR, curPtr)
+		}
+		if recvIR.IsAggregate() {
+			return b.NewValue(OpConvert, PtrType(recvIR), curPtr)
+		}
+		return b.NewValue(OpLoad, recvIR, curPtr)
+	}
+
+	initObj, initIdx, _ := types.LookupFieldOrMethod(appGoT, true, fb.pkg.Types, "Init")
+	initGoFn, ok := initObj.(*types.Func)
+	if !ok {
+		return nil, nil, true, fmt.Errorf("ir: %s missing Init method for s32x.%s", appGoT.String(), runFn.Name())
+	}
+	initIR, err := fb.l.ensureFuncLowered(initGoFn)
+	if err != nil {
+		return nil, nil, true, err
+	}
+
+	fb.l.litCounter++
+	seqID := fb.l.litCounter
+
+	initFnT := hwIR.Params[3].Type
+	initWrap := &Func{
+		Name: fmt.Sprintf("__s32x_%s_init_%d", role, seqID),
+		Params: []Param{
+			{Name: "app", Type: initFnT.Params[0]},
+			{Name: "ctx", Type: initFnT.Params[1]},
+		},
+		Results: []*Type{I32Type},
+	}
+	{
+		b := initWrap.NewBlock("entry")
+		pApp := b.NewValue(OpParam, initFnT.Params[0])
+		pApp.AuxInt = 0
+		pCtx := b.NewValue(OpParam, initFnT.Params[1])
+		pCtx.AuxInt = 1
+		recv := buildRecv(b, pApp, initGoFn, initIdx)
+		res := b.NewValue(OpCall, I32Type, recv, pCtx)
+		res.AuxSymbol = initIR.Name
+		b.Term = Terminator{Kind: TermRet, Results: []*Value{res}}
+		fb.l.unit.Funcs = append(fb.l.unit.Funcs, initWrap)
+	}
+
+	cfgPtr, _, err := fb.lowerAggregatePtr(call.Args[0])
+	if err != nil {
+		return nil, nil, true, err
+	}
+	initRef := fb.cur.NewValue(OpAddrFunc, initFnT)
+	initRef.AuxSymbol = initWrap.Name
+
+	if role == "main" {
+		updObj, updIdx, _ := types.LookupFieldOrMethod(appGoT, true, fb.pkg.Types, "Update")
+		updGoFn, ok := updObj.(*types.Func)
+		if !ok {
+			return nil, nil, true, fmt.Errorf("ir: %s missing Update method for s32x.RunMain", appGoT.String())
+		}
+		drawObj, drawIdx, _ := types.LookupFieldOrMethod(appGoT, true, fb.pkg.Types, "Draw")
+		drawGoFn, ok := drawObj.(*types.Func)
+		if !ok {
+			return nil, nil, true, fmt.Errorf("ir: %s missing Draw method for s32x.RunMain", appGoT.String())
+		}
+		updIR, err := fb.l.ensureFuncLowered(updGoFn)
+		if err != nil {
+			return nil, nil, true, err
+		}
+		drawIR, err := fb.l.ensureFuncLowered(drawGoFn)
+		if err != nil {
+			return nil, nil, true, err
+		}
+
+		updFnT := hwIR.Params[4].Type
+		updWrap := &Func{
+			Name: fmt.Sprintf("__s32x_main_update_%d", seqID),
+			Params: []Param{
+				{Name: "app", Type: updFnT.Params[0]},
+				{Name: "ctx", Type: updFnT.Params[1]},
+				{Name: "in", Type: updFnT.Params[2]},
+				{Name: "addr", Type: updFnT.Params[3]},
+			},
+			Results: []*Type{I32Type},
+		}
+		{
+			b := updWrap.NewBlock("entry")
+			pApp := b.NewValue(OpParam, updFnT.Params[0])
+			pApp.AuxInt = 0
+			pCtx := b.NewValue(OpParam, updFnT.Params[1])
+			pCtx.AuxInt = 1
+			pIn := b.NewValue(OpParamAddr, PtrType(updFnT.Params[2]))
+			pIn.AuxInt = 2
+			pAddr := b.NewValue(OpParam, updFnT.Params[3])
+			pAddr.AuxInt = 3
+			recv := buildRecv(b, pApp, updGoFn, updIdx)
+			framePtr := b.NewValue(OpConvert, PtrType(frameIR), pAddr)
+			res := b.NewValue(OpCall, I32Type, recv, pCtx, pIn, framePtr)
+			res.AuxSymbol = updIR.Name
+			b.Term = Terminator{Kind: TermRet, Results: []*Value{res}}
+			fb.l.unit.Funcs = append(fb.l.unit.Funcs, updWrap)
+		}
+
+		drawFnT := hwIR.Params[5].Type
+		drawWrap := &Func{
+			Name: fmt.Sprintf("__s32x_main_draw_%d", seqID),
+			Params: []Param{
+				{Name: "app", Type: drawFnT.Params[0]},
+				{Name: "ctx", Type: drawFnT.Params[1]},
+				{Name: "addr", Type: drawFnT.Params[2]},
+			},
+		}
+		{
+			b := drawWrap.NewBlock("entry")
+			pApp := b.NewValue(OpParam, drawFnT.Params[0])
+			pApp.AuxInt = 0
+			pCtx := b.NewValue(OpParam, drawFnT.Params[1])
+			pCtx.AuxInt = 1
+			pAddr := b.NewValue(OpParam, drawFnT.Params[2])
+			pAddr.AuxInt = 2
+			recv := buildRecv(b, pApp, drawGoFn, drawIdx)
+			framePtr := b.NewValue(OpConvert, PtrType(frameIR), pAddr)
+			c := b.NewValue(OpCall, VoidType, recv, pCtx, framePtr)
+			c.AuxSymbol = drawIR.Name
+			b.Term = Terminator{Kind: TermRet}
+			fb.l.unit.Funcs = append(fb.l.unit.Funcs, drawWrap)
+		}
+
+		updRef := fb.cur.NewValue(OpAddrFunc, updFnT)
+		updRef.AuxSymbol = updWrap.Name
+		drawRef := fb.cur.NewValue(OpAddrFunc, drawFnT)
+		drawRef.AuxSymbol = drawWrap.Name
+
+		callVal := fb.cur.NewValue(OpCall, I32Type,
+			cfgPtr,
+			fb.cur.ConstInt(U32Type, int64(frameIR.Size)),
+			appPtr,
+			initRef,
+			updRef,
+			drawRef,
+		)
+		callVal.AuxSymbol = hwIR.Name
+		return []*Value{callVal}, []types.Type{fb.l.errorType}, true, nil
+	}
+
+	// Master or Slave SH-2: Init + Render.
+	renObj, renIdx, _ := types.LookupFieldOrMethod(appGoT, true, fb.pkg.Types, "Render")
+	renGoFn, ok := renObj.(*types.Func)
+	if !ok {
+		return nil, nil, true, fmt.Errorf("ir: %s missing Render method for s32x.%s", appGoT.String(), runFn.Name())
+	}
+	renIR, err := fb.l.ensureFuncLowered(renGoFn)
+	if err != nil {
+		return nil, nil, true, err
+	}
+
+	renFnT := hwIR.Params[4].Type
+	renWrap := &Func{
+		Name: fmt.Sprintf("__s32x_%s_render_%d", role, seqID),
+		Params: []Param{
+			{Name: "app", Type: renFnT.Params[0]},
+			{Name: "ctx", Type: renFnT.Params[1]},
+			{Name: "addr", Type: renFnT.Params[2]},
+		},
+		Results: []*Type{I32Type},
+	}
+	{
+		b := renWrap.NewBlock("entry")
+		pApp := b.NewValue(OpParam, renFnT.Params[0])
+		pApp.AuxInt = 0
+		pCtx := b.NewValue(OpParam, renFnT.Params[1])
+		pCtx.AuxInt = 1
+		pAddr := b.NewValue(OpParam, renFnT.Params[2])
+		pAddr.AuxInt = 2
+		recv := buildRecv(b, pApp, renGoFn, renIdx)
+		framePtr := b.NewValue(OpConvert, PtrType(frameIR), pAddr)
+		res := b.NewValue(OpCall, I32Type, recv, pCtx, framePtr)
+		res.AuxSymbol = renIR.Name
+		b.Term = Terminator{Kind: TermRet, Results: []*Value{res}}
+		fb.l.unit.Funcs = append(fb.l.unit.Funcs, renWrap)
+	}
+
+	renRef := fb.cur.NewValue(OpAddrFunc, renFnT)
+	renRef.AuxSymbol = renWrap.Name
+
+	callVal := fb.cur.NewValue(OpCall, I32Type,
+		cfgPtr,
+		fb.cur.ConstInt(U32Type, int64(frameIR.Size)),
+		appPtr,
+		initRef,
+		renRef,
+	)
+	callVal.AuxSymbol = hwIR.Name
+	return []*Value{callVal}, []types.Type{fb.l.errorType}, true, nil
+}
+
 func (fb *funcBuilder) lowerCallValues(call *ast.CallExpr) ([]*Value, []types.Type, error) {
 	if vals, goResTypes, handled, err := fb.tryLowerZ80Launch(call); handled {
 		return vals, goResTypes, err
 	}
 	if vals, goResTypes, handled, err := fb.tryLowerSegaCDRun(call); handled {
+		return vals, goResTypes, err
+	}
+	if vals, goResTypes, handled, err := fb.tryLowerS32XRun(call); handled {
 		return vals, goResTypes, err
 	}
 	if vals, goResTypes, handled, err := fb.tryLowerEbitenCall(call); handled {

@@ -93,8 +93,6 @@ func ReadCOMMSH2(idx COMMIndex) uint16                     { return m32x.ReadCOM
 func WriteCOMMSH2(idx COMMIndex, val uint16)               { m32x.WriteCOMMSH2(idx, val) }
 func RingMasterDoorbell68k()                               { m32x.RingMasterDoorbell68k() }
 func RingSlaveDoorbell68k()                                { m32x.RingSlaveDoorbell68k() }
-func RingMasterDoorbellSH2()                               { m32x.RingMasterDoorbellSH2() }
-func RingSlaveDoorbellSH2()                                { m32x.RingSlaveDoorbellSH2() }
 func EnableSH2CMDIRQ()                                     { m32x.EnableSH2CMDIRQ() }
 func ClearSH2CMDIRQ()                                      { m32x.ClearSH2CMDIRQ() }
 func ClearSH2VBlankIRQ()                                   { m32x.ClearSH2VBlankIRQ() }

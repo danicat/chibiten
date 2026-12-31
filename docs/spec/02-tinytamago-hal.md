@@ -219,7 +219,7 @@ Mapped at `0xA15100-0xA153FF` on 68000 and `0x20004000-0x200043FF` (uncached I/O
   - `ADEN` (bit 0): Enables 32X hardware.
   - `RES` (bit 1): Resets Master and Slave SH-2 when `0`; releases when `1`.
   - `FM` (bit 15): Grants 32X VDP and 256-entry Palette CRAM access to SH-2 (`1`) or 68000 (`0`).
-- **`0xA15102` (`0x20004002`) Interrupt Control**: Triggers CMD interrupt (`INTM`/`INTS`) on Master and/or Slave SH-2 as a doorbell wakeup.
+- **`0xA15102` Interrupt Control (Main-68K only)**: Triggers CMD interrupt (`INTM`/`INTS`) on Master and/or Slave SH-2 as a doorbell wakeup (SH-2 `0x20004002` is the Boot-ROM-only Standby Change Register and must not be written by applications).
 - **`0xA15104` Bank Set**: Maps a 1 MB Cartridge ROM slice into `0x900000-0x9FFFFF` for 68000.
 - **`0xA15106-0xA1510E` DREQ DMA FIFO**: Streams data from 68000 / Cart ROM to SH-2 DMAC when `RV` (`0xA15107` bit 0) allows MD ROM access.
 - **`0xA15120-0xA1512E` (`0x20004020-0x2000402E`) `COMM0-COMM7`**: Eight 16-bit shared communication registers visible to 68000, Master SH-2, and Slave SH-2 for v2 mailbox doorbells and boot handshakes.

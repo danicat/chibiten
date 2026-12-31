@@ -87,6 +87,8 @@ func (a *testMasterApp) Render(ctx *MasterContext, frame *testFrameState) error 
 		a.sawDREQ = append(a.sawDREQ, d)
 	}
 	// Render upper half (y = 0..111) if surface is configured.
+	ctx.DispatchSlave()
+	ctx.DispatchSlave() // idempotent
 	if surf := ctx.Surface(); surf != nil {
 		for y := 0; y < surf.Height()/2; y++ {
 			for x := 0; x < surf.Width(); x++ {

@@ -444,7 +444,7 @@ func isIntrinsicFuncDecl(pkgPath, name string) bool {
 		switch name {
 		case "Read8", "Write8", "Read16", "Write16", "Read32", "Write32",
 			"Nop", "DisableInterrupts", "EnableInterrupts", "WaitVBlank",
-			"StringDataAddr", "BytesDataAddr", "MakeString", "EmitM68k", "Asm":
+			"StringDataAddr", "BytesDataAddr", "MakeString", "MakeBytes", "EmitM68k", "Asm":
 			return true
 		}
 	}
@@ -464,6 +464,12 @@ func isIntrinsicFuncDecl(pkgPath, name string) bool {
 	if isPkgSuffix(pkgPath, "/segacd") {
 		switch name {
 		case "Run", "RunMain", "RunSub":
+			return true
+		}
+	}
+	if isPkgSuffix(pkgPath, "/s32x") {
+		switch name {
+		case "Run", "RunMain", "RunMaster", "RunSlave":
 			return true
 		}
 	}
@@ -599,6 +605,10 @@ func (l *lowerer) collectInterfaceImpls() error {
 					if fn := resolveCalledFunc(p, node); fn != nil {
 						if fn.Pkg() != nil && isPkgSuffix(fn.Pkg().Path(), "/segacd") &&
 							(fn.Name() == "Run" || fn.Name() == "RunMain" || fn.Name() == "RunSub") {
+							break
+						}
+						if fn.Pkg() != nil && isPkgSuffix(fn.Pkg().Path(), "/s32x") &&
+							(fn.Name() == "Run" || fn.Name() == "RunMain" || fn.Name() == "RunMaster" || fn.Name() == "RunSlave") {
 							break
 						}
 						if sig, ok := fn.Type().(*types.Signature); ok && sig.Params() != nil {

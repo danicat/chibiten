@@ -17,14 +17,25 @@
 package s32x
 
 import (
-	"unsafe"
-
 	"github.com/danicat/chibiten/internal/hal/m32x"
 	"github.com/danicat/chibiten/internal/hal/md"
 	"github.com/danicat/chibiten/internal/hal/reg"
 )
 
-type mainContextHost struct{}
+const (
+	mainFrameBufCap = 1024
+	mainDREQBufCap  = 2048
+)
+
+var (
+	mainFrameBuf [mainFrameBufCap]byte
+	mainDREQBuf  [mainDREQBufCap]byte
+)
+
+type mainContextHost struct {
+	dreqLen      uint32
+	dreqChecksum uint16
+}
 type masterContextHost struct{}
 type slaveContextHost struct{}
 
@@ -37,8 +48,24 @@ func (c *MainContext) platformReadPayload(slot uint8) uint16 {
 }
 
 func (c *MainContext) platformStreamDREQ(data []byte) (uint16, error) {
-	_ = data
-	return 0, ErrNotSupported
+	if len(data) > mainDREQBufCap {
+		return 0, ErrDREQStreamOverflow
+	}
+	var sum uint16
+	for i := 0; i < len(data); i++ {
+		mainDREQBuf[i] = data[i]
+	}
+	for i := 0; i < len(data); i += 2 {
+		hi := uint16(data[i]) << 8
+		var lo uint16
+		if i+1 < len(data) {
+			lo = uint16(data[i+1])
+		}
+		sum += hi | lo
+	}
+	c.host.dreqLen = uint32(len(data))
+	c.host.dreqChecksum = sum
+	return sum, nil
 }
 
 func (c *MasterContext) platformReadPayload(slot uint8) uint16 {
@@ -50,8 +77,9 @@ func (c *MasterContext) platformWritePayload(slot uint8, val uint16) {
 	_, _ = slot, val
 }
 
-func (c *MasterContext) platformDREQData() []byte   { return nil }
+func (c *MasterContext) platformDREQData() []byte     { return nil }
 func (c *MasterContext) platformDREQChecksum() uint16 { return 0 }
+func (c *MasterContext) platformDispatchSlave()       {}
 
 func (c *SlaveContext) platformReadPayload(slot uint8) uint16 {
 	_ = slot
@@ -66,34 +94,79 @@ func waitVBlankEdge68k() {
 	}
 }
 
-// RunMain executes MainApp[F] on the Sega 32X Main-68K CPU.
-// Validates the 256 KB SDRAM MemoryPlan before entering the VBlank frame loop,
-// polling Mega Drive joypads and coordinating with Master SH-2 over COMM0/COMM1
-// and INTM doorbells.
-//
-// Console builds currently require a zero-sized FrameState (struct{}) and
-// DMARingBytes == 0; use COMM4..7 payloads and hw/32x DREQ helpers for explicit
-// hardware cross-CPU transfers.
-func RunMain[F any](cfg Config, app MainApp[F]) error {
-	var frame F
-	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 || cfg.Plan.DMARingBytes > 0 {
-		return ErrNotSupported
+func readMainStreamWord(idx, frameWords, totalWords uint16, dreqLen uint32, dreqChecksum uint16, frameSize uint32) uint16 {
+	if idx == 0 {
+		return uint16(dreqLen)
 	}
-	plan, err := cfg.Plan.Resolve(0)
+	if idx == 1 {
+		return dreqChecksum
+	}
+	if idx < 2+frameWords {
+		off := uint32(idx-2) << 1
+		hi := uint16(0)
+		lo := uint16(0)
+		if off < frameSize {
+			hi = uint16(mainFrameBuf[off]) << 8
+		}
+		if off+1 < frameSize {
+			lo = uint16(mainFrameBuf[off+1])
+		}
+		return hi | lo
+	}
+	if idx < totalWords {
+		off := uint32(idx-2-frameWords) << 1
+		hi := uint16(0)
+		lo := uint16(0)
+		if off < dreqLen {
+			hi = uint16(mainDREQBuf[off]) << 8
+		}
+		if off+1 < dreqLen {
+			lo = uint16(mainDREQBuf[off+1])
+		}
+		return hi | lo
+	}
+	return 0
+}
+
+func runMainHW(
+	cfg Config,
+	frameSize uint32,
+	appPtr *uint8,
+	initFn func(*uint8, *MainContext) error,
+	updateFn func(*uint8, *MainContext, InputSnapshot, uint32) error,
+	drawFn func(*uint8, *MainContext, uint32),
+) error {
+	if frameSize > mainFrameBufCap {
+		return ErrFrameStateTooLarge
+	}
+	plan, err := cfg.Plan.Resolve(frameSize)
 	if err != nil {
 		return err
 	}
 	md.InitPads()
 	ctx := MainContext{plan: plan}
-	if err := app.Init(&ctx); err != nil {
-		return ErrMainInitFailed
+	if initFn != nil {
+		if err := initFn(appPtr, &ctx); err != nil {
+			return ErrMainInitFailed
+		}
 	}
+
+	var frameBufAddr uint32
+	if frameSize > 0 {
+		frameBufAddr = reg.BytesDataAddr(mainFrameBuf[:frameSize])
+	}
+	hasStream := frameSize > 0 || plan.DMARingSize > 0
+	frameWords := uint16((frameSize + 1) >> 1)
 
 	var prevPad0, prevPad1 Button
 	var token uint16
+	var burst [4]uint16
 	for {
 		waitVBlankEdge68k()
 		ctx.frameSeq++
+		ctx.host.dreqLen = 0
+		ctx.host.dreqChecksum = 0
+
 		p0, _, _ := md.ReadPad(0)
 		p1, _, _ := md.ReadPad(1)
 		pad0 := Button(p0)
@@ -106,16 +179,66 @@ func RunMain[F any](cfg Config, app MainApp[F]) error {
 		}
 		prevPad0 = pad0
 		prevPad1 = pad1
-		if err := app.Update(&ctx, in, &frame); err != nil {
-			return ErrMainUpdateFailed
+
+		for i := uint32(0); i < frameSize; i++ {
+			mainFrameBuf[i] = 0
 		}
-		token = nextCOMMToken(token)
-		m32x.SendMainToMaster(token)
-		app.Draw(&ctx, &frame)
-		if err := m32x.WaitMainAck(token, 0); err != nil {
-			return err
+		if updateFn != nil {
+			if err := updateFn(appPtr, &ctx, in, frameBufAddr); err != nil {
+				return ErrMainUpdateFailed
+			}
+		}
+
+		if !hasStream {
+			token = nextCOMMToken(token)
+			m32x.SendMainToMaster(token)
+			if drawFn != nil {
+				drawFn(appPtr, &ctx, frameBufAddr)
+			}
+			if err := m32x.WaitMainAck(token, 0); err != nil {
+				return err
+			}
+			continue
+		}
+
+		dreqWords := uint16((ctx.host.dreqLen + 1) >> 1)
+		totalWords := uint16(2) + frameWords + dreqWords
+		for pos := uint16(0); pos < totalWords; pos += 4 {
+			for k := uint16(0); k < 4; k++ {
+				burst[k] = readMainStreamWord(pos+k, frameWords, totalWords, ctx.host.dreqLen, ctx.host.dreqChecksum, frameSize)
+			}
+			_, _ = m32x.DREQStream68kWords(burst[:], 4096)
+			token = nextCOMMToken(token)
+			m32x.SendMainToMaster(token)
+			if pos+4 < totalWords {
+				if err := m32x.WaitMainAck(token, 0); err != nil {
+					return err
+				}
+			} else {
+				// Final burst sent: Master & Slave SH-2 now render in parallel with Main-68K Draw.
+				if drawFn != nil {
+					drawFn(appPtr, &ctx, frameBufAddr)
+				}
+				if err := m32x.WaitMainAck(token, 0); err != nil {
+					return err
+				}
+			}
 		}
 	}
+}
+
+// RunMain executes MainApp[F] on the Sega 32X Main-68K CPU.
+// Validates the 256 KB SDRAM MemoryPlan before entering the VBlank frame loop,
+// polling Mega Drive joypads, streaming FrameState F and optional DREQ payloads
+// over the 68K-to-SH2 DREQ FIFO (RV=0), and coordinating with Master SH-2 over
+// COMM0/COMM1 and INTM doorbells.
+// Lowered directly by chibitenc into runMainHW with exact cross-CPU sizeof(F).
+//
+//go:noinline
+func RunMain[F any](cfg Config, app MainApp[F]) error {
+	_, _ = cfg, app
+	_ = runMainHW
+	panic("s32x.RunMain must be lowered by chibitenc")
 }
 
 // RunMaster is not supported on Main-68K builds.

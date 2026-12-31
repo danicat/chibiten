@@ -17,13 +17,19 @@
 package s32x
 
 import (
-	"unsafe"
-
 	"github.com/danicat/chibiten/internal/hal/m32x"
+	"github.com/danicat/chibiten/internal/hal/reg"
 )
 
 type mainContextHost struct{}
-type masterContextHost struct{}
+
+type masterContextHost struct {
+	cmdToken        uint16
+	slaveDispatched bool
+	dreqLen         uint32
+	dreqChecksum    uint16
+}
+
 type slaveContextHost struct{}
 
 func (c *MainContext) platformWritePayload(slot uint8, val uint16) { _, _ = slot, val }
@@ -41,33 +47,53 @@ func (c *MasterContext) platformWritePayload(slot uint8, val uint16) {
 	m32x.WriteCOMMSH2(m32x.COMMPayload0+m32x.COMMIndex(slot&3), val)
 }
 
-func (c *MasterContext) platformDREQData() []byte     { return nil }
-func (c *MasterContext) platformDREQChecksum() uint16 { return 0 }
+func (c *MasterContext) platformDREQData() []byte {
+	if c.host.dreqLen == 0 || c.plan.DMARingAddr == 0 {
+		return nil
+	}
+	return reg.MakeBytes(c.plan.DMARingAddr, c.host.dreqLen)
+}
+
+func (c *MasterContext) platformDREQChecksum() uint16 {
+	return c.host.dreqChecksum
+}
+
+func (c *MasterContext) platformDispatchSlave() {
+	if c.host.slaveDispatched || c.host.cmdToken == 0 {
+		return
+	}
+	c.host.slaveDispatched = true
+	m32x.DispatchMasterToSlave(c.host.cmdToken)
+}
 
 func (c *SlaveContext) platformReadPayload(slot uint8) uint16 {
 	return m32x.ReadCOMMSH2(m32x.COMMPayload0 + m32x.COMMIndex(slot&3))
 }
 
-// RunMain is not supported on SH-2 builds.
-func RunMain[F any](cfg Config, app MainApp[F]) error {
-	_, _ = cfg, app
-	return ErrNotSupported
+func storeMasterStreamWord(plan ResolvedMemoryPlan, idx, frameWords, totalWords uint16, w uint16, dreqSum *uint16) {
+	if idx < 2 || idx >= totalWords {
+		return
+	}
+	if idx < 2+frameWords {
+		if plan.FrameStateAddr != 0 {
+			reg.Write16(plan.FrameStateAddr+(uint32(idx-2)<<1), w)
+		}
+		return
+	}
+	if plan.DMARingAddr != 0 {
+		reg.Write16(plan.DMARingAddr+(uint32(idx-2-frameWords)<<1), w)
+		*dreqSum += w
+	}
 }
 
-// RunMaster executes MasterApp[F] on the Master SH-2 CPU.
-// Validates the 256 KB SDRAM MemoryPlan, initializes the optional 32X FrameSurface,
-// waits for Main-68K COMM0 frame triggers, dispatches Slave SH-2 via COMM2+INTS,
-// renders Master's pass, waits for Slave ack on COMM3, and acks Main-68K on COMM1.
-//
-// Console builds currently require a zero-sized FrameState (struct{}) and
-// DMARingBytes == 0; use COMM4..7 payloads, uncached 0x26xxxxxx mailboxes, and
-// hw/32x DREQ helpers for explicit hardware cross-CPU transfers.
-func RunMaster[F any](cfg Config, app MasterApp[F]) error {
-	var frame F
-	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 || cfg.Plan.DMARingBytes > 0 {
-		return ErrNotSupported
-	}
-	plan, err := cfg.Plan.Resolve(0)
+func runMasterHW(
+	cfg Config,
+	frameSize uint32,
+	appPtr *uint8,
+	initFn func(*uint8, *MasterContext) error,
+	renderFn func(*uint8, *MasterContext, uint32) error,
+) error {
+	plan, err := cfg.Plan.Resolve(frameSize)
 	if err != nil {
 		return err
 	}
@@ -80,43 +106,83 @@ func RunMaster[F any](cfg Config, app MasterApp[F]) error {
 		surf = s
 	}
 	ctx := MasterContext{plan: plan, surf: surf}
-	if err := app.Init(&ctx); err != nil {
-		return ErrMasterInitFailed
+	if initFn != nil {
+		if err := initFn(appPtr, &ctx); err != nil {
+			return ErrMasterInitFailed
+		}
 	}
 
+	hasStream := frameSize > 0 || plan.DMARingSize > 0
+	frameWords := uint16((frameSize + 1) >> 1)
+
 	var lastCmd uint16
+	var burst [4]uint16
 	for {
 		cmd, err := m32x.WaitMasterCommand(lastCmd, 0)
 		if err != nil {
 			return err
 		}
 		lastCmd = cmd
+
+		ctx.host.dreqLen = 0
+		ctx.host.dreqChecksum = 0
+		if hasStream {
+			m32x.DREQRecvSH2Burst(&burst, 4, 8)
+			dreqLen := uint32(burst[0])
+			if dreqLen > plan.DMARingSize {
+				dreqLen = plan.DMARingSize
+			}
+			dreqWords := uint16((dreqLen + 1) >> 1)
+			totalWords := uint16(2) + frameWords + dreqWords
+			var gotDREQSum uint16
+			storeMasterStreamWord(plan, 2, frameWords, totalWords, burst[2], &gotDREQSum)
+			storeMasterStreamWord(plan, 3, frameWords, totalWords, burst[3], &gotDREQSum)
+
+			for pos := uint16(4); pos < totalWords; pos += 4 {
+				m32x.AckMasterToMain(cmd)
+				cmd, err = m32x.WaitMasterCommand(lastCmd, 0)
+				if err != nil {
+					return err
+				}
+				lastCmd = cmd
+				m32x.DREQRecvSH2Burst(&burst, 4, 8)
+				for k := uint16(0); k < 4; k++ {
+					storeMasterStreamWord(plan, pos+k, frameWords, totalWords, burst[k], &gotDREQSum)
+				}
+			}
+			ctx.host.dreqLen = dreqLen
+			ctx.host.dreqChecksum = gotDREQSum
+		}
+
 		ctx.frameSeq++
-		m32x.DispatchMasterToSlave(cmd)
-		if err := app.Render(&ctx, &frame); err != nil {
-			return ErrMasterRenderFailed
+		ctx.host.cmdToken = cmd
+		ctx.host.slaveDispatched = false
+		if renderFn != nil {
+			if err := renderFn(appPtr, &ctx, plan.FrameStateAddr); err != nil {
+				return ErrMasterRenderFailed
+			}
+		}
+		if !ctx.host.slaveDispatched {
+			ctx.DispatchSlave()
 		}
 		if err := m32x.WaitSlaveAck(cmd, 0); err != nil {
 			return err
 		}
 		if surf != nil {
-			surf.FlushPalette()
 			_ = surf.Flip()
 		}
 		m32x.AckMasterToMain(cmd)
 	}
 }
 
-// RunSlave executes SlaveApp[F] on the Slave SH-2 CPU.
-// Validates the 256 KB SDRAM MemoryPlan, attaches the optional 32X FrameSurface,
-// waits for Master SH-2 COMM2 job tokens, renders Slave's pass, and acknowledges
-// completion on COMM3.
-func RunSlave[F any](cfg Config, app SlaveApp[F]) error {
-	var frame F
-	if unsafe.Sizeof(frame) > 0 || cfg.Plan.FrameStateBytes > 0 || cfg.Plan.DMARingBytes > 0 {
-		return ErrNotSupported
-	}
-	plan, err := cfg.Plan.Resolve(0)
+func runSlaveHW(
+	cfg Config,
+	frameSize uint32,
+	appPtr *uint8,
+	initFn func(*uint8, *SlaveContext) error,
+	renderFn func(*uint8, *SlaveContext, uint32) error,
+) error {
+	plan, err := cfg.Plan.Resolve(frameSize)
 	if err != nil {
 		return err
 	}
@@ -129,8 +195,10 @@ func RunSlave[F any](cfg Config, app SlaveApp[F]) error {
 		surf = s
 	}
 	ctx := SlaveContext{plan: plan, surf: surf}
-	if err := app.Init(&ctx); err != nil {
-		return ErrSlaveInitFailed
+	if initFn != nil {
+		if err := initFn(appPtr, &ctx); err != nil {
+			return ErrSlaveInitFailed
+		}
 	}
 
 	var lastJob uint16
@@ -142,9 +210,46 @@ func RunSlave[F any](cfg Config, app SlaveApp[F]) error {
 		lastJob = job
 		ctx.frameSeq++
 		ctx.jobToken = job
-		if err := app.Render(&ctx, &frame); err != nil {
-			return ErrSlaveRenderFailed
+		if renderFn != nil {
+			if err := renderFn(appPtr, &ctx, plan.FrameStateAddr); err != nil {
+				return ErrSlaveRenderFailed
+			}
 		}
 		m32x.AckSlaveToMaster(job)
 	}
+}
+
+// RunMain is not supported on SH-2 builds.
+func RunMain[F any](cfg Config, app MainApp[F]) error {
+	_, _ = cfg, app
+	return ErrNotSupported
+}
+
+// RunMaster executes MasterApp[F] on the Master SH-2 CPU.
+// Validates the 256 KB SDRAM MemoryPlan, initializes the optional 32X FrameSurface,
+// receives FrameState F and optional DREQ payloads from Main-68K into uncached
+// 0x26xxxxxx SDRAM (plan.FrameStateAddr / plan.DMARingAddr), invokes Render
+// (allowing explicit ctx.DispatchSlave() after Auto-Fill clear), waits for Slave
+// ack on COMM3, flips the framebuffer, and acks Main-68K on COMM1.
+// Lowered directly by chibitenc into runMasterHW with exact cross-CPU sizeof(F).
+//
+//go:noinline
+func RunMaster[F any](cfg Config, app MasterApp[F]) error {
+	_, _ = cfg, app
+	_ = runMasterHW
+	panic("s32x.RunMaster must be lowered by chibitenc")
+}
+
+// RunSlave executes SlaveApp[F] on the Slave SH-2 CPU.
+// Validates the 256 KB SDRAM MemoryPlan, attaches the optional 32X FrameSurface,
+// waits for Master SH-2 COMM2 job tokens, renders Slave's pass reading coherent
+// FrameState F from uncached 0x26xxxxxx SDRAM (plan.FrameStateAddr), and
+// acknowledges completion on COMM3.
+// Lowered directly by chibitenc into runSlaveHW with exact cross-CPU sizeof(F).
+//
+//go:noinline
+func RunSlave[F any](cfg Config, app SlaveApp[F]) error {
+	_, _ = cfg, app
+	_ = runSlaveHW
+	panic("s32x.RunSlave must be lowered by chibitenc")
 }

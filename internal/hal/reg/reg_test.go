@@ -100,6 +100,23 @@ func TestMakeString(t *testing.T) {
 	}()
 }
 
+func TestMakeBytes(t *testing.T) {
+	if got := MakeBytes(0, 0); got != nil {
+		t.Fatalf("MakeBytes(0, 0) = %v, want nil", got)
+	}
+	if got := MakeBytes(0x2603F000, 0); got != nil {
+		t.Fatalf("MakeBytes(0x2603F000, 0) = %v, want nil", got)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("MakeBytes with non-zero length did not panic on host build")
+			}
+		}()
+		_ = MakeBytes(0x2603F000, 16)
+	}()
+}
+
 func TestAsmFailFastAndTestBus(t *testing.T) {
 	prev := SetTestAsmBus(nil)
 	defer SetTestAsmBus(prev)

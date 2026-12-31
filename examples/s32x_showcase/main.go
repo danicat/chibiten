@@ -89,6 +89,7 @@ func (a *desktopMasterApp) Render(ctx *s32x.MasterContext, frame *render.FrameSt
 	if err := a.showcase.PrepareMasterFrame(surf, frame); err != nil {
 		return err
 	}
+	ctx.DispatchSlave()
 	a.showcase.RenderMaster(surf, frame, ctx.Plan())
 	return nil
 }

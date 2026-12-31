@@ -18,31 +18,23 @@ package main
 
 import (
 	"github.com/danicat/chibiten/examples/s32x_showcase/render"
-	hw32x "github.com/danicat/chibiten/hw/32x"
 	"github.com/danicat/chibiten/hw/md"
+	"github.com/danicat/chibiten/s32x"
 )
 
 var (
-	tileStar  [32]byte
-	tileHUD   [32]byte
-	tileGrid  [32]byte
-	dreqWords [4]uint16
+	tileStar [32]byte
+	tileHUD  [32]byte
+	tileGrid [32]byte
 )
 
-func waitVBlankEdge() {
-	for (md.ReadVDPStatus() & 0x08) != 0 {
-	}
-	for (md.ReadVDPStatus() & 0x08) == 0 {
-	}
+type main68kApp struct {
+	tick    uint32
+	scrollB int16
 }
 
-func main() {
-	// Validate the 256 KB SDRAM MemoryPlan at boot before starting 3-CPU sync.
-	if _, err := render.ShowcasePlan.Resolve(0); err != nil {
-		for {
-		}
-	}
-
+func (a *main68kApp) Init(ctx *s32x.MainContext) error {
+	_ = ctx
 	_ = md.ReadVDPStatus()
 	md.VDPRegWrite(0, 0x04)
 	md.VDPRegWrite(1, 0x14) // Display OFF during initial VRAM load
@@ -148,34 +140,48 @@ func main() {
 
 	// Enable Genesis display (H40, VInt masked).
 	md.VDPRegWrite(1, 0x54)
+	return nil
+}
 
-	var scrollB int16
-	var tick uint32
-	var token uint16
-	for {
-		waitVBlankEdge()
+func (a *main68kApp) Update(ctx *s32x.MainContext, in s32x.InputSnapshot, out *render.FrameState) error {
+	_ = in
+	act, localT := render.ActForTick(a.tick)
+	words := render.MakeDREQWords(a.tick)
+	raw := render.PackDREQBytes(words)
+	sum, err := ctx.StreamDREQ(raw[:])
+	if err != nil {
+		return err
+	}
+	ctx.WritePayload(0, uint16(a.tick))
+	ctx.WritePayload(1, uint16((act<<8)|(localT&0xFF)))
+	ctx.WritePayload(2, sum)
 
-		act, localT := render.ActForTick(tick)
-		render.FillDREQWords(tick, &dreqWords)
-		// Stream 4 words over the hardware 68K->SH2 DREQ FIFO (keeping RV=0).
-		dreqSum, _ := hw32x.DREQStream68kWords(dreqWords[:], 4096)
+	*out = render.FrameState{
+		Tick:     a.tick,
+		Act:      uint16(act),
+		LocalT:   uint16(localT),
+		DREQWord: words,
+		DREQSum:  sum,
+		DREQOK:   1,
+	}
+	a.tick++
+	return nil
+}
 
-		// Publish frame metadata and expected DREQ checksum over COMM4..COMM6.
-		hw32x.WriteCOMM68k(hw32x.COMMPayload0, uint16(tick))
-		hw32x.WriteCOMM68k(hw32x.COMMPayload1, uint16((act<<8)|(localT&0xFF)))
-		hw32x.WriteCOMM68k(hw32x.COMMPayload2, dreqSum)
+func (a *main68kApp) Draw(ctx *s32x.MainContext, frame *render.FrameState) {
+	_, _ = ctx, frame
+	// Drive Genesis Plane B parallax while Master & Slave SH-2 render in parallel.
+	a.scrollB++
+	md.SetHScrollFull(0, a.scrollB)
+}
 
-		token++
-		if token == 0 {
-			token = 1
+var app main68kApp
+
+func main() {
+	if err := s32x.RunMain[render.FrameState](s32x.Config{
+		Plan: render.ShowcasePlan,
+	}, &app); err != nil {
+		for {
 		}
-		hw32x.SendMainToMaster(token)
-
-		// Drive Genesis Plane B parallax while Master & Slave SH-2 render in parallel.
-		scrollB++
-		md.SetHScrollFull(0, scrollB)
-
-		_ = hw32x.WaitMainAck(token, 0)
-		tick++
 	}
 }
