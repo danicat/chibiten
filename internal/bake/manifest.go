@@ -62,8 +62,12 @@ type Manifest struct {
 	Tilesets    []ImageSpec   `json:"tilesets,omitempty"`
 	Sprites     []ImageSpec   `json:"sprites,omitempty"`
 	Cutscenes   []ImageSpec   `json:"cutscenes,omitempty"`
-	Tilemaps    []TilemapSpec `json:"tilemaps,omitempty"`
-	Audio       []AudioSpec   `json:"audio,omitempty"`
+	Tilemaps          []TilemapSpec          `json:"tilemaps,omitempty"`
+	Audio             []AudioSpec            `json:"audio,omitempty"`
+	S32XPalettes      []S32XPaletteSpec      `json:"palettes_32x,omitempty"`
+	S32XPackedSheets  []S32XPackedSheetSpec  `json:"packed_sheets_32x,omitempty"`
+	S32XDirectBitmaps []S32XDirectBitmapSpec `json:"direct_bitmaps_32x,omitempty"`
+	S32XRLEFrames     []S32XRLEFrameSpec     `json:"rle_frames_32x,omitempty"`
 }
 
 // PaletteSpec declares a 16-color BGR333 palette (slot 0..3, up to 15 opaque colors).
@@ -164,19 +168,27 @@ const (
 	KindCutscene
 	KindTilemap
 	KindAudio
+	KindS32XPalette
+	KindS32XPackedSheet
+	KindS32XDirectBitmap
+	KindS32XRLEFrame
 )
 
 // BakedProject holds all validated, deduplicated, and compiled assets ready for emission.
 type BakedProject struct {
-	PackageName string
-	MCDStartLBA uint32
-	Scenes      []*BakedScene
-	Palettes    []*BakedPalette
-	Images      []*BakedImage
-	Tilemaps    []*BakedTilemap
-	Audio       []*BakedAudio
-	Assets      []*BakedAssetRef
-	MCDEntries  []MCDSectorEntry
+	PackageName       string
+	MCDStartLBA       uint32
+	Scenes            []*BakedScene
+	Palettes          []*BakedPalette
+	Images            []*BakedImage
+	Tilemaps          []*BakedTilemap
+	Audio             []*BakedAudio
+	S32XPalettes      []*BakedS32XPalette
+	S32XPackedSheets  []*BakedS32XPackedSheet
+	S32XDirectBitmaps []*BakedS32XDirectBitmap
+	S32XRLEFrames     []*BakedS32XRLEFrame
+	Assets            []*BakedAssetRef
+	MCDEntries        []MCDSectorEntry
 }
 
 // BakedAssetRef associates a deterministic AssetID (1..N) with its kind and backing entry.
@@ -582,6 +594,10 @@ func Bake(m *Manifest, baseDir string, opts Options) (*BakeResult, error) {
 		proj.Audio = append(proj.Audio, aud)
 	}
 
+	if err := bakeS32XAssets(proj, m, baseDir, allocAsset); err != nil {
+		return nil, err
+	}
+
 	populateAssetSizesAndMCD(proj)
 
 	goSrc, err := EmitGo(proj)
@@ -854,6 +870,26 @@ func populateAssetSizesAndMCD(proj *BakedProject) {
 	for _, aud := range proj.Audio {
 		if ref := byID[aud.AssetID]; ref != nil {
 			ref.ByteSize = uint32(len(aud.Data))
+		}
+	}
+	for _, p := range proj.S32XPalettes {
+		if ref := byID[p.AssetID]; ref != nil {
+			ref.ByteSize = 512
+		}
+	}
+	for _, sh := range proj.S32XPackedSheets {
+		if ref := byID[sh.AssetID]; ref != nil {
+			ref.ByteSize = uint32(len(sh.Data))
+		}
+	}
+	for _, bmp := range proj.S32XDirectBitmaps {
+		if ref := byID[bmp.AssetID]; ref != nil {
+			ref.ByteSize = uint32(len(bmp.Data))
+		}
+	}
+	for _, fr := range proj.S32XRLEFrames {
+		if ref := byID[fr.AssetID]; ref != nil {
+			ref.ByteSize = uint32(len(fr.Data) + len(fr.LineOffsets)*2)
 		}
 	}
 

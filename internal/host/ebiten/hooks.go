@@ -30,7 +30,29 @@ var (
 	rasterScanlineFn  ScanlineHook
 	shOverrideActive  bool
 	shOverrideEnabled bool
+	desktopSuperVDP   *SuperVDP
 )
+
+// SetDesktopSuperVDP registers or clears (when sv == nil) a shared SuperVDP
+// instance composited by VDPRenderer.RenderFrame when no per-renderer SuperVDP
+// is explicitly attached.
+func SetDesktopSuperVDP(sv *SuperVDP) {
+	desktopHooksMu.Lock()
+	desktopSuperVDP = sv
+	desktopHooksMu.Unlock()
+}
+
+// ClearDesktopSuperVDP removes any registered shared desktop SuperVDP.
+func ClearDesktopSuperVDP() {
+	SetDesktopSuperVDP(nil)
+}
+
+func snapshotDesktopSuperVDP() *SuperVDP {
+	desktopHooksMu.RLock()
+	sv := desktopSuperVDP
+	desktopHooksMu.RUnlock()
+	return sv
+}
 
 // SetDirectColorHook registers or clears (when fn == nil) the Desktop/Headless
 // direct-color CRAM DMA post-frame overlay hook.
@@ -92,6 +114,7 @@ func ResetDesktopHooks() {
 	rasterScanlineFn = nil
 	shOverrideActive = false
 	shOverrideEnabled = false
+	desktopSuperVDP = nil
 	desktopHooksMu.Unlock()
 }
 

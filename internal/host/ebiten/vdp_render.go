@@ -15,6 +15,7 @@
 package ebiten
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -183,6 +184,11 @@ type VDPRenderer struct {
 
 	FrameRGBA           [ScreenWidth * ScreenHeight * 4]byte
 	FrameRGBAInterlaced []byte
+
+	// SuperVDP holds the Sega 32X SuperVDP framebuffer, CRAM, and mixing state.
+	// Disabled (SuperVDPModeBlank) by default so Mega Drive / Sega CD rendering is unchanged.
+	SuperVDP       SuperVDP
+	activeSuperVDP *SuperVDP
 }
 
 // NewVDPRenderer creates and resets a Mega Drive H40 VDP software renderer.
@@ -228,6 +234,8 @@ func (r *VDPRenderer) Reset() {
 	r.inVBlank = false
 	r.FrameRGBA = [ScreenWidth * ScreenHeight * 4]byte{}
 	r.FrameRGBAInterlaced = nil
+	r.SuperVDP.Reset()
+	r.activeSuperVDP = nil
 }
 
 // ClearHBlank removes all registered scanline HBlank splits, callbacks, and per-line scroll overrides.
@@ -1126,17 +1134,30 @@ func (r *VDPRenderer) RenderFrame() {
 		}
 	}
 
+	sv := r.ActiveSuperVDP()
+	superActive := sv != nil && sv.Mode != SuperVDPModeBlank
+	if sv != nil {
+		sv.inVBlank = false
+	}
+
 	if !r.DisplayEnabled {
 		br, bg, bb, ba := BGR333ToRGBA(r.CRAM[r.BackdropPal][r.BackdropIdx])
 		fillRGBASpan(r.FrameRGBA[:], 0, ScreenWidth*ScreenHeight, br, bg, bb, ba)
 		if r.Interlace2 {
 			fillRGBASpan(r.FrameRGBAInterlaced, 0, activeW*activeH, br, bg, bb, ba)
 		}
+		if superActive {
+			sv.compositeOverBackdrop(r.FrameRGBA[:], activeW, ScreenHeight)
+		}
 		if directColorHook != nil {
 			directColorHook(r)
 		}
 		r.CurrentScanline = ScreenHeight
 		r.inVBlank = true
+		if sv != nil {
+			sv.inVBlank = true
+			sv.CommitVBlank()
+		}
 		return
 	}
 
@@ -1192,6 +1213,10 @@ func (r *VDPRenderer) RenderFrame() {
 
 		if y >= activeCutoff {
 			r.inVBlank = true
+			if sv != nil && !sv.inVBlank {
+				sv.inVBlank = true
+				sv.CommitVBlank()
+			}
 			br, bg, bb, ba := BGR333ToRGBA(r.CRAM[r.BackdropPal][r.BackdropIdx])
 			if r.Interlace2 {
 				fillRGBASpan(r.FrameRGBAInterlaced, y*activeW*4, activeW, br, bg, bb, ba)
@@ -1326,6 +1351,11 @@ func (r *VDPRenderer) RenderFrame() {
 		} else {
 			dstBuf = r.FrameRGBA[:]
 			rowOut = y * ScreenWidth * 4
+		}
+
+		var superLine [ScreenWidth]uint16
+		if superActive {
+			sv.decodeScanline(visLine, activeW, &superLine)
 		}
 
 		fineA := hScrollA & 15
@@ -1485,6 +1515,20 @@ func (r *VDPRenderer) RenderFrame() {
 					cb = 128 + (cb >> 1)
 				}
 			}
+			if superActive {
+				mdOpaque := sCol != 0 || aCol != 0 || bCol != 0
+				s32xCol := superLine[x]
+				through := (s32xCol & 0x8000) != 0
+				// Real Sega 32X SuperVDP mixing (/YS, PRI, Through):
+				// - Over Genesis backdrop (!mdOpaque, /YS asserted): 32X always wins.
+				// - Over opaque Genesis Plane A/B/Window/Sprite (mdOpaque):
+				//   PRI=1: 32X in front, Genesis pokes through where Through=1.
+				//   PRI=0: Genesis in front, 32X shows where Through=1.
+				use32X := !mdOpaque || (sv.Priority != through)
+				if use32X {
+					cr, cg, cb, ca = BGR555ToRGBA(s32xCol)
+				}
+			}
 			p := rowOut + x*4
 			dstBuf[p] = cr
 			dstBuf[p+1] = cg
@@ -1534,4 +1578,434 @@ func (r *VDPRenderer) RenderFrame() {
 
 	r.CurrentScanline = ScreenHeight
 	r.inVBlank = true
+	if sv != nil {
+		sv.inVBlank = true
+		sv.CommitVBlank()
+	}
+}
+
+// Sega 32X SuperVDP hardware constants and bitmap modes.
+const (
+	SuperVDPFBSize           = 128 * 1024
+	SuperVDPLineTableEntries = 256
+	SuperVDPLineTableBytes   = 512
+	SuperVDPCRAMColors       = 256
+
+	SuperVDPModeBlank    uint8 = 0
+	SuperVDPModePacked8  uint8 = 1
+	SuperVDPModeDirect15 uint8 = 2
+	SuperVDPModeRLE      uint8 = 3
+)
+
+// SuperVDP validation errors enforced on Desktop unless UnrestrictedDesktop() is active.
+var (
+	ErrSuperVDPInvalidMode         = errors.New("supervdp: invalid 32X bitmap mode")
+	ErrSuperVDPInvalidDimensions   = errors.New("supervdp: invalid framebuffer dimensions")
+	ErrSuperVDPDirectColorOverflow = errors.New("supervdp: Direct Color 15-bit framebuffer exceeds 128 KB 32X DRAM limit (max 320x200 or 256x224; use -unrestricted to lift cap)")
+	ErrSuperVDPFramebufferOverflow = errors.New("supervdp: framebuffer exceeds 128 KB 32X DRAM limit")
+)
+
+// SuperVDP simulates the Sega 32X VDP framebuffer, 256-entry BGR555 CRAM,
+// Line Table, hardware Auto-Fill, Overwrite Image, and VBlank-latched double
+// buffering for honest Desktop Ebitengine parity.
+type SuperVDP struct {
+	Mode     uint8
+	Priority bool
+	Shift    bool
+	Width    int
+	Height   int
+
+	DisplayFB        uint8
+	PendingFlip      bool
+	FB               [2][SuperVDPFBSize]byte
+	CRAM             [SuperVDPCRAMColors]uint16
+	PendingCRAM      [SuperVDPCRAMColors]uint16
+	PendingCRAMDirty bool
+
+	// UnrestrictedDirectFB is allocated only when UnrestrictedDesktop() is enabled
+	// and a Direct Color surface exceeds 128 KB (such as 320x224 Direct Color).
+	UnrestrictedDirectFB [2][]uint16
+
+	inVBlank bool
+}
+
+// BGR555ToRGBA expands a 16-bit Sega 32X BGR555 word (T BBBBB GGGGG RRRRR)
+// into 8-bit RGBA channels using hardware-accurate 5-to-8 bit replication.
+func BGR555ToRGBA(c uint16) (r, g, b, a uint8) {
+	r5 := uint8(c & 0x1F)
+	g5 := uint8((c >> 5) & 0x1F)
+	b5 := uint8((c >> 10) & 0x1F)
+	return (r5 << 3) | (r5 >> 2), (g5 << 3) | (g5 >> 2), (b5 << 3) | (b5 >> 2), 255
+}
+
+// ActiveSuperVDP returns the SuperVDP instance bound to r (checking per-renderer
+// attachment, shared desktop registration, and finally r's embedded SuperVDP).
+func (r *VDPRenderer) ActiveSuperVDP() *SuperVDP {
+	if r.activeSuperVDP != nil {
+		return r.activeSuperVDP
+	}
+	if r.SuperVDP.Mode == SuperVDPModeBlank {
+		if sv := snapshotDesktopSuperVDP(); sv != nil {
+			return sv
+		}
+	}
+	return &r.SuperVDP
+}
+
+// AttachSuperVDP binds an external SuperVDP instance to r for compositing
+// during RenderFrame (passing nil restores r's embedded SuperVDP).
+func (r *VDPRenderer) AttachSuperVDP(sv *SuperVDP) {
+	r.activeSuperVDP = sv
+}
+
+// Reset clears both 128 KB framebuffers, CRAM, mode flags, and pending latches.
+func (s *SuperVDP) Reset() {
+	s.Mode = SuperVDPModeBlank
+	s.Priority = false
+	s.Shift = false
+	s.Width = ScreenWidth
+	s.Height = ScreenHeight
+	s.DisplayFB = 0
+	s.PendingFlip = false
+	s.FB = [2][SuperVDPFBSize]byte{}
+	s.CRAM = [SuperVDPCRAMColors]uint16{}
+	s.PendingCRAM = [SuperVDPCRAMColors]uint16{}
+	s.PendingCRAMDirty = false
+	s.UnrestrictedDirectFB = [2][]uint16{}
+	s.inVBlank = true
+}
+
+// Configure sets the 32X bitmap mode, dimensions, priority, and shift bit.
+// Enforces the 128 KB framebuffer DRAM capacity (rejecting 320x224 Direct Color)
+// unless UnrestrictedDesktop() is enabled.
+func (s *SuperVDP) Configure(mode uint8, width, height int, priority, shift bool) error {
+	if mode > SuperVDPModeRLE {
+		return ErrSuperVDPInvalidMode
+	}
+	if mode == SuperVDPModeBlank {
+		s.Mode = SuperVDPModeBlank
+		s.Priority = priority
+		s.Shift = shift
+		s.UnrestrictedDirectFB = [2][]uint16{}
+		return nil
+	}
+	if width <= 0 || height <= 0 || width > ScreenWidth || height > ScreenHeight {
+		return ErrSuperVDPInvalidDimensions
+	}
+
+	unrestricted := UnrestrictedDesktop()
+	useUnrestrictedDirect := false
+
+	switch mode {
+	case SuperVDPModePacked8:
+		if !unrestricted && SuperVDPLineTableBytes+width*height > SuperVDPFBSize {
+			return ErrSuperVDPFramebufferOverflow
+		}
+	case SuperVDPModeDirect15:
+		if SuperVDPLineTableBytes+width*height*2 > SuperVDPFBSize {
+			if !unrestricted {
+				return ErrSuperVDPDirectColorOverflow
+			}
+			useUnrestrictedDirect = true
+		}
+	case SuperVDPModeRLE:
+		if height > SuperVDPLineTableEntries {
+			return ErrSuperVDPInvalidDimensions
+		}
+	}
+
+	s.Mode = mode
+	s.Width = width
+	s.Height = height
+	s.Priority = priority
+	s.Shift = shift
+	if useUnrestrictedDirect {
+		need := width * height
+		if len(s.UnrestrictedDirectFB[0]) != need {
+			s.UnrestrictedDirectFB[0] = make([]uint16, need)
+		}
+		if len(s.UnrestrictedDirectFB[1]) != need {
+			s.UnrestrictedDirectFB[1] = make([]uint16, need)
+		}
+	} else {
+		s.UnrestrictedDirectFB = [2][]uint16{}
+	}
+	return nil
+}
+
+// DrawFBIndex returns the index (0 or 1) of the active draw framebuffer (DisplayFB ^ 1).
+func (s *SuperVDP) DrawFBIndex() uint8 {
+	return s.DisplayFB ^ 1
+}
+
+// InVBlank reports whether the SuperVDP is currently in vertical blank.
+func (s *SuperVDP) InVBlank() bool {
+	return s.inVBlank
+}
+
+// SetInVBlank explicitly sets VBlank state (used by desktop host and unit tests).
+func (s *SuperVDP) SetInVBlank(v bool) {
+	s.inVBlank = v
+}
+
+// SetCRAMEntry stages a 16-bit BGR555 palette entry into PendingCRAM for VBlank flush.
+func (s *SuperVDP) SetCRAMEntry(index uint8, bgr555 uint16) {
+	s.PendingCRAM[index] = bgr555
+	s.PendingCRAMDirty = true
+}
+
+// SetCRAM stages a contiguous slice of BGR555 palette entries into PendingCRAM.
+func (s *SuperVDP) SetCRAM(startIndex uint8, colors []uint16) {
+	idx := int(startIndex)
+	for i := 0; i < len(colors) && idx < SuperVDPCRAMColors; i++ {
+		s.PendingCRAM[idx] = colors[i]
+		idx++
+	}
+	s.PendingCRAMDirty = true
+}
+
+// FlushCRAM commits PendingCRAM to active CRAM if in VBlank or UnrestrictedDesktop().
+// Returns true if CRAM was flushed immediately, or false if deferred until VBlank.
+func (s *SuperVDP) FlushCRAM() bool {
+	if !s.PendingCRAMDirty {
+		return true
+	}
+	if s.inVBlank || UnrestrictedDesktop() {
+		s.CRAM = s.PendingCRAM
+		s.PendingCRAMDirty = false
+		return true
+	}
+	return false
+}
+
+// Flip swaps the draw and display framebuffers (and flushes staged CRAM).
+// By default, swaps happen only during VBlank (or when Mode == Blank); calls
+// during active scanout queue PendingFlip for the next VBlank and return false.
+// When UnrestrictedDesktop() is true, swaps take effect immediately.
+func (s *SuperVDP) Flip() bool {
+	if s.inVBlank || s.Mode == SuperVDPModeBlank || UnrestrictedDesktop() {
+		if s.PendingCRAMDirty {
+			s.CRAM = s.PendingCRAM
+			s.PendingCRAMDirty = false
+		}
+		s.DisplayFB ^= 1
+		s.PendingFlip = false
+		return true
+	}
+	s.PendingFlip = true
+	return false
+}
+
+// CommitVBlank flushes any staged CRAM updates and latches any pending Flip()
+// at the VBlank boundary.
+func (s *SuperVDP) CommitVBlank() {
+	if s.PendingCRAMDirty {
+		s.CRAM = s.PendingCRAM
+		s.PendingCRAMDirty = false
+	}
+	if s.PendingFlip {
+		s.DisplayFB ^= 1
+		s.PendingFlip = false
+	}
+}
+
+// AutoFill fills countWords 16-bit words starting at startWord inside the
+// active draw framebuffer.
+func (s *SuperVDP) AutoFill(startWord uint16, countWords uint32, fillWord uint16) {
+	draw := s.DrawFBIndex()
+	if len(s.UnrestrictedDirectFB[draw]) > 0 {
+		buf := s.UnrestrictedDirectFB[draw]
+		for i := range buf {
+			buf[i] = fillWord
+		}
+	}
+	hi := byte(fillWord >> 8)
+	lo := byte(fillWord)
+	fb := &s.FB[draw]
+	addr := uint32(startWord)
+	for i := uint32(0); i < countWords && addr < SuperVDPFBSize/2; i++ {
+		off := addr * 2
+		fb[off] = hi
+		fb[off+1] = lo
+		addr++
+	}
+}
+
+// SetLineTableEntry writes the 16-bit word offset for scanline y (0..255) into
+// the active draw framebuffer's Line Table.
+func (s *SuperVDP) SetLineTableEntry(line uint8, wordOffset uint16) {
+	draw := s.DrawFBIndex()
+	off := int(line) * 2
+	s.FB[draw][off] = byte(wordOffset >> 8)
+	s.FB[draw][off+1] = byte(wordOffset)
+}
+
+// SetLinearLineTable populates lines consecutive Line Table entries in the
+// active draw framebuffer.
+func (s *SuperVDP) SetLinearLineTable(lines int, startWord, strideWords uint16) {
+	if lines > SuperVDPLineTableEntries {
+		lines = SuperVDPLineTableEntries
+	}
+	off := startWord
+	for y := 0; y < lines; y++ {
+		s.SetLineTableEntry(uint8(y), off)
+		off += strideWords
+	}
+}
+
+// WriteFB8 writes one byte to the active draw framebuffer.
+func (s *SuperVDP) WriteFB8(byteOffset uint32, val uint8) {
+	s.FB[s.DrawFBIndex()][byteOffset&(SuperVDPFBSize-1)] = val
+}
+
+// WriteFB16 writes one big-endian 16-bit word to the active draw framebuffer.
+func (s *SuperVDP) WriteFB16(byteOffset uint32, val uint16) {
+	off := byteOffset & (SuperVDPFBSize - 1)
+	if off+1 >= SuperVDPFBSize {
+		return
+	}
+	draw := s.DrawFBIndex()
+	s.FB[draw][off] = byte(val >> 8)
+	s.FB[draw][off+1] = byte(val)
+}
+
+// ReadFB8 reads one byte from the active draw framebuffer.
+func (s *SuperVDP) ReadFB8(byteOffset uint32) uint8 {
+	return s.FB[s.DrawFBIndex()][byteOffset&(SuperVDPFBSize-1)]
+}
+
+// ReadFB16 reads one big-endian 16-bit word from the active draw framebuffer.
+func (s *SuperVDP) ReadFB16(byteOffset uint32) uint16 {
+	off := byteOffset & (SuperVDPFBSize - 1)
+	if off+1 >= SuperVDPFBSize {
+		return 0
+	}
+	draw := s.DrawFBIndex()
+	return (uint16(s.FB[draw][off]) << 8) | uint16(s.FB[draw][off+1])
+}
+
+// WriteOverwrite8 writes one byte to the active draw framebuffer through the
+// Overwrite Image window, leaving DRAM unchanged when val == 0x00.
+func (s *SuperVDP) WriteOverwrite8(byteOffset uint32, val uint8) {
+	if val == 0 {
+		return
+	}
+	s.FB[s.DrawFBIndex()][byteOffset&(SuperVDPFBSize-1)] = val
+}
+
+// WriteOverwrite16 writes one big-endian 16-bit word through the Overwrite
+// Image window, skipping any 0x00 byte.
+func (s *SuperVDP) WriteOverwrite16(byteOffset uint32, val uint16) {
+	off := byteOffset & (SuperVDPFBSize - 1)
+	if off+1 >= SuperVDPFBSize {
+		return
+	}
+	draw := s.DrawFBIndex()
+	if hi := byte(val >> 8); hi != 0 {
+		s.FB[draw][off] = hi
+	}
+	if lo := byte(val); lo != 0 {
+		s.FB[draw][off+1] = lo
+	}
+}
+
+// WriteUnrestrictedDirectPixel writes a 15-bit BGR555 pixel to the unrestricted
+// direct-color buffer (used when 320x224 Direct Color is enabled under -unrestricted).
+func (s *SuperVDP) WriteUnrestrictedDirectPixel(x, y int, bgr555 uint16) {
+	draw := s.DrawFBIndex()
+	buf := s.UnrestrictedDirectFB[draw]
+	if len(buf) == 0 || x < 0 || y < 0 || x >= s.Width || y >= s.Height {
+		return
+	}
+	buf[y*s.Width+x] = bgr555
+}
+
+func (s *SuperVDP) decodeScanline(y, width int, out *[ScreenWidth]uint16) {
+	if y < 0 || y >= SuperVDPLineTableEntries || width <= 0 {
+		return
+	}
+	if width > ScreenWidth {
+		width = ScreenWidth
+	}
+	disp := s.DisplayFB & 1
+	fb := &s.FB[disp]
+
+	if s.Mode == SuperVDPModeDirect15 && len(s.UnrestrictedDirectFB[disp]) > 0 {
+		buf := s.UnrestrictedDirectFB[disp]
+		if y < s.Height {
+			row := y * s.Width
+			lim := width
+			if s.Width < lim {
+				lim = s.Width
+			}
+			for x := 0; x < lim; x++ {
+				out[x] = buf[row+x]
+			}
+			for x := lim; x < width; x++ {
+				out[x] = 0
+			}
+		} else {
+			for x := 0; x < width; x++ {
+				out[x] = 0
+			}
+		}
+		return
+	}
+
+	ltOff := y * 2
+	lineWordOff := (uint32(fb[ltOff]) << 8) | uint32(fb[ltOff+1])
+	baseByte := (lineWordOff * 2) & (SuperVDPFBSize - 1)
+
+	switch s.Mode {
+	case SuperVDPModePacked8:
+		start := baseByte
+		if s.Shift {
+			start = (start + 1) & (SuperVDPFBSize - 1)
+		}
+		for x := 0; x < width; x++ {
+			idx := fb[(start+uint32(x))&(SuperVDPFBSize-1)]
+			out[x] = s.CRAM[idx]
+		}
+	case SuperVDPModeDirect15:
+		for x := 0; x < width; x++ {
+			p := (baseByte + uint32(x)*2) & (SuperVDPFBSize - 1)
+			hi := fb[p]
+			lo := fb[(p+1)&(SuperVDPFBSize-1)]
+			out[x] = (uint16(hi) << 8) | uint16(lo)
+		}
+	case SuperVDPModeRLE:
+		x := 0
+		pos := baseByte
+		for x < width {
+			count := int(fb[pos&(SuperVDPFBSize-1)]) + 1
+			colorIdx := fb[(pos+1)&(SuperVDPFBSize-1)]
+			col := s.CRAM[colorIdx]
+			pos = (pos + 2) & (SuperVDPFBSize - 1)
+			for i := 0; i < count && x < width; i++ {
+				out[x] = col
+				x++
+			}
+		}
+	}
+}
+
+func (s *SuperVDP) compositeOverBackdrop(frameRGBA []byte, activeW, height int) {
+	var line [ScreenWidth]uint16
+	for y := 0; y < height; y++ {
+		s.decodeScanline(y, activeW, &line)
+		rowOut := y * ScreenWidth * 4
+		for x := 0; x < activeW; x++ {
+			c := line[x]
+			through := (c & 0x8000) != 0
+			use32X := !s.Priority || !through
+			if use32X {
+				r, g, b, a := BGR555ToRGBA(c)
+				p := rowOut + x*4
+				frameRGBA[p] = r
+				frameRGBA[p+1] = g
+				frameRGBA[p+2] = b
+				frameRGBA[p+3] = a
+			}
+		}
+	}
 }

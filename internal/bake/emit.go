@@ -47,6 +47,7 @@ func EmitGo(proj *BakedProject) ([]byte, error) {
 	emitGoCutsceneAccessors(&b, proj)
 	emitGoTilemapAccessors(&b, proj)
 	emitGoAudioAccessors(&b, proj)
+	emitGoS32XAccessors(&b, proj)
 	emitGoMCDAccessors(&b, proj)
 
 	formatted, err := format.Source(b.Bytes())
@@ -210,6 +211,7 @@ type MCDSectorEntry struct {
 }
 
 `)
+	emitGoS32XTypes(b, proj)
 }
 
 func emitGoPayloadConstants(b *bytes.Buffer, proj *BakedProject) {
@@ -267,6 +269,7 @@ func emitGoPayloadConstants(b *bytes.Buffer, proj *BakedProject) {
 			fmt.Fprintf(b, "\trawAudio%d = %s\n", aud.AssetID, formatByteStringConst(aud.Data))
 		}
 	}
+	emitGoS32XPayloadConstants(b, proj)
 	b.WriteString(")\n\n")
 }
 
@@ -725,6 +728,14 @@ func kindConstName(k AssetKind) string {
 		return "AssetKindTilemap"
 	case KindAudio:
 		return "AssetKindAudio"
+	case KindS32XPalette:
+		return "AssetKindS32XPalette"
+	case KindS32XPackedSheet:
+		return "AssetKindS32XPackedSheet"
+	case KindS32XDirectBitmap:
+		return "AssetKindS32XDirectBitmap"
+	case KindS32XRLEFrame:
+		return "AssetKindS32XRLEFrame"
 	default:
 		return "AssetKindInvalid"
 	}

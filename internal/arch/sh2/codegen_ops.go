@@ -789,21 +789,47 @@ func (fc *funcCompiler) emitCall(v *ir.Value, indirect bool) error {
 			continue
 		}
 		if pa.aggregate {
-			// dst = SP + pa.stackOff, src = pa.val (pointer to aggregate), len = pa.aggSize.
+			// Copy aggregate onto [SP+pa.stackOff .. SP+pa.stackOff+pa.aggSize)
+			// using only scratch registers R0, R1, R2 so caller-saved registers
+			// R3..R7 holding other call arguments are never clobbered.
+			fc.loadVal(pa.val, R1) // src
 			if pa.stackOff == 0 {
-				fc.em.Emit(EncMov(SP, R4))
+				fc.em.Emit(EncMov(SP, R2))
 			} else if pa.stackOff <= 127 {
-				fc.em.Emit(EncMov(SP, R4))
-				fc.em.Emit(EncAddImm(int8(pa.stackOff), R4))
+				fc.em.Emit(EncMov(SP, R2))
+				fc.em.Emit(EncAddImm(int8(pa.stackOff), R2))
 			} else {
-				fc.em.EmitLoadConst32(R4, pa.stackOff)
-				fc.em.Emit(EncAdd(SP, R4))
+				fc.em.EmitLoadConst32(R2, pa.stackOff)
+				fc.em.Emit(EncAdd(SP, R2))
 			}
-			fc.loadVal(pa.val, R5)
-			fc.em.EmitLoadConst32(R6, pa.aggSize)
-			fc.cg.needMemcpy = true
-			fc.em.EmitLoadSym32(R0, rtSymMemcpy, 0)
-			fc.em.EmitJSR(R0)
+			if pa.aggSize <= 64 {
+				rem := pa.aggSize
+				for rem >= 4 {
+					fc.em.Emit(EncMovLLoadPostInc(R1, R0))
+					fc.em.Emit(EncMovLStore(R0, R2))
+					fc.em.Emit(EncAddImm(4, R2))
+					rem -= 4
+				}
+				for rem > 0 {
+					fc.em.Emit(EncMovBLoadPostInc(R1, R0))
+					fc.em.Emit(EncMovBStore(R0, R2))
+					fc.em.Emit(EncAddImm(1, R2))
+					rem--
+				}
+			} else {
+				// Save R3 across loop counter use so R3..R7 remain intact.
+				fc.em.Emit(EncMovLStorePreDec(R3, SP))
+				fc.em.Emit(EncAddImm(4, R2)) // account for temporary R3 push on stack
+				fc.em.EmitLoadConst32(R3, pa.aggSize)
+				copyLoop := fc.em.NewLabel()
+				fc.em.Bind(copyLoop)
+				fc.em.Emit(EncMovBLoadPostInc(R1, R0))
+				fc.em.Emit(EncMovBStore(R0, R2))
+				fc.em.Emit(EncAddImm(1, R2))
+				fc.em.Emit(EncDT(R3))
+				fc.em.EmitBF(copyLoop)
+				fc.em.Emit(EncMovLLoadPostInc(SP, R3))
+			}
 		} else {
 			fc.loadVal(pa.val, R1)
 			if pa.stackOff%4 == 0 && pa.stackOff/4 <= 15 {

@@ -22,8 +22,16 @@ func (e StaticError) Error() string {
 	return string(e)
 }
 
-// ErrNotImplemented is returned when Sega 32X hardware paths are invoked before Milestone 2 support lands.
-var ErrNotImplemented error = StaticError("internal/hal/m32x: Sega 32X hardware support is not implemented in milestone 1")
+// Sentinel errors returned by internal/hal/m32x and chibiten/hw/32x.
+var (
+	ErrNotImplemented        error = StaticError("m32x: feature not implemented in current milestone")
+	ErrInvalidBitmapMode     error = StaticError("m32x: invalid 32X VDP bitmap mode")
+	ErrInvalidDimensions     error = StaticError("m32x: invalid framebuffer dimensions")
+	ErrDirectColorFBOverflow error = StaticError("m32x: Direct Color 15-bit framebuffer exceeds 128 KB 32X DRAM limit (max 320x200 or 256x224; use -unrestricted to lift cap)")
+	ErrFramebufferOverflow   error = StaticError("m32x: framebuffer payload exceeds 128 KB 32X DRAM limit")
+	ErrFlipOutsideVBlank     error = StaticError("m32x: framebuffer Flip requires VBlank unless -unrestricted is enabled")
+	ErrCRAMOutsideVBlank     error = StaticError("m32x: CRAM flush requires VBlank unless -unrestricted is enabled")
+)
 
 // 68000-side 32X adapter, communication, PWM, and VDP registers (0xA15100-0xA153FF).
 const (
@@ -66,9 +74,15 @@ const (
 	SH2COMM0       uint32 = 0x20004020
 	SH2PWMCtrl     uint32 = 0x20004030
 	SH2VDPBase     uint32 = 0x20004100
+	SH2VDPMode     uint32 = 0x20004100
+	SH2VDPScreen   uint32 = 0x20004102
+	SH2VDPFillLen  uint32 = 0x20004104
+	SH2VDPFillAddr uint32 = 0x20004106
+	SH2VDPFillData uint32 = 0x20004108
 	SH2VDPFBSelect uint32 = 0x2000410A
 	SH2CRAMBase    uint32 = 0x20004200
 	SH2CRAMSize    uint32 = 0x200
+	SH2CRAMColors  int    = 256
 )
 
 // Dual Hitachi SH-2 cached and uncached memory map constants.
@@ -82,7 +96,11 @@ const (
 	SH2FBCachedBase     uint32 = 0x04000000
 	SH2FBUncachedBase   uint32 = 0x24000000
 	SH2FBOverwriteDelta uint32 = 0x20000
-	SH2FBSize           uint32 = 0x20000
+	SH2FBOverwriteBase  uint32 = SH2FBUncachedBase + SH2FBOverwriteDelta
+	SH2FBSize           uint32 = 0x20000 // 128 KB per framebuffer
+	SH2LineTableEntries int    = 256
+	SH2LineTableBytes   uint32 = 512 // 256 x 16-bit word offsets at FB offset 0x0000..0x01FF
+	SH2LineTableWords   uint16 = 0x0100
 
 	SH2SDRAMCachedBase   uint32 = 0x06000000
 	SH2SDRAMUncachedBase uint32 = 0x26000000
@@ -94,11 +112,23 @@ const (
 	SH2CacheLineBytes uint32 = 16
 )
 
-// Adapter control bits in RegAdapterCtrl (0xA15100).
+// Adapter control bits in RegAdapterCtrl (0xA15100) and SH-2 VDP status/mode flags.
 const (
 	CtrlADEN uint16 = 1 << 0
 	CtrlRES  uint16 = 1 << 1
 	CtrlFM   uint16 = 1 << 15
+
+	VDPModeMask      uint16 = 0x0003
+	VDPMode240Line   uint16 = 1 << 6
+	VDPModePriority  uint16 = 1 << 7  // PRI: 0=Genesis front, 1=32X front
+	VDPModeNTSC      uint16 = 1 << 15 // Read-only: 1=NTSC, 0=PAL
+	VDPScreenShift   uint16 = 1 << 0  // SFT: 1-pixel horizontal shift in Packed 8-bit mode
+	VDPStatusFS      uint16 = 1 << 0  // Framebuffer Select (0=FB0, 1=FB1)
+	VDPStatusFEN     uint16 = 1 << 1  // Framebuffer/Auto-Fill busy (1=busy)
+	VDPStatusPEN     uint16 = 1 << 13 // Palette Access Enable (1=writable)
+	VDPStatusHBlank  uint16 = 1 << 14 // HBlank active
+	VDPStatusVBlank  uint16 = 1 << 15 // VBlank active
+	BGR555ThroughBit uint16 = 1 << 15 // Bit 15: Through/Priority bit in CRAM and Direct Color pixels
 )
 
 // BitmapMode selects the Sega 32X VDP overlay mode in RegVDPMode bits 1..0.
@@ -123,6 +153,7 @@ type AdapterConfig struct {
 type VDPState struct {
 	Mode        BitmapMode
 	Priority    bool
+	Shift       bool
 	FrameSelect uint8
 }
 
@@ -139,29 +170,90 @@ type FramebufferDesc struct {
 	SizeBytes     uint32
 }
 
-// InitAdapter fails fast because Sega 32X runtime support is scheduled for Milestone 2.
+// PackBGR555 packs 5-bit RGB channels (0..31) and the bit-15 Through flag into
+// a 16-bit Sega 32X BGR555 word (T BBBBB GGGGG RRRRR).
+func PackBGR555(r5, g5, b5 uint8, through bool) uint16 {
+	v := uint16(r5&0x1F) | (uint16(g5&0x1F) << 5) | (uint16(b5&0x1F) << 10)
+	if through {
+		v |= BGR555ThroughBit
+	}
+	return v
+}
+
+// PackRGB888ToBGR555 quantizes 8-bit RGB channels (0..255) and a Through flag
+// into a 16-bit Sega 32X BGR555 word (T BBBBB GGGGG RRRRR).
+func PackRGB888ToBGR555(r, g, b uint8, through bool) uint16 {
+	return PackBGR555(r>>3, g>>3, b>>3, through)
+}
+
+// UnpackBGR555 extracts 5-bit RGB channels (0..31) and the bit-15 Through flag
+// from a 16-bit Sega 32X BGR555 word.
+func UnpackBGR555(c uint16) (r5, g5, b5 uint8, through bool) {
+	r5 = uint8(c & 0x1F)
+	g5 = uint8((c >> 5) & 0x1F)
+	b5 = uint8((c >> 10) & 0x1F)
+	through = (c & BGR555ThroughBit) != 0
+	return r5, g5, b5, through
+}
+
+// BGR555ToRGBA expands a 16-bit Sega 32X BGR555 word into 8-bit RGBA channels
+// using hardware-accurate 5-to-8 bit replication ((v<<3)|(v>>2)).
+func BGR555ToRGBA(c uint16) (r, g, b, a uint8) {
+	r5 := uint8(c & 0x1F)
+	g5 := uint8((c >> 5) & 0x1F)
+	b5 := uint8((c >> 10) & 0x1F)
+	return (r5 << 3) | (r5 >> 2), (g5 << 3) | (g5 >> 2), (b5 << 3) | (b5 >> 2), 255
+}
+
+// ValidateFramebufferBudget checks whether mode and dimensions fit within the
+// Sega 32X 128 KB framebuffer DRAM (including the 512-byte Line Table).
+// When unrestricted is false, 320x224 Direct Color is rejected with
+// ErrDirectColorFBOverflow (max 320x200 or 256x224).
+func ValidateFramebufferBudget(mode BitmapMode, width, height int, unrestricted bool) error {
+	if mode > BitmapRLE {
+		return ErrInvalidBitmapMode
+	}
+	if mode == BitmapBlank {
+		return nil
+	}
+	if width <= 0 || height <= 0 || width > 320 || height > 224 {
+		return ErrInvalidDimensions
+	}
+	if unrestricted {
+		return nil
+	}
+	switch mode {
+	case BitmapPacked8:
+		total := uint32(SH2LineTableBytes) + uint32(width*height)
+		if total > SH2FBSize {
+			return ErrFramebufferOverflow
+		}
+	case BitmapDirect15:
+		total := uint32(SH2LineTableBytes) + uint32(width*height*2)
+		if total > SH2FBSize {
+			return ErrDirectColorFBOverflow
+		}
+	case BitmapRLE:
+		// RLE scanlines are variable-length; validate line table fits.
+		if height > SH2LineTableEntries {
+			return ErrInvalidDimensions
+		}
+	}
+	return nil
+}
+
+// InitAdapter fails fast until Milestone 3 dual-CPU runtime support lands.
 func InitAdapter(cfg AdapterConfig) error {
 	_ = cfg
 	return ErrNotImplemented
 }
 
-// BootSH2 fails fast because Sega 32X runtime support is scheduled for Milestone 2.
+// BootSH2 fails fast until Milestone 3 dual-CPU runtime support lands.
 func BootSH2() error {
 	return ErrNotImplemented
 }
 
-// SetOverlayMode fails fast because Sega 32X runtime support is scheduled for Milestone 2.
-func SetOverlayMode(state VDPState) error {
-	_ = state
-	return ErrNotImplemented
-}
-
-// FlipFramebuffer fails fast because Sega 32X runtime support is scheduled for Milestone 2.
-func FlipFramebuffer() error {
-	return ErrNotImplemented
-}
-
-// SubmitPWM fails fast because Sega 32X runtime support is scheduled for Milestone 2.
+// SubmitPWM fails fast until Milestone 4 PWM audio support lands.
 func SubmitPWM(lrSamples []uint16) (int, error) {
 	_ = lrSamples
 	return 0, ErrNotImplemented
