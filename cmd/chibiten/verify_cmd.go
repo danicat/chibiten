@@ -35,7 +35,7 @@ type verifyJSONOutput struct {
 func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	corePath := fs.String("core", "", "path to libretro core shared library (auto-selects picodrive_libretro for .32x and genesis_plus_gx_libretro otherwise)")
+	corePath := fs.String("core", "", "path to libretro core shared library (auto-selects picodrive_libretro for .32x and 32xcd discs, and genesis_plus_gx_libretro otherwise)")
 	systemDir := fs.String("system-dir", "", "directory containing BIOS files such as bios_CD_{U,E,J}.bin (defaults to RetroArch system dir)")
 	frames := fs.Int("frames", libretro.DefaultFrames, "number of emulated frames to run")
 	shotSpec := fs.String("shot", "", "comma-separated 1-based frame indices to capture as PNGs (e.g. 60,180,300)")

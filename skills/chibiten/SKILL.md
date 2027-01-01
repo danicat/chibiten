@@ -27,7 +27,7 @@ Chibiten compiles a single Go codebase two ways:
 | :--- | :--- |
 | **`chibiten-art`** | Designing characters, generating sprite sheets, quantizing RGB333 palettes, baking 4bpp tiles, parallax backdrops, and multi-sprite VBlank DMA streaming. |
 | **`chibiten-sound`** | Composing YM2612 4-op FM + SN76489 PSG soundtracks, writing FM patches, stereo panning, LFO vibrato, pitch-swept SFX, and `.csb` Z80 sound banks. |
-| **`chibiten-hw`** | Opt-in Tier-2 Mega Drive hardware escape hatches (`github.com/danicat/chibiten/hw/md` and `github.com/danicat/chibiten/hw/z80`). |
+| **`chibiten-hw`** | Opt-in Tier-2 Sega hardware escape hatches (`github.com/danicat/chibiten/hw/md`, `hw/mcd`, `hw/32x`, and `hw/z80`). |
 | **`chibiten-cd`** | Building Sega CD (Mega-CD) `.iso`/`.cue` games: Native Dual-CPU `segacd` (`SubApp`/`MainApp`, `Mode1M`/`Mode2M`, `MirroredCSBBytes`), `disc.Arena`, `asic.Viewport`, `audio/pcm`, CD-DA, `_BURAM`, and custom Sub-CPU Go code. |
 | **`chibiten-32x`** | Building Sega 32X (`.32x`) and 4-CPU Sega 32X CD (`.iso`/`.cue`) games: Dual SH-2 `s32x` runtime, 256 KB SDRAM `MemoryPlan`, SuperVDP `FrameSurface` (`ModePacked8`/`ModeDirect15`/`ModeRLE`), stereo `audio/pwm`, DREQ FIFO (`RV=0`), and PicoDrive/ares/jgenesis verification. |
 
@@ -117,7 +117,7 @@ Chibiten compiles Go to bare-metal MC68000 with **zero garbage collector and zer
 
 ## 4. Core architecture and Tier-1 API cheat sheet
 
-Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/mcd`, `hw/z80`) when direct register, Gate Array, or custom Z80 control is explicitly required.
+Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/mcd`, `hw/32x`, `hw/z80`) when direct register, Gate Array, SuperVDP/SH-2, or custom Z80 control is explicitly required.
 
 ### Core (`github.com/danicat/chibiten`)
 - Implement `Game` (`Update() error`, `Draw(*Screen)`, `Layout(w, h int) (int, int)`) or `FrameGame` (`Step(*Screen) error`, `Layout`).

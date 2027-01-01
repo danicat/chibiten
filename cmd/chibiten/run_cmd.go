@@ -64,7 +64,7 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	pkgs := fs.Args()
 	has32XMultiPkgs := strings.TrimSpace(*s32xMain) != "" || strings.TrimSpace(*s32xMaster) != "" || strings.TrimSpace(*s32xSlave) != ""
 	if len(pkgs) != 1 && !(len(pkgs) == 0 && has32XMultiPkgs) {
-		writeln(stderr, "chibiten run: expected single package pattern (usage: chibiten run [-target megadrive|segacd|32x] [-emu auto|PATH] [-o out.md|out.iso|out.32x] <pkg>)")
+		writeln(stderr, "chibiten run: expected single package pattern (usage: chibiten run [-target megadrive|segacd|32x|32xcd] [-emu auto|PATH] [-o out.md|out.iso|out.32x] <pkg>)")
 		return 1
 	}
 

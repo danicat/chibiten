@@ -98,7 +98,7 @@ The Sega 32X pairs the Mega Drive Main 68000 (`7.67 MHz`) and Z80 (`3.58 MHz`) w
 | :--- | :--- | :--- |
 | **Main 68K WRAM** | `64 KB` | Owns Mega Drive VDP, joypads, and Z80 `.csb` cues. |
 | **SH-2 Shared SDRAM** | `256 KB` (`0x06000000` cached / `0x26000000` uncached) | Validated deterministically by `s32x.MemoryPlan`. On `32xcd`, also holds SH-2 `.text`/`.rodata` (`ResidentCodeBytes` + `OverlayCodeBytes`). |
-| **32X VDP Framebuffers** | `2 x 128 KB` DRAM (`FB0`/`FB1`) | Swapped atomically on VBlank via `Flip()`. Includes 512-byte Line Table (`0x04000000-0x040001FF`). |
+| **32X VDP Framebuffers** | `2 x 128 KB` DRAM (`FB0`/`FB1`) | Swapped atomically on VBlank via `Flip()`. Includes 512-byte Line Table (`0x24000000-0x240001FF` uncached). |
 | **32X CRAM** | `256` entries x 15-bit BGR555 | Bit 15 is the `Through` mixing flag (`T BBBBB GGGGG RRRRR`). |
 | **Stereo PWM Audio** | 12-bit pulse width, 4-deep L/R FIFO | Driven by SH-2 DMAC Ch1 from double-buffered SDRAM (`11,025 Hz` or `22,050 Hz`). |
 | **32X CD Extra RAM** | `512 KB` Sub PRG-RAM + `256 KB` Word RAM | Sub-68K streams ISO-9660 data into Word RAM; Main-68K forwards payloads to SH-2 via DREQ FIFO (`RV=0`). |
@@ -159,7 +159,7 @@ SH-2 owns the 32X VDP (`FM=1`) permanently after boot. Configure `s32x.SurfaceCo
 ## 4. Real-hardware traps and emulator caveats
 
 1. **Uncached `0x26xxxxxx` mailboxes**: Place all cross-CPU structs (`FrameState`, job flags, DMA rings) in uncached SDRAM (`0x26000000+`), aligned to 16-byte cache lines. Writing shared flags through cached `0x06xxxxxx` causes stale reads on the other SH-2.
-2. **SH-2 4 KB cache coherency (`dma.Invalidate`)**: The Master and Slave SH-2 each have a private 4 KB write-through cache with zero hardware snooping. Whenever an SH-2 reads bulk data through cached space (`0x06xxxxxx`) after a DREQ/DMA write or a write by the other SH-2, call `dma.Invalidate(addr, size)` (or Tier-2 `hw/32x.InvalidateCache`) to issue associative cache purge writes (`0x40000000`).
+2. **SH-2 4 KB cache coherency (`hw32x.InvalidateCache`)**: The Master and Slave SH-2 each have a private 4 KB write-through cache with zero hardware snooping. Whenever an SH-2 reads bulk data through cached space (`0x06xxxxxx`) after a DREQ/DMA write or a write by the other SH-2, call `hw32x.InvalidateCache(addr, size)` from `github.com/danicat/chibiten/hw/32x` to issue associative cache purge writes (`0x40000000`).
 3. **Never write SH-2 `0x20004002`**: On real 32X silicon, `0x20004002` is the Boot-ROM-only Standby Change Register and application writes are prohibited. Master-to-Slave dispatch uses `COMM2` (`0x20004024`) via `ctx.DispatchSlave()` without touching `0x20004002`.
 4. **`RV=1` ROM window exclusivity**: Setting `RV=1` (`0xA15107`) for 68K cartridge-ROM VDP DMA freezes both SH-2s' cartridge ROM fetches. Keep `RV=0` during gameplay and source Mega Drive VDP DMAs from Main WRAM (or Word RAM on `32xcd`).
 5. **32X CD missing-hardware fallback (`"SEGA 32X REQUIRED"`)**: Booting a `32xcd` disc on a Sega CD without a 32X attached lacks the `"MARS"` signature at `0xA130EC`. Chibiten's `IP` boot stub detects this automatically and displays a clean Mega Drive VDP `"SEGA 32X REQUIRED"` screen instead of hanging.

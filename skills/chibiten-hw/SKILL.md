@@ -25,7 +25,7 @@ Use this skill **only** when a game explicitly requires direct Sega Mega Drive, 
   - Direct YM2612 FM/DAC and SN76489 PSG register pokes from the 68000.
   - Z80 bus request/release, reset, RAM read/write, and raw driver upload.
   - Raw joypad ports, I/O version register, SRAM bank lock/unlock, SSF2 ROM bank switching, and `PhysAddr`.
-- **`github.com/danicat/chibiten/hw/32x`**:
+- **`github.com/danicat/chibiten/hw/32x`** (`package hw32x`):
   - Direct 32X SuperVDP mode/status/flip control (`SetVDPMode`, `FlipFramebuffer`, `SetOverlayMode`), 256-entry BGR555 CRAM (`SetCRAMEntry`, `WriteCRAM`), hardware Auto-Fill (`AutoFill`), Line Table entries (`SetLineTableEntry`, `SetLinearLineTable`), and raw Framebuffer / Overwrite Image reads and writes (`WriteFB8/16/32`, `WriteOverwrite8/16/32`).
   - Dual SH-2 and 68K synchronization: `COMM0-7` access (`ReadCOMM68k`/`WriteCOMM68k`, `ReadCOMMSH2`/`WriteCOMMSH2`), doorbell IRQs (`RingMasterDoorbell68k`, `RingSlaveDoorbell68k`, `DispatchMasterToSlave`), uncached `0x26xxxxxx` mailbox validation (`NewSharedMailbox`, `ToUncachedSDRAM`), SH-2 cache purge (`InvalidateCache`, `CleanCache`), and 68K-to-SH2 DREQ FIFO streaming (`DREQStream68kBytes`, `DREQRecvSH2Words`).
   - Direct 12-bit stereo PWM control (`ConfigurePWM`, `WritePWMStereo`, `SubmitPWM`, `PWMDMACFeeder`, `EnableSH2PWMIRQ`).
