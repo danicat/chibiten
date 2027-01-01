@@ -118,7 +118,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	pkgs := fs.Args()
 	has32XMultiPkgs := strings.TrimSpace(*s32xMain) != "" || strings.TrimSpace(*s32xMaster) != "" || strings.TrimSpace(*s32xSlave) != ""
 	if len(pkgs) == 0 && !has32XMultiPkgs {
-		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-target megadrive|z80|segacd|32x] [-profile] <pkg...>)")
+		writeln(stderr, "chibiten check: missing package pattern (usage: chibiten check [-target megadrive|z80|segacd|32x|32xcd] [-profile] <pkg...>)")
 		return 1
 	}
 
@@ -599,7 +599,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	pkgs := fs.Args()
 	has32XMultiPkgs := strings.TrimSpace(*s32xMain) != "" || strings.TrimSpace(*s32xMaster) != "" || strings.TrimSpace(*s32xSlave) != ""
 	if len(pkgs) == 0 && !has32XMultiPkgs {
-		writeln(stderr, "chibiten build: missing package pattern (usage: chibiten build -target=megadrive|z80|segacd|32x [-o out.md|out.iso|out.32x] <pkg>)")
+		writeln(stderr, "chibiten build: missing package pattern (usage: chibiten build -target=megadrive|z80|segacd|32x|32xcd [-o out.md|out.iso|out.32x] <pkg>)")
 		return 1
 	}
 

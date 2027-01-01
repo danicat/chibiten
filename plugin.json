@@ -2,13 +2,13 @@
   "name": "chibiten",
   "displayName": "Chibiten",
   "version": "0.3.0",
-  "description": "Build 2D retro games in pure Go that run natively on desktop via Ebitengine and compile to bare-metal Sega Mega Drive / Genesis ROMs (MC68000 + Z80) and bootable Sega CD / Mega-CD .iso/.cue discs (Dual MC68000 + Z80).",
+  "description": "Build 2D retro games in pure Go that run natively on desktop via Ebitengine and compile to bare-metal Sega Mega Drive / Genesis ROMs (MC68000 + Z80), Sega CD / Mega-CD .iso/.cue discs (Dual MC68000 + Z80), Sega 32X .32x ROMs (Dual SH-2 + MC68000 + Z80, SuperVDP, Stereo PWM), and Sega 32X CD .iso/.cue discs (4-CPU + Z80).",
   "logo": "assets/logo.svg",
   "author": "Daniela Petruzalek",
   "repository": "https://github.com/danicat/chibiten",
   "suggestedPrompts": [
-    "Start a new Sega Mega Drive game in Go and build a playable ROM",
-    "Create a Sega CD game in Go with CD audio and verify the disc image builds",
+    "Start a new Sega Mega Drive or Sega CD game in Go and verify the build",
+    "Build a Sega 32X or 32X CD game in Go with Dual SH-2 SuperVDP rendering and stereo PWM audio",
     "Check my retro game for console memory limits and slow performance spots"
   ]
 }

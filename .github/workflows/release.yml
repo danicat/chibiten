@@ -127,6 +127,7 @@ jobs:
             rules \
             skills \
             assets/logo.svg \
+            CHANGELOG.md \
             LICENSE \
             README.md
 
@@ -140,11 +141,13 @@ jobs:
             plugin.json \
             rules/AGENTS.md \
             skills/chibiten/SKILL.md \
+            skills/chibiten-32x/SKILL.md \
             skills/chibiten-art/SKILL.md \
             skills/chibiten-cd/SKILL.md \
             skills/chibiten-hw/SKILL.md \
             skills/chibiten-sound/SKILL.md \
             assets/logo.svg \
+            CHANGELOG.md \
             LICENSE \
             README.md; do
             test -s "${UNPACK_DIR}/${rel}"

@@ -111,7 +111,7 @@ jobs:
         with:
           version: v2.13.2
 
-      - name: Check and build clean-room BIOS and parity fixtures
+      - name: Check and build clean-room BIOS, parity fixtures, and 32X showcases
         run: |
           set -euo pipefail
           CHIBITEN="${RUNNER_TEMP}/chibiten"
@@ -123,3 +123,14 @@ jobs:
           "${CHIBITEN}" build -o build/md_parity.md ./internal/mdtest/testdata/md_parity
           "${CHIBITEN}" check -target segacd ./internal/mdtest/testdata/scd_single
           "${CHIBITEN}" check -target segacd ./internal/mdtest/testdata/scd_dual
+          "${CHIBITEN}" check -target 32x -32x-mode=multi-cpu \
+            -32x-main ./examples/s32x_showcase/main68k \
+            -32x-master ./examples/s32x_showcase/master \
+            -32x-slave ./examples/s32x_showcase/slave
+          "${CHIBITEN}" build -target 32x -32x-mode=multi-cpu \
+            -32x-main ./examples/s32x_showcase/main68k \
+            -32x-master ./examples/s32x_showcase/master \
+            -32x-slave ./examples/s32x_showcase/slave \
+            -o build/s32x_showcase.32x
+          "${CHIBITEN}" check -target 32xcd ./examples/s32xcd_showcase
+          "${CHIBITEN}" build -target 32xcd -o build/s32xcd_showcase.iso ./examples/s32xcd_showcase

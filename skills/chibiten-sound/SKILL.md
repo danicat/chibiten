@@ -9,7 +9,7 @@ description: >
 license: Apache-2.0
 metadata:
   category: game-dev
-  tags: "chibiten, audio, music, cmml, csb, z80, ym2612, psg, sn76489, fm-synthesis, sfx"
+  tags: "chibiten, audio, music, cmml, csb, z80, ym2612, psg, sn76489, fm-synthesis, pcm, pwm, sfx"
   author: Daniela Petruzalek (daniela@danicat.dev)
   version: "0.3.0"
 ---
@@ -186,3 +186,13 @@ On Sega CD targets, you can pair `.csb` (YM2612 + PSG on Z80, mirrored across bo
 - **Red Book CD-DA (`audio.PlayTrack`)**: Staged from 44.1 kHz 16-bit LE stereo `.wav` files via `-cd-audio` (or `audio_tracks` in `chibiten.toml`).
 
 See the `chibiten-cd` skill for single-laser playback rules, RF5C164 sign-magnitude/sentinel quirks, and Z80 `BUSREQ` safety.
+
+## 9. Sega 32X and 32X CD stereo PWM audio (`audio/pwm`)
+
+On Sega 32X and 32X CD targets, pair `.csb` (YM2612 + PSG) with **12-bit stereo PWM** via `github.com/danicat/chibiten/audio/pwm`:
+
+- **Runtime API**: Call `pwm.Init(pwm.DefaultSampleRate)` (`22050 Hz`) or `pwm.Init(pwm.LowSampleRate)` (`11025 Hz`), queue interleaved stereo `int16` sample pairs with `pwm.Submit(samples)`, control level with `pwm.Volume(vol)`, and call `pwm.Service()` once per frame (or from an ISR) on SH-2.
+- **Hardware & Desktop parity**: On SH-2 hardware, `audio/pwm` drives `0x20004030-0x20004038` via an SH-2 DMAC Channel 1 double-buffered uncached SDRAM ring feeder (`MaxHalfFrames = 512` pairs per half) with zero FIFO underruns. On Desktop, it feeds Ebitengine's frame-locked, cycle-quantized `AudioMixer` alongside YM2612 FM, SN76489 PSG, RF5C164 PCM, and CD-DA.
+- **Baked `CPWM` v1 banks**: Encode 11/22 kHz stereo or mono clips with `chibiten bake` and inspect clip offsets/loops at runtime via `pwm.ParseBankInfo` and `pwm.ParseBankClip`.
+
+See the `chibiten-32x` skill for 256 KB SDRAM ring sizing (`MemoryPlan.DMARingBytes`) and 32X CD audio mixing.

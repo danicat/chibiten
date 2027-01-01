@@ -29,6 +29,7 @@ Chibiten compiles a single Go codebase two ways:
 | **`chibiten-sound`** | Composing YM2612 4-op FM + SN76489 PSG soundtracks, writing FM patches, stereo panning, LFO vibrato, pitch-swept SFX, and `.csb` Z80 sound banks. |
 | **`chibiten-hw`** | Opt-in Tier-2 Mega Drive hardware escape hatches (`github.com/danicat/chibiten/hw/md` and `github.com/danicat/chibiten/hw/z80`). |
 | **`chibiten-cd`** | Building Sega CD (Mega-CD) `.iso`/`.cue` games: Native Dual-CPU `segacd` (`SubApp`/`MainApp`, `Mode1M`/`Mode2M`, `MirroredCSBBytes`), `disc.Arena`, `asic.Viewport`, `audio/pcm`, CD-DA, `_BURAM`, and custom Sub-CPU Go code. |
+| **`chibiten-32x`** | Building Sega 32X (`.32x`) and 4-CPU Sega 32X CD (`.iso`/`.cue`) games: Dual SH-2 `s32x` runtime, 256 KB SDRAM `MemoryPlan`, SuperVDP `FrameSurface` (`ModePacked8`/`ModeDirect15`/`ModeRLE`), stereo `audio/pwm`, DREQ FIFO (`RV=0`), and PicoDrive/ares/jgenesis verification. |
 
 ---
 
@@ -47,10 +48,10 @@ chibiten check -profile -top 10 .
 # Run natively on desktop (Ebitengine)
 chibiten run .
 
-# Compile a bare-metal Sega Mega Drive ROM (or pass -target segacd for Sega CD .iso + .cue)
+# Compile a bare-metal Mega Drive .md ROM (or pass -target segacd|32x|32xcd)
 chibiten build -o build/mygame.md .
 
-# Verify headlessly in Genesis Plus GX (libretro) with scripted inputs and PNG captures
+# Verify headlessly (Genesis Plus GX for MD/CD, PicoDrive for 32X/32X CD) with PNGs and optional MP4/slow-mo export
 chibiten verify -frames 300 -shot 60,180,300 -out build/shots -input 120:start build/mygame.md
 
 # Run the compiled ROM in BlastEm (if installed)
@@ -147,8 +148,9 @@ Default to Tier-1 portable packages. Only drop to Tier-2 (`hw/md`, `hw/mcd`, `hw
 - **Fixed-Point Math (`chibiten/fixed`)**: `Q16_16`, `Q8_8`, and integer sine/cosine lookup tables.
 - **SaveRAM (`chibiten/sram`)**: `SlotStore` for checksummed, versioned battery-backed saves. When `BackupBase != 0`, `Load` automatically recovers from the backup slot on primary corruption and self-heals the primary slot.
 - **Compression (`chibiten/compress`)**: Zero-heap `ZX0UnpackString` (LZ77) and `UFTCUnpackString` (4x4 block random access) ROM decompression intrinsics.
-- **Target Capabilities (`chibiten/target`)**: Compile-time console capability flags (`HasCDDA`, `HasDisc`, `HasPCM`, `HasASIC`, `HasBackupRAM`, `IsSegaCD`, `Unrestricted`).
+- **Target Capabilities (`chibiten/target`)**: Compile-time console capability flags (`HasCDDA`, `HasDisc`, `HasPCM`, `HasASIC`, `HasBackupRAM`, `Has32X`, `HasSuperVDP`, `HasPWM`, `IsSegaCD`, `Is32X`, `Is32XCD`, `Unrestricted`).
 - **Sega CD Portable Packages (`chibiten/segacd`, `chibiten/disc`, `chibiten/asic`, `chibiten/audio/pcm`, `chibiten/audio/z80sram`)**: Native Dual-CPU `SubApp`/`MainApp` runtime (default `Mode1M`, opt-in `Mode2M`, `MirroredCSBBytes`), zero-WRAM ISO-9660 streaming (`disc.Arena`, `disc.Cache`), hardware Graphics ASIC `asic.Viewport`, 8-channel stereo RF5C164 PCM (`audio/pcm`), and self-contained Z80 SRAM FM/PSG banks (`audio/z80sram`). See `chibiten-cd` for full details.
+- **Sega 32X & 32X CD Portable Packages (`chibiten/s32x`, `chibiten/audio/pwm`)**: Dual SH-2 + Main-68K runtime (`RunMain`/`RunMaster`/`RunSlave`, `DispatchSlave`), 256 KB SDRAM `MemoryPlan`, `FrameSurface` SuperVDP compositing, DREQ FIFO streaming (`RV=0`), and 12-bit stereo PWM audio (`audio/pwm`). See `chibiten-32x` for full details.
 - **Experimental Opt-In Extensions (`chibiten/x/palette`, `chibiten/x/directcolor`)**: Shadow/Highlight mode (~183 shades), CRAM-dot-free HBlank raster palette splits, and 512-color Direct Color CRAM DMA (including zero-WRAM Word RAM 1M/1M surfaces).
 
 ---
